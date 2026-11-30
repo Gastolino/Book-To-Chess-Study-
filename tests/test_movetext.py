@@ -282,6 +282,27 @@ def test_lone_slip_of_a_square():
     assert one("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "1.Rel") == ("Re1", False)
 
 
+def test_square_left_over_is_no_certain_reading():
+    # ".if3" prints Bf3. Where no bishop reaches f3 (the line went wrong before
+    # it: kia p133, the Primer p265), the token still reads as a bishop's move
+    # to f1, the "i" of the figurine's junk taken for the rank and "f3" left
+    # over as a promotion's piece: such a reading is a lone slip, never
+    # certain. Text after a promotion's square still reads as the piece
+    # ("e8Q").
+    g = GlyphModel()
+    g.learn([(".i", "B")] * 10)
+    toks = find_sequences("12 .if3 Qd7", dotless=True)[0].tokens
+    b = chess.Board("rn3rk1/p1q1npbp/2p3p1/1p2p3/P1NpP1b1/2PP1NP1/1P3PBP/R1BQR1K1 w - - 1 12")
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.raw == ".if3" and d.san in ("Bf1", "Bh1") and d.lone_slip
+    b = chess.Board("rn3rk1/p1q1npbp/2p3p1/1p2p3/P1NpP1b1/2PP2P1/1P3PBP/R1BQR1K1 w - - 1 12")
+    d = decode(b, toks, glyphs=g)[0]
+    assert (d.san, d.status, d.lone_slip) == ("Bf3", "ok", False)
+    b = chess.Board("6k1/4P3/8/8/8/8/8/4K3 w - - 0 1")
+    (d,) = decode(b, find_sequences("1.e8Q")[0].tokens, glyphs=g)
+    assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
+
+
 def test_bang_read_as_1_after_a_square():
     # "c41?" is c4!? and "d3l" d3! with the "!" read as 1 or l, not a move to
     # the first rank ("Kh1", "Ne1") with "c4" read as junk
