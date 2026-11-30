@@ -178,7 +178,14 @@ continues the line's numbering one move on, alone in its sentence, with no
 cue such as "Threat" or "idea" in its clause, legal at the line's end, and
 the run reading cleanly after it. A bare move that passes the text's tests
 and is legal, but whose run does not read on from it, is placed in no line
-with the move it follows ("after"), for the reader to join.
+with the move it follows ("after"), for the reader to join. A reply that
+stands inside the comment, not as its last word ("11.d5? is too
+destabilizing as Black can respond with Bxf3 and get the edge: 12.gxf3"),
+is found by the moves alone (bare_move_inside): the one word of move shape
+between the variation and the run, outside brackets and after no cue, that
+is legal there as printed and after which every move of the run reads; two
+such words, a numbered run between, or the name of a square ("posted at
+e6") leave the run where its numbering puts it.
 
 Note runs become variations. A note run whose first move has the number of a
 move in the line becomes an alternative to that move; a run that continues a
@@ -354,6 +361,7 @@ READ_ON_COST = 0.5
 READ_ON_CHECK = 4
 READ_ON_TAIL = 3
 SQUARE_COST = 0.6
+BARE_INSIDE_SPAN = 1500     # characters of comment searched for a reply printed without its number
 
 _EXERCISE_RE = re.compile(r"^(\d{1,3}[a-d]?)\.(?= )")
 # What may follow a solution number: a move number ("1.Qa1", "2...Rh3+",
@@ -395,6 +403,11 @@ _CONNECT_WORDS = {"and", "then", "followed", "by", "or", "with", "of", "the", "a
 _BARE_CUE_RE = re.compile(
     r"\b(?:threat\w*|ideas?|plans?|planning|planned|intend\w*|intention\w*|in mind|"
     r"prepar(?:es|ing|ed) to|wants? to|wanting to|aim\w*|hop(?:es|ing) for)\b", re.I)
+# Words that make a bare square after them the name of the square, not a
+# pawn's move ("a knight posted at e6", "the e5 pawn"); see bare_move_inside.
+_SQUARE_WORDS = {"at", "on", "to", "of", "from", "the", "a", "via", "onto", "into", "in", "over",
+                 "for", "near", "behind", "around", "towards", "toward", "against", "square"}
+_BARE_SQUARE_RE = re.compile(r"^[a-h][1-8]$")
 # Words that may stand between such a bare move and the numbered run that
 # goes on after it ("b5, and then 11.Bb3", "b5 and if 11.Bb3").
 _BARE_JOIN_WORDS = {"and", "then", "now", "if", "when", "after", "followed", "by", "with",
@@ -4728,13 +4741,8 @@ class _Builder:
             return None
         w = words[k].group()
         s, e = lo + words[k].start(), lo + words[k].end()
-        if w[-1] in ".,;:" or w[0] in "([{\"'“‘" or _RESULT_RE.match(w) or self.token_at(s, e):
+        if not self.bare_word(w) or self.token_at(s, e):
             return None
-        core, _, _ = _strip_suffix(w)
-        if not core or _shape(w) != "strong" or core.isdigit() or len(core) < 2:
-            return None
-        if not (re.search(r"[a-h][1-8]$", core) or _CASTLE_RE.match(core.replace(" ", ""))):
-            return None                 # a rank read from a letter is no bare move
         head = text[lo:s]
         # the sentence and the clause the move stands in
         stops = [m.end() for m in re.finditer(r"[.!?;]\s|[(\[]", head)]
@@ -4850,9 +4858,84 @@ class _Builder:
             return None
         tok = self.bare_move_before(lo, run.start)
         if tok is None:
+            parent = v["last"] if v is not None and lo == v.get("end") else L.main_nodes[-1]
+            tok = self.bare_move_inside(run, parent, lo)
+        if tok is None:
             return None
         ext = self.bare_extended(run, tok, run.ply - 1)
         return None if self.is_threat(ext) else ext
+
+    def bare_move_inside(self, run, parent, lo):
+        """The bare move that stands anywhere in the comment between lo (the
+        end of the variation that ends at the node parent) and the note run,
+        whose numbering skips one move after parent ("11.d5? is too
+        destabilizing as Black can respond with Bxf3 and get the edge:
+        12.gxf3", "Bxe5! The e5 pawn lived under the glare of Black's
+        forces. 53.dxe5"). The text alone does not tell such a word from a
+        move the prose only talks about, so the moves must: no other
+        numbered run stands between the two outside brackets (the run would
+        go on from that one), and exactly one move among the words of move
+        shape there (outside brackets, after no cue of a threat or a plan)
+        is legal after parent, read as it is printed, with every move of
+        the run reading after it. Returns that word's token, with no number
+        yet, or None."""
+        fen = self.nodes[parent]["fen"]
+        if not fen or run.start - lo > BARE_INSIDE_SPAN or run.ci not in (-1, self.ci):
+            return None
+
+        def reads(decs):
+            # the bare move as its word prints it, and each move of the run
+            d = decs[0] if decs else None
+            return (d is not None and d.san and not d.cost and _fit(decs)[0] == 0
+                    and all(x.status == "ok" and not x.slip and not x.glyph_lost for x in decs)
+                    and not any(x.capture_mark and x.san and "x" not in x.san for x in decs))
+
+        text = self.st.orig_text
+        k = bisect.bisect_left(self.run_starts, lo)
+        numbered = [(r.start, r.end) for r in self.all_runs[k:] if r.start < run.start
+                    and r.ply is not None]
+        found, depth = {}, 0
+        for m in re.finditer(r"(?<!\S)\w{1,3}\)(?!\S)|[(\[]|[)\]]|[^\s()\[\]]+", text[lo:run.start]):
+            w = m.group()
+            if len(w) > 1 and w[-1] == ")":
+                continue                # the label of a list: "A)", "b1)"
+            if w in "([":
+                depth += 1
+            elif w in ")]":
+                depth -= 1
+                if depth < 0:
+                    return None         # the text left the variation's bracket
+            elif depth == 0:
+                s, e = lo + m.start(), lo + m.end()
+                if any(a < e and s < b for a, b in numbered):
+                    return None         # another run stands between them
+                head = text[lo:s]
+                stops = [x.end() for x in re.finditer(r"[.!?;]\s|[(\[]", head)]
+                if (not self.bare_word(w) or self.token_at(s, e)
+                        or _BARE_CUE_RE.search(head[stops[-1]:] if stops else head)):
+                    continue
+                if _BARE_SQUARE_RE.match(w) and (head.split() or [""])[-1].lower() in _SQUARE_WORDS:
+                    continue            # the name of a square: "posted at e6", "the e5 pawn"
+                tok = Token("move", w, s, e, None, False)
+                toks = [tok] + list(run.tokens)
+                _relabel(toks, (run.ply - 1) // 2 + 1, bool((run.ply - 1) % 2))
+                decs = self.dec.run(fen, toks)
+                if reads(decs):
+                    found[decs[0].san] = tok
+        return next(iter(found.values())) if len(found) == 1 else None
+
+    @staticmethod
+    def bare_word(w):
+        """Whether a word of the text looks like a move printed without its
+        number: its rank printed ("b5", "Qc7", "Bxf3!"), no stop or comma
+        after it, no bracket or quote before it."""
+        if w[-1] in ".,;:" or w[0] in "([{\"'“‘" or _RESULT_RE.match(w):
+            return False
+        core, _, _ = _strip_suffix(w)
+        if not core or _shape(w) != "strong" or core.isdigit() or len(core) < 2:
+            return False
+        # (a rank read from a letter is no bare move)
+        return bool(re.search(r"[a-h][1-8]$", core) or _CASTLE_RE.match(core.replace(" ", "")))
 
     @staticmethod
     def bare_parent(run, vars_, ply):

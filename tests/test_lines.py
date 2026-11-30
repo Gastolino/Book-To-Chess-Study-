@@ -901,3 +901,110 @@ def test_bare_move_the_moves_do_not_confirm_is_an_item_to_join(tmp_path):
     assert nodes[gap]["status"] == "failed" and nodes[gap]["raw"] == "Qb2"
     assert not [u for u in book["unattached"] if u["text"] == "Nbd7"]
     assert _comparable(book) == _comparable(_fresh(tmp, pdf, fix))
+
+
+def test_bare_reply_inside_its_comment_goes_on_with_the_variation(tmp_path):
+    """"7.Nf3 is harmless, as Black can respond with Bf5 and get an easy
+    game: 8.Bd3 Bxd3 9.Qxd3 c6": the reply stands inside the comment, not
+    as its last word, and the numbered run after the comment skips it. The
+    run has no place of its own (the game's bishop stands on d3 already),
+    one word between the variation and the run looks like a move, it is
+    legal after 7.Nf3 and the run reads on from it: it is the variation's
+    next move."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 is harmless, as Black can respond with Bf5 and get an",
+        "easy game: 8.Bd3 Bxd3 9.Qxd3 c6 with full equality."]))
+    nodes = book["nodes"]
+    c6 = nodes[_var(book, *QGD, "Nf3", "Bf5", "Bd3", "Bxd3", "Qxd3", "c6")]
+    assert c6["number"] == 9 and c6["black"] and not c6["main"]
+    bf5 = _var(book, *QGD, "Nf3", "Bf5")
+    assert nodes[bf5]["number"] == 7 and nodes[bf5]["black"] and nodes[bf5]["status"] == "ok"
+    (m,) = [m for p in book["pages"] for m in p["marks"] if m["node"] == bf5]
+    assert m["raw"] == "Bf5" and m["status"] == "ok"
+    assert _sans(book, _line_with(book, "Bg5")) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+    assert not book["unattached"]
+
+
+def test_bare_reply_before_its_comment_and_a_bracket(tmp_path):
+    """"7.Nf3 Bf5! The bishop comes out ... (the modest 7...c6 is playable
+    too) 8.Bd3 Bxd3": the reply stands first, with a comment and a
+    bracketed alternative before the run that goes on after it; the moves
+    in the bracket are no candidates."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 is harmless: Bf5! The bishop comes out before the pawns",
+        "close it in (the modest 7...c6 8.Bd3 is playable too) 8.Bd3 Bxd3",
+        "9.Qxd3 c6 with full equality."]))
+    nodes = book["nodes"]
+    c6 = nodes[_var(book, *QGD, "Nf3", "Bf5", "Bd3", "Bxd3", "Qxd3", "c6")]
+    assert c6["number"] == 9 and c6["black"]
+    assert nodes[_var(book, *QGD, "Nf3", "c6", "Bd3")]["number"] == 8
+    assert not book["unattached"]
+
+
+def test_two_bare_moves_that_both_read_stay_text(tmp_path):
+    """Two words of the comment look like moves, both are legal after the
+    variation and the run reads on from either: the text does not say which
+    was played, and neither is placed."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 is harmless: both c6 here and Nbd7 at once are fine for",
+        "Black, for example 8.Bd3 Re8 9.O-O with a level game."]))
+    nodes = book["nodes"]
+    nf3 = nodes[_var(book, *QGD, "Nf3")]
+    assert not nf3["children"]
+    assert not [m for p in book["pages"] for m in p["marks"] if m["raw"] in ("c6", "Nbd7")
+                and m["status"] != "ok"]
+    assert any(u["text"].startswith("8.Bd3") for u in book["unattached"])
+
+
+def test_bare_reply_inside_its_comment_wins_over_the_games_own_move(tmp_path):
+    """"7.Nf3 changes little after Nbd7 when White goes on as in the game:
+    8.Qc2 Re8 9.h3": the run would also read as a variation of the game's
+    own eighth move, as it does after a reply that is the comment's last
+    word; the reply printed between the variation and the run decides."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 changes little after Nbd7 when White goes on as in the",
+        "game: 8.Qc2 Re8 9.h3 with a small edge."]))
+    nodes = book["nodes"]
+    h3 = nodes[_var(book, *QGD, "Nf3", "Nbd7", "Qc2", "Re8", "h3")]
+    assert h3["number"] == 9 and not h3["main"]
+    assert not book["unattached"]
+
+
+def test_bare_word_after_a_cue_of_a_plan_is_no_reply(tmp_path):
+    """"7.Nf3 with the idea of c6 and a later break. 8.Bd3 Re8": the word
+    names a plan, so no move is made of it, and the run after it, which no
+    other word explains, stands in no line."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 is met with the idea of c6 and a later break in the",
+        "centre, for example 8.Bd3 Re8 9.O-O with a level game."]))
+    nodes = book["nodes"]
+    assert not nodes[_var(book, *QGD, "Nf3")]["children"]
+    assert not [m for p in book["pages"] for m in p["marks"] if m["raw"] == "c6"]
+
+
+def test_bare_word_before_another_run_is_no_reply(tmp_path):
+    """"Some players push e4 ... So we will play 7.Nf3 here. Thus 7...c6
+    8.Bd3 Re8": Black's seventh move goes on from 7.Nf3, the run printed
+    between the game's last move and it; the word "e4" before that run is
+    not White's seventh move, though it is legal and the run would read
+    after it."""
+    book = _build(tmp_path, _bare_book([
+        "Some players push e4 at once, but that is for later. So we",
+        "will play 7.Nf3 here. Thus 7...c6 8.Bd3 Re8 is solid for Black."], main=False))
+    nodes = book["nodes"]
+    assert nodes[_var(book, *QGD, "Nf3", "c6", "Bd3", "Re8")]["number"] == 8
+    assert not [n for n in nodes.values() if n["san"] == "e4" and n["number"] == 7]
+    assert not book["unattached"]
+
+
+def test_a_square_named_in_the_comment_is_no_reply(tmp_path):
+    """"7.Nf3 leaves the knight a post on c6 ..., while Nbd7 is solid too:
+    8.Bd3 Re8": "on c6" names a square, though a pawn could go there and
+    the run would read after it; the reply is the other word."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 leaves the knight a fine post on c6 in some lines, while",
+        "Nbd7 is solid too: 8.Bd3 Re8 9.O-O with a level game."]))
+    nodes = book["nodes"]
+    assert nodes[_var(book, *QGD, "Nf3", "Nbd7", "Bd3", "Re8", "O-O")]["number"] == 9
+    assert not [m for p in book["pages"] for m in p["marks"] if m["raw"] == "c6"]
+    assert not book["unattached"]
