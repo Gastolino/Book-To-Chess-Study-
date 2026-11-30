@@ -664,7 +664,7 @@ class _Parsed:
     parses: list
 
 
-_RESULT_RE = re.compile(r"^(?:1-0|0-1|l-0|0-l|1-o|o-1|l-o|o-l|1/2-1/2|½-½|Y2-Y2|1/2-l/2|1:0|0:1)$")
+_RESULT_RE = re.compile(r"^(?:1-0|0-1|l-0|0-l|1-o|o-1|l-o|o-l|1/2-1/2|½-½|Y[2z]-Y[2z]|1/2-l/2|1:0|0:1)$")
 _CASTLE_RE = re.compile(r"^[0Oo°](?:[-–—_.]?[0Oo°]){1,2}$")
 _PAREN_ANN = re.compile(r"\((?:[!?]{1,2})\)$")
 

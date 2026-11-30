@@ -303,6 +303,13 @@ def test_square_left_over_is_no_certain_reading():
     assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
 
 
+def test_half_point_as_ocr_prints_it():
+    # "Yz-Yz" is OCR's "½-½" (kia pp. 23, 99, 154; gpa p58): the result, which
+    # ends the game, and no move of it
+    toks = tokenize("40.Rxf7+ Kg8 Yz-Yz", lenient=True)
+    assert [(t.kind, t.raw) for t in toks][-2:] == [("move", "Kg8"), ("result", "Yz-Yz")]
+
+
 def test_bang_read_as_1_after_a_square():
     # "c41?" is c4!? and "d3l" d3! with the "!" read as 1 or l, not a move to
     # the first rank ("Kh1", "Ne1") with "c4" read as junk
