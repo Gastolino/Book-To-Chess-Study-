@@ -3097,6 +3097,14 @@ class _Builder:
                 return True             # the moves reach a diagram printed around them
             if clean and bf > 0 and cp > bp:
                 return True             # reads cleanly where the default does not
+            if (c["line"] is not None and not b["hits"] and clean and bf == 0 and cp >= bp
+                    and len(c["decs"]) == len(b["decs"])
+                    and sum(d.cost for d in b["decs"]) - sum(d.cost for d in c["decs"])
+                    >= RESYNC_MARGIN and any(d.cost >= RESYNC_STRETCH for d in b["decs"])):
+                # the line before, whose next move the run numbers, reads the
+                # moves as printed, and the diagram only by stretching them
+                # (a board that shows a position the notes imagine)
+                return True
             return cp >= bp + 3 and cf < bf and cc <= bc + 0.5
 
         for c in scored:
