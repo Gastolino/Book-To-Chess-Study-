@@ -1062,3 +1062,16 @@ def test_a_square_named_in_the_comment_is_no_reply(tmp_path):
     assert nodes[_var(book, *QGD, "Nf3", "Nbd7", "Bd3", "Re8", "O-O")]["number"] == 9
     assert not [m for p in book["pages"] for m in p["marks"] if m["raw"] == "c6"]
     assert not book["unattached"]
+
+
+def test_a_run_after_a_bracket_closed_before_a_colon_goes_on_with_the_variation(tmp_path):
+    """"7.Nf3 (a quiet move): Bf5 8.Bd3 Bxd3": the colon printed against
+    the closing bracket does not keep the bracket open; the run after it
+    stands outside it, as the variation it goes on with does."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 is harmless (a quiet move): Bf5 8.Bd3 Bxd3 9.Qxd3 c6",
+        "with full equality."]))
+    nodes = book["nodes"]
+    c6 = nodes[_var(book, *QGD, "Nf3", "Bf5", "Bd3", "Bxd3", "Qxd3", "c6")]
+    assert c6["number"] == 9 and c6["black"]
+    assert not book["unattached"]

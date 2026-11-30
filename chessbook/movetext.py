@@ -1449,6 +1449,11 @@ def _pieces(text: str) -> list[tuple[int, int]]:
             elif ch in ")]}" or (ch in ",;" and e - s >= 2):
                 trail.append((e - 1, e))
                 e -= 1
+            elif ch in ".:" and e - s >= 2 and w[-2] in ")]}" and not _PAREN_ANN.search(w[:-1]):
+                # the stop or colon after a closing bracket ("(see above).",
+                # "(combination alert):"): the bracket closes there
+                trail.append((e - 1, e))
+                e -= 1
             elif (ch == "." and e - s >= 2 and w[-2] in "12345678#+!?t"
                   and not re.match(r"^[0-9lIOoSsB|]{1,3}[.…•·]+$", w)):
                 trail.append((e - 1, e))
