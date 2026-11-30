@@ -284,7 +284,15 @@ class Decoded:
     the first rank) or supplies a rank the print lacks, or reads a capture
     mark the print shows for a move that takes nothing, or a capture for a
     move printed with no mark: the print, read literally, is another move. OCR's slips of shape that name no square
-    ("s" for 5, "l" for 1) are no such slip.
+    ("s" for 5, "l" for 1) are no such slip. lone_slip is True when the
+    reading takes the square the print names for another square (a file
+    letter or a rank digit read as another, an "l" after a file letter read
+    as another rank than the first, castling read to the other side) and
+    nothing else in the print bears the move out: no check sign on a move
+    that gives check, no capture mark on a move that takes, no square that
+    the piece leaves (long notation). Such a reading fits a line that went
+    wrong as well as OCR's slip in a line read right, so it is a guess
+    wherever it stands.
     """
     raw: str
     start: int
@@ -304,6 +312,7 @@ class Decoded:
     capture_mark: Optional[bool] = None
     glyph_lost: bool = False
     slip: bool = False
+    lone_slip: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -2805,6 +2814,27 @@ def _names_other(prs, raw, m, pt, is_cap, scorer) -> bool:
                 and not scorer.implies_capture(prs.prefix))
 
 
+def _other_square(prs, parsed, m, board) -> bool:
+    """True when the reading prs of move m takes the square the print names
+    for another square: a file letter read as another file ("Nc6" as Ne6),
+    a rank digit after its file letter as another rank ("Qe1" as Qe7), an
+    "l", "I" or "|" after a file letter as another rank than the first
+    ("Qdl" as Qd7; the "fl" that OCR sets for an f-file square is read apart,
+    RANK_READ), or castling as castling to the other side."""
+    if parsed.castle:
+        return (parsed.castle == "K") != board.is_kingside_castling(m)
+    if prs is None or prs.whole or prs.fch is None:
+        return False
+    if prs.fch in "abcdefgh" and "abcdefgh".index(prs.fch) != chess.square_file(m.to_square):
+        return True
+    if prs.rch is None:
+        return False
+    rank = chess.square_rank(m.to_square)
+    if prs.rch in "12345678":
+        return int(prs.rch) - 1 != rank
+    return prs.rch in ("l", "I", "|") and prs.fch in "abcdefgh" and rank != 0
+
+
 def _has_failure(node) -> bool:
     while node is not None:
         node, entry = node
@@ -3031,11 +3061,14 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             elif prs.prefix in scorer.letters:
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
+        lone = _other_square(prs, parsed, m, b) and not (
+            (parsed.check and b.gives_check(m))
+            or (prs is not None and ((prs.cap is True and is_cap) or prs.long)))
         san = b.san(m)
         b.push(m)
         sq = (prs.fch, prs.rch) if prs is not None else (None, None)
         cap_mark = (prs.cap is True) if prs is not None else None
         out.append(Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, san, m.uci(),
                            b.fen(), status, alts, round(mine_c, 3), glyph,
-                           _annotation(parsed, prs), sq, missing, cap_mark, lost, slip))
+                           _annotation(parsed, prs), sq, missing, cap_mark, lost, slip, lone))
     return out

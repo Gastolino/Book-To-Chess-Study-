@@ -254,6 +254,34 @@ def test_slip_of_a_named_square_or_capture_mark():
     assert d.san[:2] == "Ra" and d.slip
 
 
+def test_lone_slip_of_a_square():
+    # a square read as another square with nothing else in the print to bear
+    # the move out is a lone slip (Decoded.lone_slip): a file letter or rank
+    # digit read as another, an "l" after a file letter read as another rank
+    # than the first, castling read to the other side
+    def one(fen, text):
+        (d,) = decode(chess.Board(fen), find_sequences(text)[0].tokens)
+        return d.san, d.lone_slip
+    queen = "4q1k1/r4p1p/P3b1p1/R1b1p3/4P2P/6P1/3Q1P1K/8 b - - 0 40"
+    assert one(queen, "40...Qc7") == ("Qe7", True)
+    assert one(queen, "40...Qe7") == ("Qe7", False)
+    retreat = "r1bq1rk1/1pp2pbp/n4np1/p1P1p3/Q3P3/2N1BN1P/PP3PP1/3RKB1R w K - 2 12"
+    assert one(retreat, "12.Qdl") == ("Qd7", True)          # planning p104 prints "12 Qd1"
+    castle = "rn2k2r/ppqnbppp/2p1p1b1/3p4/6PN/3PPN1P/PPP1QPB1/R1B1K2R b KQkq - 4 11"
+    assert one(castle, "11...0-0-0") == ("O-O", True)        # kia p291
+    assert one(castle, "11...0-0") == ("O-O", False)
+    # a check sign on a move that gives check, a capture mark on a move that
+    # takes, and the square the piece leaves bear the reading out
+    bishop = "7k/pp5p/8/b3p3/b1P1PpBn/2PP4/P6P/3N1NK1 b - - 2 43"
+    assert one(bishop, "43...Bh6+") == ("Bb6+", False)       # the Primer p231 prints Bb6+
+    assert one(bishop, "43...Bh6") == ("Bb6+", True)
+    rook = "8/5pkp/4b1p1/2Q5/pp2P3/P5PP/1Pr2PB1/3R2K1 b - - 0 28"
+    assert one(rook, "28...Rxe5") == ("Rxc5", False)         # kia p84 prints Rxc5
+    # OCR's shapes that name no other square are no slip
+    assert one("6k1/5ppp/8/8/7P/8/5PP1/6K1 w - - 0 1", "1.hs") == ("h5", False)
+    assert one("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "1.Rel") == ("Re1", False)
+
+
 def test_bang_read_as_1_after_a_square():
     # "c41?" is c4!? and "d3l" d3! with the "!" read as 1 or l, not a move to
     # the first rank ("Kh1", "Ne1") with "c4" read as junk

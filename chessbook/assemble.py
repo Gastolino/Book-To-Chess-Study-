@@ -2626,7 +2626,7 @@ class _Builder:
         no square or capture mark taken for another, no glyph lost and no
         move supplied (a threat is placed only on its own evidence)."""
         return bool(decs) and _fit(decs)[0] == 0 and not any(
-            d.status != "ok" or d.slip or d.glyph_lost or d.missing_before
+            d.status != "ok" or d.slip or d.lone_slip or d.glyph_lost or d.missing_before
             or (d.capture_mark and d.san and "x" not in d.san) for d in decs)
 
     def inline_run(self, run):
@@ -3905,13 +3905,17 @@ class _Builder:
             if d.alternatives:
                 self.nodes[nid]["alternatives"] = list(d.alternatives[:4])
             said = self.misread_move(tok) if tok.prefer == d.san else None
-            if d.status == "ok" and d.slip and not said and not tok.forced \
-                    and (branch or self.doubt_before(L, parent)):
+            if d.status == "ok" and not said and not tok.forced and (
+                    d.lone_slip or (d.slip and (branch or self.doubt_before(L, parent)))):
                 # a misread square or capture mark where the line may have gone
                 # wrong, or where a note's moves leave the line (the note may
                 # branch off at another move, kia p141 "20...Bb5" read as Bh8
                 # after the game's 20.Nxc6): the move the print names may be
-                # the line's, not this
+                # the line's, not this. A square read as another square with
+                # nothing else in the print to bear the move out (lone_slip)
+                # is such a guess anywhere: the line may have gone wrong
+                # unseen (kia p308 "19 Nc6" read as Ne5, planning p104
+                # "12 Qdl" as Qd7)
                 self.nodes[nid]["status"] = "guessed"
             elif d.status == "ok" and not said and not tok.forced and self.letter_lost(tok, d):
                 # a piece letter of the notation read as another piece: the
@@ -7337,13 +7341,15 @@ class _Builder:
             seen += 1
             mine = n.get("corrected") in ("move", "symbol") and not n.get("auto")
             if not mine:
-                if n["status"] != "ok":
-                    return (f"the program reads {self.move_words(x)} only with doubt, so it does "
-                            "not read on from it by itself")
-                d = self.read_node(x)
+                # (a move read as another square than its print names is a
+                # guess as well, a lone slip: the print tells the reader more)
+                d = self.read_node(x) if n["status"] in ("ok", "guessed") else None
                 if d is not None and self.printed_says(n["raw"], d, n["san"], n["uci"]) is False:
                     return (f"the program reads {self.move_words(x)} where the book prints "
                             f"{self.shown_move(n['raw'])}, so it does not read on from it by itself")
+                if n["status"] != "ok":
+                    return (f"the program reads {self.move_words(x)} only with doubt, so it does "
+                            "not read on from it by itself")
             x = n["parent"]
         return None
 
