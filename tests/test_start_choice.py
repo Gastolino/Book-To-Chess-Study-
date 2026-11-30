@@ -445,6 +445,39 @@ def test_doubtful_square_is_corrected(tmp_path):
     assert diag["p3-1"]["fen"] == lost           # the reading itself is kept
 
 
+def test_moves_go_on_from_their_line_not_from_an_imagined_diagram(tmp_path):
+    """A line of the notes ends at 1...Kf8; the text then imagines the
+    a-pawns two squares further, a diagram shows that position, and the
+    moves numbered on from the line follow. They read from the diagram too,
+    but only by taking 3.Rxa7 and 3...Rxa2 for moves that capture nothing,
+    while from the line's last position they read as printed: the line goes
+    on, and the diagram starts nothing."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(3)
+    b.pictures("Diagram 1")
+    b.line("White is safe after 1.Kf1 Kf8 as the kings come in.")
+    b.prose(2)
+    b.line("Let us imagine the pawns on the a-file two squares further.")
+    b.pictures("Diagram 2")
+    b.prose(2)
+    b.line("2.Rd7 Re2 3.Rxa7 Rxa2", bold=True)
+    b.prose(3)
+    start = "4r1k1/p4ppp/8/8/8/8/P4PPP/3R2K1 w - - 0 1"
+    imagined = _after(start, "Kf1", "Kf8", "a4", "a5")
+    book = _build(tmp_path, b, {"p3-1": start, "p3-2": imagined})
+    line = _line_with(book, "Kf1")
+    assert _sans(book, line) == ["Kf1", "Kf8", "Rd7", "Re2", "Rxa7", "Rxa2"]
+    assert line["status"] == "ok" and line["diagram"] == "p3-1"
+    assert len([x for x in book["lines"] if "Rd7" in _sans(book, x)]) == 1
+    # a diagram the moves read from as printed still starts their line
+    book = _build(tmp_path, b, {"p3-1": start,
+                                "p3-2": _after(start, "Kf1", "Kf8", "h3", "h6")})
+    line = _line_with(book, "Rd7")
+    assert line["diagram"] == "p3-2" and _sans(book, line) == ["Rd7", "Re2", "Rxa7", "Rxa2"]
+
+
 def test_answer_label_is_not_a_move():
     text = "14 ... Kh8 15 Ng5 Answer: 15 ... Qe8! 16 Rc1 Nb6 17 Ng4 Na4 18 Rb1 Answer: 20 Ne4"
     raws = [t.raw for s in find_sequences(text, lenient=True, dotless=True) for t in s.moves]
