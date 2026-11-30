@@ -594,6 +594,25 @@ def test_square_read_as_another_square_needs_a_second_witness(tmp_path):
     assert all(st == "ok" for st in borne)
 
 
+def test_rank_glyph_named_as_another_rank(tmp_path):
+    """A font may hold a glyph of its own for a digit that its text layer
+    names as another (gpa's bold font draws the 7 of "19...Qe7" and
+    "18...Qc7" with a glyph named "1"). Here the "1" of a second font stands
+    where the game moves to the seventh rank, three times, and nowhere as a
+    1: the moves show what the glyph draws, and the last pass reads it so.
+    The moves are then read as printed, with no slip and no doubt."""
+    game = [GAME_EN[0], GAME_EN[1],
+            [("6.Nxf", True), ("1", "hebo"), (" Kxf", True), ("1", "hebo"), (" 7.Qf3+ Ke6", True)],
+            [("8.Nc3 Nce", True), ("1", "hebo")]]
+    pdf = make_book(tmp_path / "little.pdf", game=game, ocr=True)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    nodes = book["nodes"]
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN + ["Ne7"]
+    assert [nodes[i]["raw"] for i in ids][10:12] == ["Nxf7", "Kxf7"] and nodes[ids[15]]["raw"] == "Nce7"
+    assert all(nodes[i]["status"] == "ok" for i in ids)
+
+
 def test_misread_square_where_a_note_leaves_the_line_is_not_certain(tmp_path):
     """A note's first move off the line read through a slip of its square
     ("5...Na6", where the knight reaches a5, not a6) may stand at another move

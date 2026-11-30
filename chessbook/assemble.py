@@ -7808,46 +7808,62 @@ def shape_disagreements(shapes, spots, glyphs):
 
 
 def square_twins(builder, doc):
-    """The glyphs that draw another file letter than the text layer names
-    (ClearScan, see pdftext.set_letter_map): {(font, glyph id): letter}.
+    """The glyphs that draw another file letter, or another rank, than the
+    text layer names (ClearScan, see pdftext.set_letter_map): {(font, glyph
+    id): character}.
 
     Each move of the lines (and variations) whose square only one of the
     readings of its file letter makes legal (movetext FILE_READ: b and h, c
-    and e) tells which letter the glyph of that letter stands for. A glyph
-    that the moves read as another letter TWIN_MIN times or more, and in
-    TWIN_SHARE of the moves that tell, is that letter."""
+    and e) tells which letter the glyph of that letter stands for, and each
+    move whose square only one of the readings of its rank digit makes legal
+    (RANK_READ: 1 and 7, 3 and 8) which rank the glyph of that digit. A glyph
+    that the moves read as another character TWIN_MIN times or more, and in
+    TWIN_SHARE of the moves that tell, is that character (gpa's bold font
+    has a glyph of its own for the 7 of "Qe7" and "Qc7", named "1")."""
     told = defaultdict(Counter)
     for n in builder.nodes.values():
         if not n.get("uci") or not n.get("raw") or not n.get("bbox") or not n.get("page") \
                 or n.get("parent") is None or n["status"] not in ("ok", "guessed", "ambiguous"):
             continue
-        at = list(re.finditer(r"([a-h])[1-8lISsB]", n["raw"]))
+        at = list(re.finditer(r"([a-h])([1-8lISsB])", n["raw"]))
         fen = builder.nodes[n["parent"]]["fen"]
         if not at or not fen:
             continue
-        letter = at[-1].group(1)
+        letter, digit = at[-1].group(1), at[-1].group(2)
         own = "abcdefgh".index(letter)
         twins = {f for f in FILE_READ.get(letter, {}) if f != own}
         board = chess.Board(fen)
         mv = chess.Move.from_uci(n["uci"])
         piece, f, r = (board.piece_type_at(mv.from_square), chess.square_file(mv.to_square),
                        chess.square_rank(mv.to_square))
-        if not twins or (f != own and f not in twins):
-            continue
 
-        def legal(g):
-            return any(x.to_square == chess.square(g, r) and
+        def legal(g, h):
+            return any(x.to_square == chess.square(g, h) and
                        board.piece_type_at(x.from_square) == piece for x in board.legal_moves)
-        if any(legal(g) for g in ({own} | twins) - {f}):
-            continue                # both readings legal: the move tells nothing
-        x0, y0, x1, y1 = n["bbox"]
-        drawn = sorted((g for g in pt.square_glyphs(doc, n["page"] - 1) if g[0] == letter and
-                        x0 <= (g[3][0] + g[3][2]) / 2 <= x1 and y0 <= (g[3][1] + g[3][3]) / 2 <= y1),
-                       key=lambda g: g[3][0])
-        if len(drawn) != n["raw"].count(letter):
-            continue
-        g = drawn[n["raw"][:at[-1].start()].count(letter)]
-        told[(g[1], g[2], letter)]["abcdefgh"[f]] += 1
+
+        def glyph(ch, before):
+            """The glyph of the character ch of the token, the one after
+            before of its kind, or None where the page does not show them all."""
+            x0, y0, x1, y1 = n["bbox"]
+            drawn = sorted((g for g in pt.square_glyphs(doc, n["page"] - 1) if g[0] == ch and
+                            x0 <= (g[3][0] + g[3][2]) / 2 <= x1
+                            and y0 <= (g[3][1] + g[3][3]) / 2 <= y1), key=lambda g: g[3][0])
+            return drawn[before] if len(drawn) == n["raw"].count(ch) else None
+
+        if twins and (f == own or f in twins) \
+                and not any(legal(g, r) for g in ({own} | twins) - {f}):
+            # (both readings legal: the move tells nothing)
+            g = glyph(letter, n["raw"][:at[-1].start()].count(letter))
+            if g is not None:
+                told[(g[1], g[2], letter)]["abcdefgh"[f]] += 1
+        if digit in "12345678" and f == own:
+            mine = int(digit) - 1
+            others = {h for h in RANK_READ.get(digit, {}) if h != mine}
+            if others and (r == mine or r in others) \
+                    and not any(legal(f, h) for h in ({mine} | others) - {r}):
+                g = glyph(digit, n["raw"][:at[-1].start() + 1].count(digit))
+                if g is not None:
+                    told[(g[1], g[2], digit)][str(r + 1)] += 1
     out = {}
     for (font, gid, named), c in told.items():
         (letter, k), = c.most_common(1)
@@ -8042,12 +8058,12 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
                 k = 0
                 continue
         if k + 2 == passes and not exact:
-            # glyphs of a font traced from the scan that draw another file
-            # letter than the text names: the last pass reads that letter
+            # glyphs of a font that draw another file letter, or another
+            # rank, than the text names: the last pass reads what they draw
             twins = square_twins(builder, doc)
             if twins:
                 pt.set_letter_map(doc, twins)
-                say(f"read {len(twins)} glyphs of square letters as the letters they draw")
+                say(f"read {len(twins)} glyphs of square letters and ranks as what they draw")
         k += 1
     if ctx.get("fix") is not None:
         fix = fixes.normalise(ctx["fix"])
