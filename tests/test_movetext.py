@@ -336,6 +336,25 @@ def test_nested_parentheses():
                    (12, True, 0)]
 
 
+def test_a_bracket_closes_before_a_stop_or_a_colon():
+    """"(16.Nxe6+ and 17.Nxd8). Later 18.Nf3", "EXERCISE (combination
+    alert): Find it. 16...Nf3": a full stop or a colon printed against the
+    closing bracket does not keep the bracket open, so the runs after it
+    stand outside it, and the move before it is read without them."""
+    def got(text):
+        return [(s.first_number, s.black_first, s.depth, [t.raw for t in s.moves])
+                for s in find_sequences(text, exact=True)]
+    assert got("16.Be6 (16.Nxe6+ and 17.Nxd8). Later 18.Nf3 Qd7 wins") == [
+        (16, False, 0, ["Be6"]), (16, False, 1, ["Nxe6+"]), (17, False, 1, ["Nxd8"]),
+        (18, False, 0, ["Nf3", "Qd7"])]
+    assert got("16.Be6 (16.Nxe6+ Kh8): 16...Nf3 17.Qd7 wins") == [
+        (16, False, 0, ["Be6"]), (16, False, 1, ["Nxe6+", "Kh8"]), (16, True, 0, ["Nf3", "Qd7"])]
+    for text in ("16.Be6 EXERCISE (combination alert): Find it. 16...Nf3 17.Qd7 wins",
+                 "16.Be6 (see the note above). Later 16...Nf3 17.Qd7 wins",
+                 "16.Be6 [a blunder]. Later 16...Nf3 17.Qd7 wins"):
+        assert got(text) == [(16, False, 0, ["Be6"]), (16, True, 0, ["Nf3", "Qd7"])]
+
+
 def test_a_long_square_bracket_stays_open_and_a_colon_joins_moves():
     """A note in square brackets runs on for a page (alekhine p27: "[ Topalov
     may have been better off entering the firestorm with 13.dxc5!? : Nxc3!
