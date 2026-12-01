@@ -341,3 +341,33 @@ def test_cyrillic_letters_that_look_latin_read_as_the_latin_ones(tmp_path):
     text = " ".join(ln["text"] for i in range(doc.page_count) for ln in pdftext.page_lines(doc, i))
     assert "1 e4 e5 2 Nf3 Nc6 3 Bc4 Nf6" in text and "Na5" in text
     assert "Каспаров" in text
+
+
+def test_castling_on_a_line_above_a_board_is_a_move_not_its_label(tmp_path):
+    """"7 0-0" on a line of its own above a board, as an annotated game
+    prints the move that the diagram shows: the move of the game, and no
+    label "70-0" of the board."""
+    from chessbook.assemble import build_book
+    from test_assemble import line_titled, main_line, sans
+    chapter = _kindle_game(
+        _spans("1 e4 e5 2 Nf3 Nc6 3 Bc4 Bc5"),
+        "<p>The Giuoco Piano, the quiet game.</p>",
+        _spans("4 0-0"),
+        '<p><img src="board1.png" width="344" height="300" alt="Diagram"/></p>',
+        _spans("4 ... Nf6 5 d3 d6 6 Bg5 h6 7 Bxf6 Qxf6 8 Nc3 Be6 9 Nd5 Qd8 10 c3 a6"),
+        "<p>Black asks the bishop at once.</p>")
+    import chess
+    board = chess.Board()
+    for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "O-O"):
+        board.push_san(san)
+    src = make_epub(tmp_path / "x.epub", chapter=chapter, margin=True)
+    first = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    boards = [d for pg in first["pages"] for d in pg["diagrams"]]
+    assert [d["label"] for d in boards] == [None, "1", "2"]
+    book = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books",
+                      diagram_fens={boards[0]["id"]: board.fen()})
+    game = line_titled(book, "Smith - Jones")
+    ids = main_line(book, game)
+    assert game["status"] == "ok" and sans(book, ids)[:12] == [
+        "e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "O-O", "Nf6", "d3", "d6", "Bg5", "h6"]
+    assert len(ids) == 20 and len([x for x in book["lines"] if x["title"].startswith("Smith")]) == 1

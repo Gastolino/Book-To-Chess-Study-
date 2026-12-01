@@ -1281,7 +1281,8 @@ def page_lines(doc, page_index, fonts=None):
             continue
         t, r = rl["raw_text"], rl["raw_bbox"]
         m = LABEL_RE.match(t.replace(" ", "") if len(t) <= 8 else t)
-        if (m and m.group(1) not in RESULTS and head_y < (r.y0 + r.y1) / 2 < H - head_y
+        if (m and m.group(1) not in RESULTS and not _s1.CASTLING_MOVE_RE.match(t)
+                and head_y < (r.y0 + r.y1) / 2 < H - head_y
                 and not any(r.intersects(pc + (-12, -4, 12, 4)) and not between_boards(r, pc)
                             for pc in pics)
                 and not continues_as_move(r, row_texts)):
