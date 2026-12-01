@@ -44,7 +44,9 @@ def test_glyph_table_whole_and_by_share():
 def test_junk_that_begins_with_a_letter():
     # the Primer p297 prints "3.Rc1" for "B:cl": "B:" is the rook's figurine
     assert fits("B:cl", "Rc1", "r7/3KPk2/2R5/8/8/8/8/8 w - - 3 3")
-    assert not fits("B:cl", "Rc1", "r7/3KPk2/2R5/8/8/8/8/8 w - - 3 3", glyphs={})
+    # (p296 prints "1...Rb8+" for "B:bst": without the table, a king's move shows as well)
+    assert fits("B:bst", "Rb8+", "8/4K3/1r6/8/2k5/8/4P3/R7 b - - 0 1")
+    assert not fits("B:bs", "Rb8", "8/4K3/1r6/2k5/8/8/4P3/R7 b - - 0 1", glyphs={})
     assert not score.agrees("Bc1", "Rc1", GLYPHS)
     # p339 prints "20...Rxf7" for "gxf'7": "g" is the rook's, no pawn takes there
     fen = "2r2rk1/pp2bNpp/3q1n2/3n1RB1/3P4/1B5Q/PP4PP/3R2K1 b - - 0 20"
@@ -65,15 +67,28 @@ def test_check_sign_chooses_among_the_twins():
 
 
 def test_file_twins_need_a_second_witness():
-    # the Primer p231 prints "43...Bb6+" for "i.h6t", kia p84 "28...Rxc5" for ":xes"
+    # the Primer p231 prints "43...Bb6+" for "i.h6t", Planning p125 "36 Nh4+" for "lbb4+"
     bishop = "7k/pp5p/8/b3p3/b1P1PpBn/2PP4/P6P/3N1NK1 b - - 2 43"
     assert fits("i.h6t", "Bb6+", bishop)
     assert not fits("i.h6", "Bb6+", bishop)
-    assert fits(":xes", "Rxc5", "8/5pkp/4b1p1/2Q5/pp2P3/P5PP/1Pr2PB1/3R2K1 b - - 0 28", {})
+    assert fits("lbb4+", "Nh4+", "r7/4p2p/1p3pp1/3PPkb1/R7/5N1P/1R2KPP1/8 w - - 1 36", {"lb": "N"})
+    # a capture mark bears nothing out: Planning p93 prints "38 Rxh6", read Rxb6
+    assert not fits("l:txh6", "Rxb6", "2R5/3rkp2/1r1p1n1p/6p1/1R4PP/1B6/PP3P2/6K1 w - - 0 37", {})
+    # c and e are no twins, whatever bears the move out: kia p35 prints
+    # "18...Nxc5" (read Nxe5), the Primer p66 "2.Qe5+" (read Qc5+); kia p84
+    # prints "28...Rxc5" for ":xes", which the print cannot tell from those
+    assert not fits("ltlxc5", "Nxe5", "r3k2r/p1q2ppp/1pn1p3/2N1P3/2Pp1B1P/6P1/PP2QP2/3R1RK1 b kq - 0 18", {})
+    assert not fits("Wfe5t", "Qc5+", "8/8/8/4Q3/8/5K2/6r1/6k1 w - - 2 2")
+    assert not fits(":xes", "Rxc5", "8/5pkp/4b1p1/2Q5/pp2P3/P5PP/1Pr2PB1/3R2K1 b - - 0 28", {})
     # kia p95 prints "19 Nc3" where the program read Ne3, p308 "19 Nc6" (Ne5),
     # the Primer p271 "47.Kh4" for "b4" (right, but nothing bears it out)
     assert not fits("lbc6", "Ne5", "2rbqrk1/1bp2ppp/1pN1p3/p1n5/1P3B2/2P2QP1/P4PBP/3RR1K1 w - - 1 19", {})
     assert not fits("ct!.>b4", "Kh4", "6r1/6pp/kP2R3/6KP/6P1/8/8/8 w - - 1 47", {})
+    # an "l" after another file letter than f is the first rank: Planning p104
+    # prints "12 Qd1" (read Qd7), the Primer p400 "3.Nc1!!" (read Nc7)
+    assert not fits("'ifdl", "Qd7", "r1bq1rk1/1pp2pbp/n4np1/p1P1p3/Q3P3/2N1BN1P/PP3PP1/3RKB1R w K - 2 12",
+                    {"'if": "Q"})
+    assert not fits("\x18cl!!", "Nc7", "4N1K1/8/5p1p/5B1k/5PpP/6P1/7r/r7 w - - 2 3", {"\x18": "N"})
     # a rank digit is never another digit (kia p271 prints "12 Nf1", read Nxf7)
     assert not fits("ltlf1", "Nxf7", "r2qnrk1/pp1nbppp/2p3b1/3pN3/4P1P1/3P3P/PPPN1PB1/R1B1QRK1 w - - 1 12", {})
 

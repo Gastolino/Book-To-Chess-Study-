@@ -29,10 +29,14 @@ from the reading's state: three uses or more, nine in ten of them that
 piece; the junk may begin with a letter of the notation, "B:" for the
 Primer's rook, or be a file letter before a capture mark, "gxf'7" for Rxf7).
 Where such a print ends in a check sign, only the moves that give check are
-moves it may show. The twins among the file letters themselves ("h" for b,
-"e" for c) count only for a move that the print bears out a second time: a
-check sign on a move that gives check, or a capture mark on a move that
-takes ("i.h6t" for Bb6+, ":xes" for Rxc5; "Nc3" stays Nc3). In long
+moves it may show. The twin letters "h" and "b", both files, count only for
+a move that the print bears out a second time, by a check sign on a move
+that gives check ("i.h6t" for Bb6+; "Nb3" stays Nb3, and a capture mark
+bears nothing out: Planning p93 prints "38 Rxh6", read Rxb6). "c" and "e"
+are never twins (KIA p35 prints "18...Nxc5", read Nxe5; the Primer p66
+"2.Qe5+", read Qc5+). An "l" for a rank is the first rank, and the second
+or the seventh only after the f-file's letter, where OCR sets "fl" for the
+square (Planning p104 prints "12 Qd1", read Qd7). In long
 notation the square the piece leaves is printed, so the move is one from
 that square: the "fl" set for an f-file square is then f1, f2, f3 or f7,
 and the "H" set for a rank and its "+" any rank with check ("Qc5-fl" for
@@ -173,7 +177,7 @@ def agrees(raw, san, glyphs=None):
 TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler"}
 
 # OCR's slips that change a square's letter into another square's letter
-# (b/h and c/e in ClearScan, "t" for f, "C" for c, "l" for 1, 2 or 7): such a
+# (b/h and c/e in ClearScan, "t" for f, "C" for c, "fl" for f1, f2 or f7): such a
 # print may show either square, so it counts as the program's move only where
 # the print read literally is no legal move in the position and the slip
 # leaves the program's move as the one legal move it can show.
@@ -186,12 +190,14 @@ RANK_TWIN = {"l": "127", "i": "17", "I": "17", "t": "17", "!": "1", "|": "1",
 
 
 # The twins among the file letters themselves (ClearScan and the Primer's OCR
-# set "h" for b and "e" for c, and the other way round). Both letters are
-# files, so such a print may show its twin only where the print bears the
-# move out a second time (agrees_here: a check sign on a move that gives
-# check, a capture mark on a move that takes).
-WIDE_TWIN = {"b": "bh", "h": "hb", "c": "ce", "e": "ec"}
-LONG_SEP = "-–—x:×"
+# set "h" for b, and ClearScan "b" for h). Both letters are files, so such a
+# print may show its twin only where the print bears the move out a second
+# time (agrees_here: a check sign on a move that gives check). A capture
+# mark is no such witness, and "c" and "e" are no such twins: on the page,
+# 6 of the 16 moves that c/e with a check or a capture let pass were wrong
+# (KIA pp. 35, 275, 276, Planning p39, the Primer pp. 66, 185), and so was
+# the one b/h move that a capture mark alone bore out (Planning p93).
+WIDE_TWIN = {"b": "bh", "h": "hb"}
 
 
 def twin_squares(raw, wide=False):
@@ -202,6 +208,10 @@ def twin_squares(raw, wide=False):
             files = WIDE_TWIN.get(raw[i], files)
         r = raw[i + 1]
         ranks = r if r in "12345678" else RANK_TWIN.get(r, "")
+        if r == "l" and "f" not in files:
+            # "fl" is OCR's sign for an f-file square; after another file
+            # letter an "l" is the first rank
+            ranks = "1"
         found = {f + x for f in files for x in ranks}
         if found:
             out.append((i, found))
@@ -295,7 +305,7 @@ def long_move(raw):
     elif f == "f" and r == "l":
         ranks = "1237"
     else:
-        ranks = RANK_TWIN.get(r, "")
+        ranks = "1" if r == "l" else RANK_TWIN.get(r, "")
     if not org or not ranks:
         return None
     return org[-1][1], {f + x for x in ranks}, r == "H"
@@ -372,15 +382,8 @@ def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
 
 def borne_out(raw, san):
     """The print bears the move san out a second time: it shows a check sign
-    and san gives check, or a capture mark before its square and san takes
-    (and no sign it shows fails)."""
-    chk = shows_check(raw)
-    bare = re.sub(r"[t!?+#]+$", "", raw)
-    sq = twin_squares(bare, wide=True) or twin_squares(raw, wide=True)
-    cap = bool(sq) and "x" in raw[max(0, sq[-1][0] - 2):sq[-1][0]]
-    if not (chk or cap):
-        return False
-    return not (chk and san[-1:] not in "+#") and not (cap and "x" not in san)
+    and san gives check."""
+    return shows_check(raw) and san[-1:] in "+#"
 
 
 def agrees_here(raw, san, fen, glyphs=None):
@@ -388,9 +391,9 @@ def agrees_here(raw, san, fen, glyphs=None):
     reading is no legal move in the position fen, read with a twin slip that
     leaves san the one legal move it shows (of the piece the book's glyph
     table gives the figurine's junk, where it gives one, and giving check
-    where the print shows a check sign). The twins among the file letters
-    (b/h, c/e) count only for a move that the print bears out a second time
-    (borne_out), and that is the one such move."""
+    where the print shows a check sign). The twin file letters b and h
+    count only for a move that the print bears out a second time (borne_out),
+    and that is the one such move."""
     if agrees(raw, san, glyphs):
         return True
     if not fen or not san or san.startswith("O-O"):
