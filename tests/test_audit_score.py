@@ -138,3 +138,33 @@ def test_glyph_for_a_piece_and_its_file():
     assert not fits("J\x1dM1t", "Rxd1", fen, g)     # a capture prints its mark
     assert fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", g)
     assert not fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", {})
+
+
+def test_the_figurines_picture_names_the_piece_the_table_does_not():
+    # the Primer p351 prints "15...Nxf2" for "t[}xfl": the table knows no
+    # "t[}", and the queen takes on f2 as well; the knight's picture tells
+    fen = "r1b2rk1/2p2ppp/p2b4/1p6/3P2nq/1BP2Q1P/PP3PP1/RNB1R1K1 b - - 0 15"
+    assert not fits("t[}xfl", "Nxf2", fen)
+    assert score.agrees_here("t[}xfl", "Nxf2", fen, GLYPHS, "N")
+    assert not score.agrees_here("t[}xfl", "Qxf2", fen, GLYPHS, "N")
+    # p179 prints "9.Rc5+" for "!:k5t" ("k" a c joined to the stroke before it)
+    fen = "r1b4r/ppQ2p2/8/1k2pPp1/8/3q4/1P4PP/2R3K1 w - - 0 9"
+    assert not fits("!:k5t", "Rc5+", fen)
+    assert score.agrees_here("!:k5t", "Rc5+", fen, GLYPHS, "R")
+    # the table's piece goes before the picture's: "g" is the rook's
+    fen = "2r2rk1/pp2bNpp/3q1n2/3n1RB1/3P4/1B5Q/PP4PP/3R2K1 b - - 0 20"
+    assert score.agrees_here("gxf'7", "Rxf7", fen, GLYPHS, "K")
+    assert not score.agrees_here("gxf'7", "Kxf7", fen, GLYPHS, "K")
+
+
+def test_the_score_reads_the_figurines_kept_with_the_reading(tmp_path, monkeypatch):
+    import pickle
+    import types
+    monkeypatch.setattr(score.books, "cache_dir", lambda code=None: tmp_path)
+    builder = types.SimpleNamespace(shapes={"351:262,450:t[}xfl": ("N", 0.99),
+                                            "1:2,3:x": ("Q", 0.6)})
+    with open(tmp_path / "book.pkl", "wb") as f:
+        pickle.dump(({}, {"builder": builder}), f)
+    # only a surely named picture counts
+    assert score.figurine_shapes("book") == {"351:262,450:t[}xfl": "N"}
+    assert score.figurine_shapes("none") == {}

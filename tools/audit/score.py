@@ -44,7 +44,13 @@ Qc5-f2, "Bd6-hH" for Bd6-h2+). What follows a promotion's "=" is the new
 piece and holds no square ("c8=Wft" for c8=Q+). Junk that the reading's
 table holds as a piece and the file of its square together (KIA's one
 glyph for the king and the f, "\\x9e8" for Kf8; the Primer's "JU4" for Rf4)
-reads, with the rank after it, as that piece's move to that square. The
+reads, with the rank after it, as that piece's move to that square. Where
+the table gives the junk no piece, the picture of the figurine names it: the
+piece that the reading's figurine shapes (chessbook/figshapes.py) give the
+token, where their group is named surely (SHAPE_SURE), counts as the piece
+the print names, as the table's would (the Primer prints "Nxf2" on p351 for
+"t[}xfl", "Rc5+" on p179 for "!:k5t", "Rc8" on p372 for ".1:k8"; KIA "Rf8"
+on p313 for ":ts"; Planning "Rxf2" on p71 for "lht2"). The
 success rate of a book is READ / TOKENS. It also prints the moves shown
 green against the print (WRONG), the measure of the silent errors. The
 check compares squares and piece letters with the text layer, so in a
@@ -232,6 +238,27 @@ def twin_squares(raw, wide=False):
     return out
 
 
+# a figurine's picture names its piece for the score only from this confidence
+# of its group's name on (figshapes caps it at 0.99: a group named by its votes)
+SHAPE_SURE = 0.99
+
+
+def figurine_shapes(name, code=None):
+    """{token key: piece letter} of the move tokens whose figurine's picture
+    the reading named surely (figshapes.py, kept in the builder's state beside
+    the reading); empty where none was read or no state is kept."""
+    p = books.cache_dir(code) / f"{name}.pkl"
+    if not p.exists():
+        return {}
+    try:
+        with open(p, "rb") as f:
+            _, keep = pickle.load(f)
+        shapes = getattr(keep["builder"], "shapes", None) or {}
+    except Exception:
+        return {}
+    return {k: v[0] for k, v in shapes.items() if v and v[1] >= SHAPE_SURE}
+
+
 def glyph_counts(name, code=None):
     """The whole glyph table of a reading, junk -> {piece: count}, from the
     builder's state kept beside it (book.json lists the thirty commonest
@@ -364,7 +391,7 @@ def shows_check(raw):
     return bool(lm and lm[2])
 
 
-def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
+def twin_agrees(raw, san, glyphs=None, frm=None, wide=False, shape=None):
     # the Primer's OCR sets the ligature "ffi" for f8 (p314 prints Kf8 for
     # "'it>ffi"); "fi" for f7 is RANK_TWIN's "i" (p165 Kf7 for "@fi")
     raw = before_promotion(_joined(_norm(raw)), _norm(san), glyphs)
@@ -386,7 +413,7 @@ def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
         if not ss or frm not in org or ss[-1] not in dest:
             return False
         m = list(LONG.finditer(raw))[-1]
-        want = (glyphs or {}).get(printed_junk(raw0, m.start()))
+        want = (glyphs or {}).get(printed_junk(raw0, m.start())) or shape
         if want and want != piece:
             return False
         return not (raw[m.start() + 2] in "x×" and "x" not in san)
@@ -416,7 +443,7 @@ def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
     pos = sq[-1][0]
     # the figurine's junk before the square names its piece
     pre = raw[:pos].rstrip("x")
-    want = (glyphs or {}).get(printed_junk(raw0, len(pre)))
+    want = (glyphs or {}).get(printed_junk(raw0, len(pre))) or (shape if pre else None)
     if want and not (pre in "abcdefgh" and san[:2] == pre + "x") and want != piece:
         return False
     return not ("x" in raw[max(0, pos - 2):pos] and "x" not in san)
@@ -428,11 +455,12 @@ def borne_out(raw, san):
     return shows_check(raw) and san[-1:] in "+#"
 
 
-def agrees_here(raw, san, fen, glyphs=None):
+def agrees_here(raw, san, fen, glyphs=None, shape=None):
     """The move san agrees with raw, read literally or, where the literal
     reading is no legal move in the position fen, read with a twin slip that
     leaves san the one legal move it shows (of the piece the book's glyph
-    table gives the figurine's junk, where it gives one, and giving check
+    table gives the figurine's junk, where it gives one, or else of the
+    piece shape that the picture of the figurine names, and giving check
     where the print shows a check sign). The twin file letters b and h
     count only for a move that the print bears out a second time (borne_out),
     and that is the one such move."""
@@ -460,22 +488,24 @@ def agrees_here(raw, san, fen, glyphs=None):
     sq = squares(text)
     want = (glyphs or {}).get(printed_junk(_joined(_norm(raw)), len(text[:sq[-1][0]].rstrip("x")))) \
         if sq else None
+    want = want or shape
     # (in long notation, a move the print shows is one from the square it names)
     lm = long_move(text)
     if any(agrees(raw, m, glyphs) and (not lm or frm[m] in lm[0])
            and (not want or (m[:1] if m[:1] in "KQRBN" else "P") == want) for m in legal):
         return False
-    cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m])]
+    cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], shape=shape)]
     if shows_check(text):
         cands = [m for m in cands if m[-1:] in "+#"]
     if cands == [san]:
         return True
-    return [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], wide=True)
+    return [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], wide=True, shape=shape)
             and borne_out(text, m)] == [san]
 
 
-def score(book, twins=False, counts=None):
+def score(book, twins=False, counts=None, shapes=None):
     nodes = book["nodes"]
+    shapes = shapes or {}
     good = {}
     glyphs = glyph_pieces(book, counts) if twins else {}
 
@@ -487,7 +517,7 @@ def score(book, twins=False, counts=None):
         n = nodes[nid]
         if not twins:
             return agrees(raw, n.get("san"))
-        return agrees_here(raw, n.get("san"), fen_before(nid), glyphs)
+        return agrees_here(raw, n.get("san"), fen_before(nid), glyphs, shapes.get(n.get("key")))
 
     def path_ok(nid):
         if nid in good:
@@ -543,7 +573,8 @@ def main():
                 continue
             twins = name in TWIN_BOOKS
             s = score(books.load(name, code=c), twins=twins,
-                      counts=glyph_counts(name, c) if twins else None)
+                      counts=glyph_counts(name, c) if twins else None,
+                      shapes=figurine_shapes(name, c) if twins else None)
             out.setdefault(c, {})[name] = s
             tot[c][0] += s["tokens"]; tot[c][1] += s["read"]; tot[c][2] += s["wrong"]
             row += f"{s['rate']:>9}% ({s['read']}/{s['tokens']}, {s['wrong']} wrong)".rjust(26)

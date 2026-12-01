@@ -8,10 +8,11 @@ sys.path.insert(0, "tools/audit"); import books, score as s
 code = sys.argv[1]
 for name in sys.argv[2:]:
     b = books.load(name, code=code); N = b["nodes"]; g = s.glyph_pieces(b, s.glyph_counts(name, code))
+    sh = s.figurine_shapes(name, code)
     tw = name in s.TWIN_BOOKS
     def fits(k, raw):
         n = N[k]; p = n.get("parent"); fen = N[p]["fen"] if p in N else None
-        return s.agrees_here(raw, n.get("san"), fen, g) if tw else s.agrees(raw, n.get("san"))
+        return s.agrees_here(raw, n.get("san"), fen, g, sh.get(n.get("key"))) if tw else s.agrees(raw, n.get("san"))
     memo = {}
     def first_bad(k):
         chain = []; cur = k
