@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 
 from chessbook import figshapes  # noqa: E402
 from chessbook.assemble import build_book  # noqa: E402
-from chessbook.movetext import Token, decode, letter_symbol, symbol_span, tokenize  # noqa: E402
+from chessbook.movetext import GlyphModel, Token, decode, letter_symbol, symbol_span, tokenize  # noqa: E402
 
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 SYMBOLS = {"K": "♔", "Q": "♕", "R": "♖", "B": "♗", "N": "♘"}
@@ -134,14 +134,17 @@ def test_shape_chooses_the_piece():
     assert (queen.san, queen.status) == ("Qd2", "ok")
 
 
-def test_a_sure_shape_outweighs_the_junks_earlier_uses_in_the_run():
-    # every figurine is the same junk "W": four knights before it, the run's
-    # count of the junk's uses must not turn the bishop shown by the picture
-    # of 4.Wb5 into the knight that can reach b5 as well
+def test_a_shape_outweighs_the_junks_earlier_uses_in_the_run():
+    # the book prints every figurine as the same junk "W" (learnt as a
+    # knight, a bishop and a queen): four knights before it, the run's count
+    # of the junk's uses must not turn the bishop shown by the picture of
+    # 4.Wb5 into the knight that can reach b5 as well
+    glyphs = GlyphModel()
+    glyphs.learn([("W", "N")] * 4 + [("W", "B")] * 3 + [("W", "Q")] * 3)
     shapes = {"Wf3": "N", "Wc6": "N", "Wc3": "N", "Wf6": "N", "Wb5": "B"}
     toks = [replace(t, shape=(shapes[t.raw], 0.95)) if t.raw in shapes else t
             for t in tokenize("1.Wf3 Wc6 2.Wc3 Wf6 3.e3 e6 4.Wb5 a6")]
-    decs = decode(chess.Board(), toks)
+    decs = decode(chess.Board(), toks, glyphs=glyphs)
     assert [d.san for d in decs] == ["Nf3", "Nc6", "Nc3", "Nf6", "e3", "e6", "Bb5", "a6"]
     assert decs[6].status == "ok"
 

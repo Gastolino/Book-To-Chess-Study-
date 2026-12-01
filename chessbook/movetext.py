@@ -974,6 +974,14 @@ class _Scorer:
             return False
         return not (len(self.glyphs) and self.glyphs.strong(prefix))
 
+    def shared_glyph(self, prefix: Optional[str]) -> bool:
+        """True for junk that the book has shown whole often enough, as no
+        one piece nearly always: OCR prints it for several pieces."""
+        if not prefix or prefix in self.letters:
+            return False
+        n, share = self.glyphs.support(prefix)
+        return n >= GLYPH_STRONG_N and share < GLYPH_STRONG_SHARE
+
     def glyph_agrees(self, prefix: str, piece: str) -> bool:
         """True when the glyph model has learnt prefix well, as piece."""
         if not len(self.glyphs) or not self.glyphs.strong(prefix):
@@ -2361,13 +2369,13 @@ def _token_candidates(scorer, board, tok, parsed, gmap):
 
 def _run_candidates(scorer, board, tok, parsed, gmap):
     """The token's candidates (_shape_candidates), updated by the glyph's
-    earlier uses in the run (_adjusted) unless the picture of its figurine
-    was read surely: the shape speaks for this token itself, where the run's
-    count only guesses that the same junk stands for the same piece (a book
-    whose text gives every figurine the same junk letter has the knight's
-    junk read as a queen three times before)."""
+    earlier uses in the run (_adjusted), unless the picture of the token's
+    figurine was read and the book prints its junk for several pieces
+    (Scorer.shared_glyph: OCR gives the king and the queen the same "W"):
+    the run's count then only guesses that the junk stands for the piece it
+    stood for before, where the shape speaks for this token itself."""
     cands = _shape_candidates(scorer, board, tok, parsed)
-    if getattr(tok, "shape", None):
+    if getattr(tok, "shape", None) and cands and scorer.shared_glyph(cands[0][2]):
         return cands
     return _adjusted(cands, board, gmap, scorer)
 
