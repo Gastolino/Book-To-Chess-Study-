@@ -1606,7 +1606,10 @@ class _Builder:
         # ("6 tiJgf3 .i.e7 7 o-o o-o"): moves and numbers between main-font
         # words on both sides belong to the main line, and so do those that
         # end the printed line ("20 l:tb1 ti:\\c6") when the next line starts
-        # in the move font or they are the moves the numbering expects
+        # in the move font or they are the moves the numbering expects.
+        # A stretch that opens a bracket is a note the book set so: another
+        # move and its answer between the game's own ("10 Nf3 (10 Nge2?! c5!)
+        # 10 ... c5", the bracket in the body font)
         i = 0
         while i < len(out):
             if out[i] != "n" or i == 0 or out[i - 1] != "m":
@@ -1615,6 +1618,9 @@ class _Builder:
             j = i
             while j < len(out) and out[j] == "n":
                 j += 1
+            if words[i][:1] in "([":
+                i = j
+                continue
             # (the main-font word before may be the dots of a Black move's
             # number: "7 . . . ècs", whose junk glyph OCR set in the body font)
             dots = _after_number_dots(words, out, i)

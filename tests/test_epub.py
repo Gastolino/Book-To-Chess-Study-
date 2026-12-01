@@ -233,3 +233,41 @@ def test_svg_boards_come_through_as_pictures(tmp_path):
     book = build_book(make_epub(tmp_path / "s.epub", svg=True), output_dir=tmp_path / "output",
                       books_dir=tmp_path / "books")
     assert [d["kind"] for pg in book["pages"] for d in pg["diagrams"]] == ["board", "board"]
+
+
+# A game as calibre converts it from a Kindle book: the numbers have no dots,
+# Black's move after a note is "2 ... Nc6", the game is bold and the notes are
+# not, in spans of one paragraph.
+DOTLESS = ["1 e4 e5 2 Nf3 Nc6 3 Bc4 Nf6", "4 Ng5 d5 5 exd5 Nxd5", "6 Nxf7 Kxf7 7 Qf3+ Ke6", "8 Nc3"]
+
+
+def _spans(*parts):
+    """A paragraph whose parts take turns: bold for the game's moves (the
+    first part), plain for the notes."""
+    return "<p>" + " ".join(f"<b>{t}</b>" if k % 2 == 0 else f"<span>{t}</span>"
+                            for k, t in enumerate(parts)) + "</p>"
+
+
+def _kindle_game(*paragraphs):
+    return "<p><b>Smith - Jones,</b> London 1901</p>" + "".join(paragraphs)
+
+
+def test_a_note_in_brackets_between_the_moves_of_the_game_is_a_variation(tmp_path):
+    """"2 Nf3 (2 Bc4 Nf6!) 2 ... Nc6", the bracket in the notes' font between
+    moves in the game's font: another second move for White and its answer,
+    not Black's second move and White's third."""
+    from chessbook.assemble import build_book
+    from test_assemble import MAIN_SAN, _variation_after, line_titled, main_line, sans
+    chapter = _kindle_game(
+        _spans("1 e4 e5 2 Nf3", "(2 Bc4 Nf6!)", "2 ... Nc6 3 Bc4 Nf6"),
+        "<p>Black defends with the knight.</p>",
+        _spans("4 Ng5 d5 5 exd5 Nxd5", "(5 ... Na5 6 Bb5+)", "6 Nxf7 Kxf7 7 Qf3+ Ke6 8 Nc3"),
+        "<p>White has a strong attack.</p>")
+    book = build_book(make_epub(tmp_path / "x.epub", chapter=chapter),
+                      output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    game = line_titled(book, "Smith - Jones")
+    ids = main_line(book, game)
+    assert sans(book, ids) == MAIN_SAN, [(u["text"], u["reason"]) for u in book["unattached"]]
+    assert game["status"] == "ok"
+    assert _variation_after(book, ids[1], ["Bc4", "Nf6"])
+    assert _variation_after(book, ids[8], ["Na5", "Bb5+"])
