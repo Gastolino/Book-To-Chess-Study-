@@ -372,6 +372,12 @@ THREAT_REASON = "the text gives these moves as a threat or a plan, not as moves 
 # the line the plan is, read as moves (see is_threat).
 _PLAN_SUBJECTS = {"white", "black", "he", "she", "who", "i", "we", "they", "it", "which", "that",
                   "and", "also", "now", "then", "still"}
+# What may stand between the noun "plan" or "threat" and the moves that
+# carry it out or meet it, which are play from where they are printed:
+# "scotch Black's plan with 12 Re1!", "opposes White's plan of d3-d4 with
+# 8...e5", "implement this plan after 11...d6!" (but not "the threat of mate
+# with 20 Qxh7+", the threat's own moves).
+_MEANS_RE = re.compile(r"\s*(?:of\s+(?:\.\.\.\s?)?[KQRBN]?[a-h][1-8](?:-[a-h][1-8])*\s+)?(?:with|after)\s*$")
 # A threat the text says was made before the move it follows ("White was
 # threatening", "the threat was", "White threatened"), or that the move
 # answers ("Black meets the threat of 34 Nxe7 mate").
@@ -2529,6 +2535,8 @@ class _Builder:
             before = lead[:hits[-1].start()].split()
             if before and before[-1].lower().strip(",;") not in _PLAN_SUBJECTS:
                 return False             # the noun: "White's plans: 12 Qh4 f6"
+        if hits[-1].group().lower() in ("threat", "threats", "plan", "plans") and _MEANS_RE.match(tail):
+            return False                 # "scotch Black's plan with 12 Re1!": the moves that meet it
         if ")" in tail:
             return False                 # the threat was given in brackets before the run
         if _MOVE_STOP_RE.search(tail):
