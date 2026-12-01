@@ -789,6 +789,30 @@ def _bare_book(notes, main=True):
     return b
 
 
+def test_moves_that_end_in_a_sentence_go_on_with_the_line_before(tmp_path):
+    """On a page that OCR set wholly in the body font, lines of moves alone
+    are read by their shape. A line that goes on with those moves and ends in
+    a sentence ("a7-a6 4.Bb5-a4 Ng8-f6 followed by a quiet game.") holds the
+    line's moves up to the sentence, so the game goes on to 4...Nf6 (the
+    notes would take the reply without its number for a move in a sentence,
+    and leave 4.Ba4 where the line does not reach)."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.line("1.d4 d5 2.c4 e6 3.Nc3 Nf6", bold=True)
+    b.prose(2)
+    b.page()
+    b.prose(2)
+    b.line("1.e2-e4 e7-e5 2.Ng1-f3 Nb8-c6 3.Bf1-b5")
+    b.line("a7-a6 4.Bb5-a4 Ng8-f6 followed by a quiet game.")
+    b.prose(2)
+    b.doc.set_metadata({"producer": "Adobe Acrobat 9.0 Paper Capture Plug-in with ClearScan"})
+    book = _build(tmp_path, b)
+    game = _line_with(book, "Bb5")
+    assert _sans(book, game) == ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6"]
+
+
 def _var(book, *sans):
     """The node reached by the variation sans from the game's root."""
     nodes = book["nodes"]
