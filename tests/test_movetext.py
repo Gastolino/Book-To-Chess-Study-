@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 from chessbook.movetext import (  # noqa: E402
-    LETTER_SETS, GlyphModel, clean_run, decode, decode_sequence, find_sequences,
+    LETTER_SETS, Decoded, GlyphModel, clean_run, decode, decode_sequence, find_sequences,
     parse_move_text, tokenize,
 )
 
@@ -322,6 +322,62 @@ def test_bang_read_as_1_after_a_square():
                for q in parse_move_text("hSI"))
     # a square followed by 1 is still the rank where nothing else reads
     assert "c1" in {s for q in parse_move_text("Rc1") for s in q["squares"]}
+
+
+def test_bang_read_as_1_is_no_rank_of_a_move_whose_file_was_lost():
+    # A book whose OCR often loses the f before a rank (KIA's king and f drawn
+    # as one glyph) reads a lost file cheaply. "c41?" (c4!?) is still c4, and
+    # not a king's move to f1 with the square "c4" taken for its figurine's
+    # junk; nor "C41" (c4! with OCR's capital c) or "gzl" (g2! with "z" for 2)
+    g = GlyphModel(seed=True)
+    g.learn_squares([(None, "1", chess.F1)] * 12 + [(None, "8", chess.F8)] * 12)
+    b = chess.Board("r1bq1rk1/p2nbppp/4p3/1pppP3/8/3P1NP1/PPPN1PBP/R1BQR1K1 w - - 0 10")
+    for text, ann in (("10.c41?", "!?"), ("10.c41", "!"), ("10.C41", "!")):
+        (d,) = decode(b, find_sequences(text)[0].tokens, glyphs=g)
+        assert (d.san, d.status, d.annotation) == ("c4", "ok", ann), text
+    b = chess.Board("rnbqk2r/pp4pp/3b1n2/4pp2/2N5/3P1NP1/PP3P1P/R1BQKB1R w KQkq - 0 9")
+    (d,) = decode(b, find_sequences("9.i.gzl")[0].tokens, glyphs=g)
+    assert (d.san, d.annotation) == ("Bg2", "!")
+    # a rank 1 after a square that is a piece's junk and file stays a rank
+    assert "e1" in {s for q in parse_move_text("Re1") for s in q["squares"]}
+
+
+def test_capital_c_taken_into_the_junk_leaves_no_c_file_lost():
+    # OCR sets c3 as "C3". A book that has read "C" as a knight's junk and
+    # lost c-files before a rank must still read c3, not Nc3 with the C as
+    # the knight and the c-file lost: the capital C is the c-file printed
+    g = GlyphModel(seed=True)
+    g.learn([("C", "N")] * 6)
+    g.learn_squares([(None, "3", chess.C3)] * 12 + [(None, "4", chess.C4)] * 12)
+    b = chess.Board("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
+    (d,) = decode(b, find_sequences("3.C3")[0].tokens, glyphs=g)
+    assert (d.san, d.status) == ("c3", "ok")
+
+
+def test_a_lost_file_is_learnt_only_from_a_sure_move():
+    # A move read with no file in the print ("ŧ4" for Nc4) teaches the book
+    # that it loses that file only where no other reading fitted ('ok'); a
+    # guess would teach the book to lose files its guesses chose
+    g = GlyphModel()
+
+    def move(status):
+        return Decoded("ŧ4", 0, 2, 5, False, "Nc4", "b2c4", None, status, glyph="ŧ",
+                       square_read=(None, "4"))
+
+    g.learn_decoded([move("guessed")] * 6)
+    assert not g.file_counts.get((False, ""))
+    g.learn_decoded([move("ok")] * 6)
+    assert g.file_counts[(False, "")][2] == 6
+
+
+def test_a_lone_b_where_white_s_eighth_move_is_due_is_its_number():
+    # OCR reads a lone 8 as "B" ("7...Bg6 B Nh4", kia p291): where the run
+    # expects White's 8th move, it is the number, not a move
+    toks = find_sequences("7...Bg6 B Nh4 Be7 9 e3", dotless=True)[0].tokens
+    assert [(t.kind, t.raw) for t in toks][2:4] == [("number", "B"), ("move", "Nh4")]
+    # elsewhere it stays what it was
+    toks = find_sequences("7 Bg2 B Nh4", dotless=True)[0].tokens
+    assert ("number", "B") not in [(t.kind, t.raw) for t in toks]
 
 
 def test_check_sign_before_annotation_is_not_a_rank():

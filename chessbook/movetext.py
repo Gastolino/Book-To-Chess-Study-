@@ -438,7 +438,11 @@ class GlyphModel:
             if d.status in square_statuses and d.glyph and d.capture_mark is False:
                 self.capture_counts[_strip_spaces(d.glyph)]["x" in d.san] += 1
             if d.status in square_statuses:
-                if d.uci and d.square_read != (None, None) and not d.san.startswith("O-O"):
+                if d.uci and d.square_read != (None, None) and not d.san.startswith("O-O") \
+                        and not (d.square_read[0] is None and d.status != "ok"):
+                    # (a file lost from the print is learnt only from a move
+                    # that no other reading fitted: a guess that read one
+                    # would teach the book to lose that file)
                     squares.append((d.square_read[0], d.square_read[1],
                                     chess.Move.from_uci(d.uci).to_square))
         self.learn_squares(squares)
@@ -902,9 +906,10 @@ def _square_form(core: str, form: str) -> bool:
 
 _LONG_CORE_RE = re.compile(r"[a-h£][1-8lISsB]\s?[-–—x:×]\s?[a-h£][1-8lIiBSsH]")
 # A whole square and a 1, l or I after it: OCR's reading of a "!" ("c41?" for
-# c4!?, "d3l" for d3!, "hSI" for h5!). Read as the rank, it would leave the
+# c4!?, "d3l" for d3!, "hSI" for h5!, "C41" for c4! with OCR's capital c,
+# "gzl" for g2! with its "z" for 2). Read as the rank, it would leave the
 # square as junk.
-_BANG_RE = re.compile(r"[a-h£][1-8sSB][1lI]$")
+_BANG_RE = re.compile(r"[a-h£C][1-8sSBzZ][1lI]$")
 # a square in the text after a move's square ("f3" in ".if3" read as ".i" and "f3")
 _TAIL_SQUARE_RE = re.compile(r"[a-h£][1-8sS]")
 
@@ -943,6 +948,10 @@ def _parse_raw(raw: str) -> _Parsed:
     if not castle and not check and core.endswith("H") and any(q.long for q in parses):
         check = 1               # "/bf4-hH": the H is a digit and the check sign (LONG_RANK_EXTRA)
     if not castle and _BANG_RE.search(core):
+        # The 1, l or I is the "!" after the whole square printed before it.
+        # Read as a rank whose file was lost, it would make figurine junk of
+        # that square ("c4" of "c41?" a king's junk, the move Kf1): no reading.
+        parses = [q for q in parses if q.whole or q.fch is not None or q.rch != core[-1]]
         parses += [replace(q, bang=True) for q in _enumerate_parses(core[:-1])]
     if not parses and not castle and check and text.endswith("t"):
         # the final 't' was not a check sign after all
@@ -1116,6 +1125,11 @@ class _Scorer:
             if p.fch in self.letters:
                 continue        # the book's piece letter ("C3" in French) is no file
             fc = g.file_costs(p.fch, p.rch is None)
+            if p.fch is None and p.prefix[-1:].isupper() and p.prefix[-1:] in FILE_READ:
+                # OCR's capital c before the rank ("C3") is the c-file printed:
+                # taken into the junk, it leaves no c-file lost (that reading
+                # is the parse that reads it as the file)
+                fc = {f: a for f, a in fc.items() if f not in FILE_READ[p.prefix[-1]]}
             lig = self.ligature(p)
             if lig is not None:
                 fc = {**fc, lig[1]: 0.0}        # the junk holds the file
@@ -1741,6 +1755,12 @@ def _dotless_number(text, pieces, digit_spans, j, st, rest=None):
     move span returned is None when the move is piece j."""
     digits = " ".join(text[a:b] for a, b in digit_spans)
     vals = _read_number(digits)
+    if not vals and digits == "B" and st is not None and st.in_seq and st.prev == "move":
+        # OCR's "B" for a lone 8 (no number otherwise, being the bishop's
+        # letter) where the run expects White's 8th move: "7...Bg6 B Nh4"
+        exp = st.expect()
+        if exp == (8, False):
+            vals = [8]
     if not vals or vals[0] > MAX_DOTLESS or (rest is None and j >= len(pieces)):
         return None
     if not re.fullmatch(r"[0-9]+(?: [0-9]+)*", digits):
