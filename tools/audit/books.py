@@ -56,15 +56,28 @@ BOOKS = {
     "brunthaler": "corpus/archive3/brunthaler.pdf",
     "tangborn": "corpus/archive3/tangborn.pdf",
 }
+# books read only when named (no score yet): the tools take them, the
+# defaults of build.py, compare.py and score.py leave them out
+EXTRA = {
+    "kasparov": "corpus/kasparov.epub",     # My Great Predecessors 1, an EPUB
+}
 
 
 def pdf_path(name: str) -> Path:
-    if name not in BOOKS:
-        raise SystemExit(f"Unknown book {name!r}; the books are {', '.join(BOOKS)}.")
-    p = Path(os.environ.get("AUDIT_BOOKS_ROOT", MAIN)) / BOOKS[name]
+    known = {**BOOKS, **EXTRA}
+    if name not in known:
+        raise SystemExit(f"Unknown book {name!r}; the books are {', '.join(known)}.")
+    p = Path(os.environ.get("AUDIT_BOOKS_ROOT", MAIN)) / known[name]
     if not p.exists():
         raise SystemExit(f"Cannot find {p}.")
     return p
+
+
+def laid_out(name: str) -> Path:
+    """The PDF whose pages the program reads: the book's own, or the one an
+    EPUB is laid out into."""
+    from chessbook import epub
+    return epub.as_pdf(pdf_path(name))
 
 
 def code_digest(root: Path = ROOT) -> str:
@@ -139,7 +152,7 @@ def load(name: str, state: bool = False, code: str | None = None):
         import pymupdf
         with open(p, "rb") as f:
             book, keep = pickle.load(f)
-        keep["builder"].doc = pymupdf.open(pdf_path(name))
+        keep["builder"].doc = pymupdf.open(laid_out(name))
         return book, keep
     p = d / f"{name}.json"
     if not p.exists():

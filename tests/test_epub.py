@@ -233,3 +233,141 @@ def test_svg_boards_come_through_as_pictures(tmp_path):
     book = build_book(make_epub(tmp_path / "s.epub", svg=True), output_dir=tmp_path / "output",
                       books_dir=tmp_path / "books")
     assert [d["kind"] for pg in book["pages"] for d in pg["diagrams"]] == ["board", "board"]
+
+
+# A game as calibre converts it from a Kindle book: the numbers have no dots,
+# Black's move after a note is "2 ... Nc6", the game is bold and the notes are
+# not, in spans of one paragraph.
+def _spans(*parts):
+    """A paragraph whose parts take turns: bold for the game's moves (the
+    first part), plain for the notes."""
+    return "<p>" + " ".join(f"<b>{t}</b>" if k % 2 == 0 else f"<span>{t}</span>"
+                            for k, t in enumerate(parts)) + "</p>"
+
+
+def _kindle_game(*paragraphs):
+    return "<p><b>Smith - Jones,</b> London 1901</p>" + "".join(paragraphs)
+
+
+def test_a_note_in_brackets_between_the_moves_of_the_game_is_a_variation(tmp_path):
+    """"2 Nf3 (2 Bc4 Nf6!) 2 ... Nc6", the bracket in the notes' font between
+    moves in the game's font: another second move for White and its answer,
+    not Black's second move and White's third."""
+    from chessbook.assemble import build_book
+    from test_assemble import MAIN_SAN, _variation_after, line_titled, main_line, sans
+    chapter = _kindle_game(
+        _spans("1 e4 e5 2 Nf3", "(2 Bc4 Nf6!)", "2 ... Nc6 3 Bc4 Nf6"),
+        "<p>Black defends with the knight.</p>",
+        _spans("4 Ng5 d5 5 exd5 Nxd5", "(5 ... Na5 6 Bb5+)", "6 Nxf7 Kxf7 7 Qf3+ Ke6 8 Nc3"),
+        "<p>White has a strong attack.</p>")
+    book = build_book(make_epub(tmp_path / "x.epub", chapter=chapter),
+                      output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    game = line_titled(book, "Smith - Jones")
+    ids = main_line(book, game)
+    assert sans(book, ids) == MAIN_SAN, [(u["text"], u["reason"]) for u in book["unattached"]]
+    assert game["status"] == "ok"
+    assert _variation_after(book, ids[1], ["Bc4", "Nf6"])
+    assert _variation_after(book, ids[8], ["Na5", "Bb5+"])
+
+
+def test_a_board_in_a_picture_with_a_margin_is_a_diagram(tmp_path):
+    """An EPUB's diagrams saved as pictures wider than tall, each a whole
+    board with white space round it, and no square picture in the book to
+    measure a board by: they are boards, in the selection, and the lines
+    that start from them read."""
+    from chessbook.assemble import build_book
+    from test_assemble import ENDING_FEN, line_titled, main_line, sans
+    src = make_epub(tmp_path / "x.epub", margin=True)
+    first = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    boards = [d for pg in first["pages"] for d in pg["diagrams"]]
+    assert [(d["kind"], d["selected"], d["label"]) for d in boards] == [
+        ("board_plus", True, "1"), ("board_plus", True, "2")]
+    assert line_titled(first, "Solutions 1")["diagram"] == boards[0]["id"]
+    book = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books",
+                      diagram_fens={boards[0]["id"]: ENDING_FEN})
+    solution = line_titled(book, "Solutions 1")
+    assert solution["status"] == "ok"
+    assert sans(book, main_line(book, solution)) == ["Rd8+", "Kh7", "Rd7"]
+
+
+def test_a_move_beside_a_quotation_mark_is_read(tmp_path):
+    """An annotator quoted in curly quotes: the move that ends the quotation
+    ("in view of 4 c3.’") and the number that opens one ("‘4 d4 exd4") are
+    read, so that the moves after them have their place."""
+    from chessbook.assemble import build_book
+    from chessbook.movetext import find_sequences
+    from test_assemble import MAIN_SAN, _variation_after, line_titled, main_line, sans
+    seqs = find_sequences("in view of 18 Ng4.’ (Smith) or ‘18 Nd4 Bd7’ and “19 Nc4.”", dotless=True)
+    # (the marks are no part of the moves)
+    assert [[t.raw for t in s.tokens if t.kind == "move"] for s in seqs] == [
+        ["Ng4"], ["Nd4", "Bd7"], ["Nc4"]]
+    assert [s.first_number for s in seqs] == [18, 18, 19]
+    chapter = _kindle_game(
+        _spans("1 e4 e5 2 Nf3 Nc6 3 Bc4"),
+        "<p>‘The direct 3 ... Bc5 was premature in view of 4 c3.’ (Brown) The computer does "
+        "not agree with this: 4 ... Nf6 5 d4 exd4 with equal chances.</p>",
+        _spans("3 ... Nf6"),
+        "<p>Brown wrote: ‘4 d4 exd4 5 0-0 is the best line.’</p>",
+        _spans("4 Ng5 d5 5 exd5 Nxd5 6 Nxf7 Kxf7 7 Qf3+ Ke6 8 Nc3"),
+        "<p>White has a strong attack.</p>")
+    book = build_book(make_epub(tmp_path / "x.epub", chapter=chapter),
+                      output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    unplaced = [(u["text"], u["reason"]) for u in book["unattached"]]
+    assert _variation_after(book, ids[4], ["Bc5", "c3", "Nf6", "d4", "exd4"]), unplaced
+    assert _variation_after(book, ids[5], ["d4", "exd4", "O-O"]), unplaced
+
+
+def test_cyrillic_letters_that_look_latin_read_as_the_latin_ones(tmp_path):
+    """A book translated from Russian keeps a Cyrillic "с", "е" or "а" in
+    some squares ("с4", "Nс6", "е2-е4"): they read as c, e and a, in the
+    game and in the notes. A Russian word stays as it is."""
+    from chessbook import pdftext
+    from chessbook.assemble import build_book
+    from test_assemble import MAIN_SAN, _variation_after, line_titled, main_line, sans
+    chapter = _kindle_game(
+        _spans("1 е4 e5 2 Nf3 Nс6 3 Bс4 Nf6"),
+        "<p>Black defends with the knight, as Каспаров did.</p>",
+        _spans("4 Ng5 d5 5 exd5 Nxd5", "(5 ... Nа5 6 Bb5+)", "6 Nxf7 Kxf7 7 Qf3+ Ke6 8 Nc3"),
+        "<p>White has a strong attack.</p>")
+    src = make_epub(tmp_path / "x.epub", chapter=chapter)
+    book = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    game = line_titled(book, "Smith - Jones")
+    ids = main_line(book, game)
+    assert sans(book, ids) == MAIN_SAN and game["status"] == "ok"
+    assert _variation_after(book, ids[8], ["Na5", "Bb5+"])
+    doc = pymupdf.open(epub.as_pdf(src))
+    text = " ".join(ln["text"] for i in range(doc.page_count) for ln in pdftext.page_lines(doc, i))
+    assert "1 e4 e5 2 Nf3 Nc6 3 Bc4 Nf6" in text and "Na5" in text
+    assert "Каспаров" in text
+
+
+def test_castling_on_a_line_above_a_board_is_a_move_not_its_label(tmp_path):
+    """"7 0-0" on a line of its own above a board, as an annotated game
+    prints the move that the diagram shows: the move of the game, and no
+    label "70-0" of the board."""
+    from chessbook.assemble import build_book
+    from test_assemble import line_titled, main_line, sans
+    chapter = _kindle_game(
+        _spans("1 e4 e5 2 Nf3 Nc6 3 Bc4 Bc5"),
+        "<p>The Giuoco Piano, the quiet game.</p>",
+        _spans("4 0-0"),
+        '<p><img src="board1.png" width="344" height="300" alt="Diagram"/></p>',
+        _spans("4 ... Nf6 5 d3 d6 6 Bg5 h6 7 Bxf6 Qxf6 8 Nc3 Be6 9 Nd5 Qd8 10 c3 a6"),
+        "<p>Black asks the bishop at once.</p>")
+    import chess
+    board = chess.Board()
+    for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "O-O"):
+        board.push_san(san)
+    src = make_epub(tmp_path / "x.epub", chapter=chapter, margin=True)
+    first = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    boards = [d for pg in first["pages"] for d in pg["diagrams"]]
+    assert [d["label"] for d in boards] == [None, "1", "2"]
+    book = build_book(src, output_dir=tmp_path / "output", books_dir=tmp_path / "books",
+                      diagram_fens={boards[0]["id"]: board.fen()})
+    game = line_titled(book, "Smith - Jones")
+    ids = main_line(book, game)
+    assert game["status"] == "ok" and sans(book, ids)[:12] == [
+        "e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "O-O", "Nf6", "d3", "d6", "Bg5", "h6"]
+    assert len(ids) == 20 and len([x for x in book["lines"] if x["title"].startswith("Smith")]) == 1

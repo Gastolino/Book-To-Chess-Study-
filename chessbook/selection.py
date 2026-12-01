@@ -134,7 +134,10 @@ def picture_kinds(diagrams, first_page=1):
         if d.get("text"):
             kind = "board"              # a position printed in a chess font
         elif B is None:
-            kind = "partial" if d.get("partial") else "board"
+            # no square picture to measure a board by: a picture wider than
+            # tall whose grid is a whole board (an EPUB's diagram saved with
+            # white space round it) is one all the same
+            kind = ("board_plus" if d.get("whole") else "partial") if d.get("partial") else "board"
         elif max(w, h) < 0.3 * B:
             kind = "icon"
         elif min(w, h) > 1.8 * B:
