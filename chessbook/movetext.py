@@ -2356,7 +2356,20 @@ def _token_candidates(scorer, board, tok, parsed, gmap):
         hit = _forced_candidates(board, tok.prefer)
         if hit:
             return hit
-    return _adjusted(_shape_candidates(scorer, board, tok, parsed), board, gmap, scorer)
+    return _run_candidates(scorer, board, tok, parsed, gmap)
+
+
+def _run_candidates(scorer, board, tok, parsed, gmap):
+    """The token's candidates (_shape_candidates), updated by the glyph's
+    earlier uses in the run (_adjusted) unless the picture of its figurine
+    was read surely: the shape speaks for this token itself, where the run's
+    count only guesses that the same junk stands for the same piece (a book
+    whose text gives every figurine the same junk letter has the knight's
+    junk read as a queen three times before)."""
+    cands = _shape_candidates(scorer, board, tok, parsed)
+    if getattr(tok, "shape", None):
+        return cands
+    return _adjusted(cands, board, gmap, scorer)
 
 
 def _shape_candidates(scorer, board, tok, parsed):
@@ -2973,7 +2986,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                                b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
                                missing, None, False))
             continue
-        cands = _adjusted(_shape_candidates(scorer, b, tok, parsed), b, gmap, scorer)
+        cands = _run_candidates(scorer, b, tok, parsed, gmap)
         mine_c = next((cc for mm, cc, *_ in cands if mm == m), c)
         lo = min([cc for _, cc, *_ in cands] + [mine_c])
         others = [(mm, cc, gg) for mm, cc, gg, *_ in cands
