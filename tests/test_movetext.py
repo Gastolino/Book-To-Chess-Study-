@@ -104,6 +104,22 @@ def test_number_glued_to_previous_move():
         ("move", "\x1bxd4")]
 
 
+def test_number_glued_to_the_word_before_it():
+    # OCR's text loses the space between a word and the move number after it
+    # (primer p61 "If26 ... cj;lh8, then 27.Wxh7t!", p81 "on account of39
+    # ... Wfxg2#", p105 "by6.liJf7t", p252 "lf9 ... 0-0"): the number is the
+    # move's, and the word stays a word
+    assert kinds("If26 ... Kh8, then 27.Qxh7+")[:3] == [
+        ("other", "If"), ("number", "26 ..."), ("move", "Kh8")]
+    assert numbers("in the event of23 ... fxe6 Black") == [("23 ...", 23, True)]
+    assert numbers("on account of39.Wfxcl or") == [("39.", 39, False)]
+    assert numbers("reaches it by6.Nf7+ Kh7") == [("6.", 6, False)]
+    assert numbers("lf9 ... 0-0, then 10.Qd3") == [("9 ...", 9, True), ("10.", 10, False)]
+    # a move whose square ends in its rank is no word with a number glued to it
+    assert kinds("12.Bf2 ... and")[:2] == [("number", "12."), ("move", "Bf2")]
+    assert numbers("the pawn of2 and") == []
+
+
 def test_glued_number_cut_leaves_a_whole_move():
     # "Ngt66." is "Ngt6" + "6.", not "Ngt" + "66."
     assert moves("5.Ng5 Ngt66.Bd3 e6") == ["Ng5", "Ngt6", "Bd3", "e6"]
