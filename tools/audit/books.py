@@ -73,6 +73,13 @@ def pdf_path(name: str) -> Path:
     return p
 
 
+def laid_out(name: str) -> Path:
+    """The PDF whose pages the program reads: the book's own, or the one an
+    EPUB is laid out into."""
+    from chessbook import epub
+    return epub.as_pdf(pdf_path(name))
+
+
 def code_digest(root: Path = ROOT) -> str:
     h = hashlib.sha1()
     for rel in READING_FILES:
@@ -145,7 +152,7 @@ def load(name: str, state: bool = False, code: str | None = None):
         import pymupdf
         with open(p, "rb") as f:
             book, keep = pickle.load(f)
-        keep["builder"].doc = pymupdf.open(pdf_path(name))
+        keep["builder"].doc = pymupdf.open(laid_out(name))
         return book, keep
     p = d / f"{name}.json"
     if not p.exists():
