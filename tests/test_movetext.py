@@ -816,3 +816,21 @@ def test_a_glyph_for_a_piece_and_its_file_is_learnt():
     t2 = "1.\x18d2 a6 2.\x183 a5 3.\x18e5 b6 4.\x18g4 b5 5.\x186 c6 6.\x18e4 c5 7.\x186 b4 8.\x18d5 a4"
     primer.learn_run(decode(b2, find_sequences(t2)[0].tokens, glyphs=primer))
     assert primer.ligature("\x18") is None
+
+
+def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
+    """The Primer p211 prints "3.b8=Q" ("b8='i'" in its text) in a note
+    whose position the program held wrong: no pawn stood on b7 there, and
+    the print was read as the bishop's move to b8, green. A pawn's square on
+    the last rank with "=" and a piece after it is a promotion; a reading
+    that promotes nothing leaves the print unread and is a guess."""
+    board = chess.Board("8/8/2k5/8/5B2/8/8/K7 w - - 0 1")
+    d = decode(board, find_sequences("1.b8='i' \x14d7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Bb8" and d.lone_slip
+    # the promotion itself, and a move with an evaluation's "=" after it, are no such guess
+    board = chess.Board("7k/1P6/8/8/8/8/8/4K3 w - - 0 1")
+    d = decode(board, find_sequences("1.b8=Wft \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "b8=Q+" and not d.lone_slip
+    board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
+    d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Rd8+" and not d.lone_slip

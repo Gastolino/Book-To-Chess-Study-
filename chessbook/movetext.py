@@ -294,7 +294,8 @@ class Decoded:
     nothing else in the print bears the move out: no check sign on a move
     that gives check, no capture mark on a move that takes, no square that
     the piece leaves (long notation); or when it leaves a square the print
-    shows unread (_square_unread). Such a reading fits a line that went
+    shows unread (_square_unread), or reads a promotion's print as a move
+    that promotes nothing (_promotion_unread). Such a reading fits a line that went
     wrong as well as OCR's slip in a line read right, so it is a guess
     wherever it stands.
     """
@@ -916,6 +917,17 @@ def _square_unread(m, prs) -> bool:
     move to f1: the "i" of the figurine's junk the rank, "f3" left over)."""
     return bool(prs is not None and prs.promo and not m.promotion
                 and _TAIL_SQUARE_RE.search(prs.promo))
+
+
+# a pawn's square on the last rank, "=" and the new piece: a promotion's print
+_PROMOTION_PRINT_RE = re.compile(r"^(?:[a-h]\s?[xX×:]\s?)?[a-h£]\s?[18lIB]\s?=\s?[^\s=+#!?]")
+
+
+def _promotion_unread(m, raw) -> bool:
+    """True when the token raw prints a pawn's promotion ("b8='i'", the
+    Primer's text for b8=Q) and the move m read from it promotes nothing
+    (the bishop's move to b8, where the line held no pawn on b7)."""
+    return not m.promotion and bool(_PROMOTION_PRINT_RE.match(raw.strip()))
 
 
 @lru_cache(maxsize=200000)
@@ -3137,7 +3149,8 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             elif prs.prefix in scorer.letters:
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
-        lone = _square_unread(m, prs) or (_other_square(prs, parsed, m, b) and not (
+        lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
+            or (_other_square(prs, parsed, m, b) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
         san = b.san(m)
