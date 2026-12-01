@@ -2968,6 +2968,28 @@ def _other_square(prs, parsed, m, board) -> bool:
     return prs.rch in ("l", "I", "|") and prs.fch in "abcdefgh" and rank != 0
 
 
+def _stray_lost_file(prs, parsed, m, scorer) -> bool:
+    """True when the reading prs of move m takes a square whose file letter
+    the print lost (a rank with no file before it, and junk that holds no
+    file: GlyphModel.ligature) for another file than the one the book loses
+    as a habit (the Primer and KIA lose the f: "\\x185" prints Nf5). Only
+    legal play chose that file, and where the figurine's picture has named
+    the piece, nothing else is left to doubt it: KIA p136 prints "17 Qb2!"
+    for "'iV1>2!", which the queen's picture and the line's position read as
+    Qd2. A book that has shown no such habit is left alone, and so is a
+    token that another reading shows with a file letter of that square
+    ("C4", "'iVc6")."""
+    if prs is None or prs.whole or prs.fch is not None or prs.rch is None \
+            or scorer.ligature(prs) is not None \
+            or any(q.fch is not None and m.to_square in q.dest for q in parsed.parses):
+        return False
+    costs = scorer.glyphs.file_costs(None, False)
+    lo = min(costs.values(), default=C_MISSING_FILE)
+    if lo >= C_MISSING_FILE:
+        return False
+    return costs.get(chess.square_file(m.to_square), math.inf) > lo + 1e-9
+
+
 def _has_failure(node) -> bool:
     while node is not None:
         node, entry = node
@@ -3195,6 +3217,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
         lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
+            or _stray_lost_file(prs, parsed, m, scorer) \
             or (_other_square(prs, parsed, m, b) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))

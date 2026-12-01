@@ -496,3 +496,375 @@ def test_an_l_whose_file_letter_was_lost_is_the_fl_ligatures():
     assert any("f2" in p["squares"] for p in parse_move_text("J:Ul"))
     # an "l" after a file letter that is no f stays a 1 or a 7
     assert all("e2" not in p["squares"] for p in parse_move_text("J:el"))
+
+
+def test_a_lost_file_read_as_no_file_the_book_loses_is_a_guess():
+    # a book that loses the f of its squares (the Primer, KIA): "W2" with a
+    # queen's figurine, where only the queen's d2 is legal, is read Qd2, but
+    # only legal play chose the d (KIA p136 prints "17 Qb2!"): no certainty
+    from chessbook.movetext import Token
+    g = GlyphModel(seed=True)
+    g.learn_squares([(None, "5", chess.F5)] * 12 + [(None, "6", chess.F6)] * 12)
+    b = chess.Board("4k3/8/8/8/8/8/5P2/3QK3 w - - 0 1")
+    tok = Token("move", "'iW2", 0, 4, number=1, black=False, shape=("Q", 0.99))
+    d = decode(b, [tok], glyphs=g)[0]
+    assert d.san == "Qd2" and d.lone_slip
+    # the f that the book loses is read as before
+    b = chess.Board("4k3/8/8/8/8/8/4P3/4KQ2 w - - 0 1")
+    d = decode(b, [tok], glyphs=g)[0]
+    assert d.san == "Qf2" and not d.lone_slip
+    # a book that has shown no such habit is left alone
+    d = decode(chess.Board("4k3/8/8/8/8/8/5P2/3QK3 w - - 0 1"), [tok], glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Qd2" and not d.lone_slip
+
+
+def test_clearscan_square_forms():
+    # ClearScan prints f3 as "o", "O" or "fJ", f1 as "n" and the rank 1
+    # after a file as "t" (The Art of Planning: "2 lbo d5", "2 ttJO e6",
+    # "2 tbfJ d6", "7 tbn d5", "Rfe1" as ":tfet"). The number before such a
+    # move and the reply after it are moves of the run, and the move is
+    # read as the square, not as an a-file ("tLlo" is no Na3).
+    toks = tokenize("1 e4 e5 2 ttJO e6 3 d4 exd4", dotless=True)
+    assert [(t.kind, t.raw) for t in toks][3:7] == [
+        ("number", "2"), ("move", "ttJO"), ("move", "e6"), ("number", "3")]
+    toks = tokenize("1 e4 e6 2 lbo d5 3 exd5 exd5", dotless=True)
+    assert [(t.kind, t.raw) for t in toks][3:6] == [("number", "2"), ("move", "lbo"),
+                                                    ("move", "d5")]
+    decs = decode(chess.Board(), toks)
+    assert [d.san for d in decs] == ["e4", "e6", "Nf3", "d5", "exd5", "exd5"]
+    assert sans("1.e4 c5 2.tLlo d6 3.d4 cxd4 4.tLlxd4 tLlf6 5.tLlc3")[2] == "Nf3"
+    assert sans("1.e4 c5 2.tbfJ d6 3.d4 cxd4 4.tbxd4")[2] == "Nf3"
+    assert sans("1.tbn Kd7", chess.Board("4k3/8/8/8/8/8/3N4/4K3 w - - 0 1"))[0] == "Nf1"
+    assert sans("1.:tfet Kh7", chess.Board("7k/8/8/8/8/8/8/R4RK1 w - - 0 1"))[0] == "Rfe1"
+    # a "t" set apart from the square is the check sign ("i.d t" for Bc1+)
+    from chessbook.movetext import _parse_raw
+    assert not any(q.whole for q in _parse_raw("i.d t").parses)
+    assert any(q.whole == "et" for q in _parse_raw(":tfet").parses)
+    # prose is no move ("two", "in", "at", "OPEN"), nor are the forms in a book set
+    # in type
+    assert moves("I have two and win in two at last") == []
+    toks = tokenize("12 OPEN 13 tLlo", dotless=True)
+    assert [t.raw for t in toks if t.kind == "move"] == ["tLlo"]
+    toks = tokenize("1.e4 e6 2.lbo d5")
+    assert decode(chess.Board(), toks, glyphs=GlyphModel(exact=True))[2].san != "Nf3"
+
+
+def test_castling_and_promotion():
+    b = chess.Board("4k3/1P6/8/8/8/8/8/R3K2R w KQ - 0 1")
+    assert sans("1.0-0-0 Kf7 2.b8=Q", b) == ["O-O-O", "Kf7", "b8=Q"]
+    assert sans("1.O-O Kd7 2.b8\x18t", b, glyphs=GlyphModel(seed=True)) == [
+        "O-O", "Kd7", "b8=N+"]
+    assert sans("1.b8Q", b) == ["b8=Q+"]
+
+
+def test_decode_note_starting_with_black():
+    board = chess.Board()
+    for m in ["e4", "e5", "Nf3", "Nc6"]:
+        board.push_san(m)
+    (seq,) = find_sequences("Or 2 ... d6 3.d4 i.g4 4.dxe5")
+    assert seq.black_first and seq.first_number == 2
+    board.pop()                     # the note replaces Black's second move
+    assert [d.san for d in decode_sequence(board, seq, glyphs=GlyphModel(seed=True))] == [
+        "d6", "d4", "Bg4", "dxe5"]
+
+
+def test_national_letters():
+    assert sans("1.e4 e5 2.Sf3 Sc6 3.Lb5 a6 4.La4 Sf6 5.0-0 Le7 6.Te1 b5",
+                letters="German")[-6:] == ["Ba4", "Nf6", "O-O", "Be7", "Re1", "b5"]
+    assert sans("1.e4 e5 2.Cf3 Cc6 3.Fb5 a6 4.De2", letters="French")[:5] == [
+        "e4", "e5", "Nf3", "Nc6", "Bb5"]
+    assert set(LETTER_SETS) >= {"English", "German", "French", "Spanish", "Dutch", "Russian"}
+
+
+def test_figurines():
+    assert sans("1.e4 e5 2.♘f3 ♞c6 3.♗b5") == ["e4", "e5", "Nf3", "Nc6", "Bb5"]
+
+
+def test_unreadable_token_fails_and_the_run_goes_on():
+    decs = decode(chess.Board(), find_sequences("1.e4 e5 2.ttla \x18c6 3.d4 exd4 4.\x18xd4")[0].tokens,
+                  glyphs=GlyphModel(seed=True))
+    assert [d.status for d in decs][2] == "failed"
+    assert decs[2].san is None and decs[2].alternatives == ["Nf3"]
+    assert [d.san for d in decs[3:]] == ["Nc6", "d4", "exd4", "Nxd4"]
+
+
+def test_move_missing_from_the_text_is_bridged():
+    # Black's second move is missing; the numbering shows it.
+    (seq,) = find_sequences("1.e4 e5 2.Nf3 3.Bb5 a6 4.Ba4 Nf6")
+    decs = decode(chess.Board(), seq.tokens)
+    assert [d.san for d in decs] == ["e4", "e5", "Nf3", "Bb5", "a6", "Ba4", "Nf6"]
+    assert decs[3].missing_before is not None and decs[2].missing_before is None
+
+
+def _out_of_step(decs, board=None):
+    """The moves read at another ply than their printed number names."""
+    start = (board or chess.Board()).ply()
+    out, ply = [], start
+    for d in decs:
+        if d.san:
+            ply = chess.Board(d.fen).ply() - 1
+            if ply != (d.number - 1) * 2 + d.black:
+                out.append((d.number, d.black, d.raw, d.san, d.status))
+    return out
+
+
+def test_printed_numbers_anchor_the_moves():
+    # Move 2 is lost from the text: 3.d4 stands at its printed ply, so it is
+    # not read, rather than read as 2.d4 with 4.Nxd4 bent to 3.Qxd4, all ok.
+    board = chess.Board()
+    for san in ("e4", "c5"):
+        board.push_san(san)
+    toks = find_sequences("3.d4 cxd4 4.Nxd4 a6 5.Nc3 e6")[0].tokens
+    for insert in (False, True):
+        decs = decode(board, toks, insert=insert)
+        assert _out_of_step(decs) == [] and decs[0].san is None, insert
+    # Black's sixth move is lost ("6.Nb3 7.Qe2"): the moves after it are
+    # never read a ply early, nor is d6, printed without a number, read as
+    # Black's sixth; with insert the missing move is supplied.
+    toks = find_sequences("1.e4 c5 2.Nf3 e6 3.d4 cxd4 4.Nxd4 a6 5.Bd3 Bc5 6.Nb3 7.Qe2 d6 "
+                          "8.Be3 Nf6 9.Bxa7 Rxa7")[0].tokens
+    decs = decode(chess.Board(), toks, insert=False)
+    assert _out_of_step(decs) == []
+    assert [d.san for d in decs[:11]] == ["e4", "c5", "Nf3", "e6", "d4", "cxd4", "Nxd4", "a6",
+                                          "Bd3", "Bc5", "Nb3"]
+    decs = decode(chess.Board(), toks)
+    assert _out_of_step(decs) == [] and decs[11].missing_before is not None
+    # a White move printed as such is not played as Black's ("3.Bd6" for 2...Bd5)
+    board = chess.Board("7k/1b6/5N1P/8/8/6p1/8/B5K1 w - - 0 1")
+    decs = decode(board, find_sequences("1.Be5 Bh1 2.Bxg3 3.Bd6")[0].tokens, insert=False)
+    assert [d.san for d in decs[:3]] == ["Be5", "Bh1", "Bxg3"] and _out_of_step(decs) == []
+    # a number misread by OCR names its move with its other readings ("S" for 8)
+    board = chess.Board()
+    for san in ("e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7", "Re1", "b5",
+                "Bb3", "d6"):
+        board.push_san(san)
+    decs = decode(board, find_sequences("S. c3 O-O 9. h3")[0].tokens, insert=False)
+    assert [(d.san, d.status) for d in decs] == [("c3", "ok"), ("O-O", "ok"), ("h3", "ok")]
+    # a position that repeats stands at its own move number, not at the first's
+    decs = decode(chess.Board(), find_sequences(
+        "1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 Ng8 5.e4 e5")[0].tokens, insert=False)
+    assert [d.status for d in decs] == ["ok"] * 10 and _out_of_step(decs) == []
+
+
+def test_a_move_read_for_the_other_side_is_guessed():
+    # A number printed without dots names no side for sure ("12 Qc7" in a
+    # book that prints none): read as Black's move of that number, Qc7 is
+    # 'guessed', never 'ok'.
+    board = chess.Board()
+    for san in ("e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6", "Be2", "e5",
+                "Nb3", "Be7", "O-O", "O-O", "Be3", "Be6", "Qd2", "Nbd7", "a4", "Rc8", "f3"):
+        board.push_san(san)
+    (num, qc7) = tokenize("12 Qc7", dotless=True)
+    assert not num.side_known and not qc7.black
+    (d,) = decode(board, [num, qc7], insert=False)
+    assert d.san == "Qc7" and d.status == "guessed"
+
+
+def test_prose_word_after_a_move_ends_the_run():
+    seqs = find_sequences("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 and 4.Ba4 Nf6")
+    assert [(s.first_number, len(s.moves)) for s in seqs] == [(1, 6), (4, 2)]
+
+
+def test_ambiguous_and_guessed_statuses():
+    # Two knights can reach d2 and the text does not say which.
+    board = chess.Board("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1")
+    (d,) = decode(board, tokenize("1.Nd2"))
+    assert d.status == "ambiguous" and d.san in ("Nbd2", "Nfd2")
+    # "c3" with the knight glyph lost: the pawn reading fits, but the next
+    # move needs a knight on c3.
+    text = "1.e4 e5 2.c3 Nc6 3.Nd5"
+    decs = decode(chess.Board(), find_sequences(text)[0].tokens)
+    assert [d.san for d in decs] == ["e4", "e5", "Nc3", "Nc6", "Nd5"]
+    assert decs[2].status == "guessed" and "c3" in decs[2].alternatives
+
+
+def test_exact_text_reads_each_letter_as_printed():
+    # OCR reads an e for a c, a 6 for a 5, a lost glyph for a pawn: in an
+    # OCR'd book "3.Be4", where only a bishop to c4 can go, is Bc4. A book
+    # whose text layer holds the letters it was set in (GlyphModel(exact=
+    # True)) prints what it means: no legal move is "Be4" there.
+    toks = find_sequences("1.e4 e5 2.Nf3 Nc6 3.Be4 Nf6")[0].tokens
+    lenient = decode(chess.Board(), toks)
+    assert (lenient[4].san, lenient[4].status) == ("Bc4", "ok")
+    exact = decode(chess.Board(), toks, glyphs=GlyphModel(exact=True))
+    assert exact[4].status == "failed" and exact[4].san is None
+    assert [d.san for d in exact[:4]] == ["e4", "e5", "Nf3", "Nc6"] and exact[5].san == "Nf6"
+    # a piece letter is that piece, and a move without one a pawn's
+    assert decode(chess.Board(), tokenize("1.Bf3"))[0].san in ("Nf3", None)
+    assert decode(chess.Board(), tokenize("1.Bf3"), glyphs=GlyphModel(exact=True))[0].status \
+        == "failed"
+    board = chess.Board("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1")
+    assert decode(board, tokenize("1.c3"))[0].san == "Nc3"
+    assert decode(board, tokenize("1.c3"), glyphs=GlyphModel(exact=True))[0].status == "failed"
+    # nor is "Nx" the junk of a figurine (no knight takes on e3 here)
+    board = chess.Board("r2qr1k1/ppp2ppp/1nnp1b2/8/2PP2b1/PPNBB3/4NPPP/R2Q1RK1 b - - 0 12")
+    assert decode(board, tokenize("12...Nxe3"))[0].san in ("Nc8", "Rxe3")
+    assert decode(board, tokenize("12...Nxe3"), glyphs=GlyphModel(exact=True))[0].status \
+        == "failed"
+    board = chess.Board("5rn1/1p2qp1k/4pbpp/p2pP3/P1r2BNP/P5P1/3Q1PB1/1R2R1K1 w - - 0 28")
+    learnt = GlyphModel(exact=True)
+    learnt.learn([("bx", "Q")] * 3)          # (as junk read in a run would teach it)
+    assert decode(board, tokenize("28.bxa5"), glyphs=learnt)[0].status == "failed"
+    # the printed letters still read as they are
+    text = "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3 O-O 9.h3 Nb8"
+    decs = decode(chess.Board(), find_sequences(text)[0].tokens, glyphs=GlyphModel(exact=True))
+    assert all(d.status == "ok" for d in decs) and decs[-1].san == "Nb8"
+    # a word that only OCR's misreadings make a move of ends the run
+    text = "14.Qxc8+ Rxc8 15.b3 Rd8 White's d4 point is weak. 8.c3 Nd5 Hi, I'm back"
+    assert [[m.raw for m in s.moves] for s in find_sequences(text, exact=True)] == [
+        ["Qxc8+", "Rxc8", "b3", "Rd8"], ["c3", "Nd5"]]
+    assert "White's" in [m.raw for m in find_sequences(text)[0].moves]
+
+
+def test_decoded_offsets_and_numbers():
+    text = "Or 16 ... Wfxe5 17.Wfxe5 dxe5"
+    seq = find_sequences(text)[0]
+    board = chess.Board("r4rk1/ppp2ppp/3p4/4q3/8/8/PPP1QPPP/R4RK1 b - - 0 16")
+    for d in decode(board, seq.tokens, glyphs=GlyphModel(seed=True)):
+        assert text[d.start:d.end] == d.raw
+    assert [(d.number, d.black) for d in decode(board, seq.tokens)] == [
+        (16, True), (17, False), (17, True)]
+
+
+# ---------------------------------------------------------------------------
+# Glyph model
+# ---------------------------------------------------------------------------
+def test_glyph_model_learns_and_backs_off():
+    g = GlyphModel()
+    assert abs(g.prior("ti)")["N"] - g.prior("ti)")["Q"]) < 1e-9
+    g.learn([("ti)", "N")] * 8 + [("tLl", "N")] * 5 + [("YlY", "Q")] * 6 + [(".i", "B")] * 7)
+    assert max(g.prior("ti)").items(), key=lambda kv: kv[1])[0] == "N"
+    # an unseen variant made of the same characters leans the same way
+    assert max(g.prior("t!i)").items(), key=lambda kv: kv[1])[0] == "N"
+    assert max(g.prior("YY").items(), key=lambda kv: kv[1])[0] == "Q"
+
+
+def test_two_pass_learning_from_decoded_runs():
+    text = ("1.e4 e5 2.ti)f3 ti)c6 3.i.b5 a6 4.i.a4 ti)f6 5.0-0 i.e7 6.J3e1 b5 7.i.b3 d6 "
+            "8.c3 0-0 9.h3 ti)b8 10.d4 ti)bd7")
+    g = GlyphModel()
+    decs = decode(chess.Board(), find_sequences(text)[0].tokens, glyphs=g)
+    assert clean_run(decs)
+    assert g.learn_run(decs) > 0
+    assert max(g.prior("ti)").items(), key=lambda kv: kv[1])[0] == "N"
+    assert max(g.prior("i.").items(), key=lambda kv: kv[1])[0] == "B"
+
+
+def test_square_habits_are_learnt():
+    g = GlyphModel()
+    g.learn_squares([(None, "5", chess.F5)] * 8 + [(None, "5", chess.D5)])
+    assert g.file_costs(None)[5] < g.file_costs(None)[3]
+
+
+# ---------------------------------------------------------------------------
+# Bench smoke test
+# ---------------------------------------------------------------------------
+def test_bench_smoke(tmp_path):
+    import corrupt_bench
+    known, dropped = corrupt_bench.load_known()
+    assert len(known) >= 25 and not dropped
+    out = tmp_path / "bench.txt"
+    results = corrupt_bench.bench(20, out, quiet=True, notations=("english", "junk"),
+                                  levels=("medium",))
+    assert out.exists() and "per-move" in out.read_text()
+    for notation in ("english", "junk"):
+        st2 = results[(notation, "medium")][2]
+        assert st2["games"] == 20
+        assert st2["correct"] / st2["moves"] >= 0.97
+
+
+def test_a_number_glued_to_the_junk_of_a_knight():
+    """KIA's OCR glues a move number to the knight's junk, which starts with
+    an "l" ("16lL'lf6+!" for 16 Nf6+!): the number is 16, not 161, and so
+    for "3oJ:k5!" (30 Rc5!) where the run expects 30."""
+    from chessbook.movetext import tokenize
+    toks = tokenize("Answer: 16lL'lf6+! when if 16 ... gxf6? 17 exf6", dotless=True)
+    assert [(t.kind, t.raw, t.number) for t in toks[1:3]] == [
+        ("number", "16", 16), ("move", "lL'lf6+!", 16)]
+    toks = tokenize("29 h4 a5 3oJ:k5!", dotless=True)
+    assert [(t.raw, t.number) for t in toks[-2:]] == [("3o", 30), ("J:k5!", 30)]
+
+
+def test_a_queen_move_with_its_mark_read_as_l():
+    """"26 Wbsl" (26 Qb5!, the 5 read as "s" and the "!" as "l") is a move,
+    so the run goes on to it and the move before it (".iLcs", Bc5) is kept."""
+    from chessbook.movetext import tokenize
+    toks = tokenize("24 h4 1Le7 25 lZlce3 .iLcs 26 Wbsl\n\n  ", dotless=True, lenient=True)
+    assert [(t.kind, t.raw) for t in toks[-3:]] == [("move", ".iLcs"), ("number", "26"),
+                                                    ("move", "Wbsl")]
+
+
+def test_long_notation_names_both_squares():
+    """Brunthaler prints long notation, which its OCR reads with an "l" for
+    a 3 (and a 1, 2 or 7): p147 "l:tf5xfl" is Rf5xf3, the rook on f5 taking
+    on f3, not the quiet Rf7 that a plain "fl" would give; the queen then
+    takes back on f3 ("fi'g3xfl", Qg3xf3), not Qf2."""
+    board = chess.Board("r5k1/4q1p1/2b1p1P1/1p1pPr1p/p1pP1N1P/P1P2RQ1/2PK4/5R2 w - - 0 1")
+    assert sans("1.tLlf4xe6 l:tf5xfl 2.fi'g3xfl fi'e7xe6", board) == [
+        "Nxe6", "Rxf3", "Qxf3", "Qxe6"]
+
+
+def test_long_notation_with_the_rank_left_split_off():
+    """Brunthaler p146 prints "1...Qb1-b8", which its text splits into
+    "'iVb I -b8": one move, not Qb6 and two more."""
+    assert moves("l ... 'iVb I -b8 In a certain sense") == ["'iVb I -b8"]
+    board = chess.Board("4B1k1/5p1p/5pp1/p2Pn3/3QP3/7P/5PPK/1q6 b - - 0 1")
+    assert sans("1 ... 'iVb I -b8 2.ie8-a4 tZle5-f3+ 3.'1iih2-hl 'ilfb8-h2#", board) == [
+        "Qb8", "Ba4", "Nf3+", "Kh1", "Qh2#"]
+
+
+def test_initial_in_a_text_set_in_type_is_no_move_number():
+    # Alekhine p103 "as in S. Lakatos-D.Majer": OCR may print 8 as "S", but
+    # in a text set in type "S." is a player's initial
+    text = "as in S. Lakatos-D.Majer, correspondence 2009"
+    assert [t.kind for t in tokenize(text, exact=True)].count("number") == 0
+    assert [t.raw for t in tokenize(text) if t.kind == "number"] == ["S."]
+
+
+def test_a_glyph_for_a_piece_and_its_file_is_learnt():
+    """KIA's font draws the king and the f of its square as one glyph, which
+    the text layer holds as one character with the rank after it (p142
+    prints "32 Kf1 Kf8" where the text reads "\\x9e1", "\\x9e8"). The moves
+    after such a move show which square it was; once the book has shown the
+    character three times as the same piece on the same file, and never
+    with a file letter after it, it is read as that piece and file."""
+    board = chess.Board("k7/ppp5/8/8/8/8/8/6K1 w - - 0 1")
+    text = "1.Ϋ1 a6 2.:e2 a5 3.Ϋ3 b6 4.:g4 b5 5.Ϋ5 c6 6.:e6 c5"
+    g = GlyphModel()
+    decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+    assert [d.san for d in decs][::2] == ["Kf1", "Ke2", "Kf3", "Kg4", "Kf5", "Ke6"]
+    assert [d.status for d in decs][::4] == ["guessed"] * 3
+    assert g.ligature("Ϋ") is None
+    g.learn_run(decs)
+    assert g.ligature("Ϋ") == ("K", 5)
+    again = decode(board, find_sequences("1.Ϋ1 a6 2.Ϋ2 a5")[0].tokens, glyphs=g)
+    assert [(d.san, d.status) for d in again][::2] == [("Kf1", "ok"), ("Kf2", "ok")]
+    # ... and the piece is learnt with it, for the next pass and the audit's score
+    g2 = GlyphModel()
+    g2.learn_run(decode(board, find_sequences(text)[0].tokens, glyphs=g))
+    assert g2.strong("Ϋ") and max(g2.prior("Ϋ").items(), key=lambda kv: kv[1])[0] == "K"
+    # junk that the book prints with a file letter as well is no such glyph:
+    # the Primer's knight loses the f of its square now and then ("\x185")
+    primer = GlyphModel()
+    b2 = chess.Board("k7/ppp5/8/8/8/8/8/1N4K1 w - - 0 1")
+    t2 = "1.\x18d2 a6 2.\x183 a5 3.\x18e5 b6 4.\x18g4 b5 5.\x186 c6 6.\x18e4 c5 7.\x186 b4 8.\x18d5 a4"
+    primer.learn_run(decode(b2, find_sequences(t2)[0].tokens, glyphs=primer))
+    assert primer.ligature("\x18") is None
+
+
+def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
+    """The Primer p211 prints "3.b8=Q" ("b8='i'" in its text) in a note
+    whose position the program held wrong: no pawn stood on b7 there, and
+    the print was read as the bishop's move to b8, green. A pawn's square on
+    the last rank with "=" and a piece after it is a promotion; a reading
+    that promotes nothing leaves the print unread and is a guess."""
+    board = chess.Board("8/8/2k5/8/5B2/8/8/K7 w - - 0 1")
+    d = decode(board, find_sequences("1.b8='i' \x14d7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Bb8" and d.lone_slip
+    # the promotion itself, and a move with an evaluation's "=" after it, are no such guess
+    board = chess.Board("7k/1P6/8/8/8/8/8/4K3 w - - 0 1")
+    d = decode(board, find_sequences("1.b8=Wft \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "b8=Q+" and not d.lone_slip
+    board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
+    d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Rd8+" and not d.lone_slip
