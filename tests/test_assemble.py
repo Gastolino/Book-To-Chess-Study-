@@ -965,6 +965,20 @@ def test_an_unnumbered_reply_or_a_plan_goes_on_with_its_variation(tmp_path, note
         [(u["text"], u["reason"]) for u in book["unattached"]]
 
 
+def test_a_move_number_glued_to_the_word_before_it_places_its_run(tmp_path):
+    """OCR's text loses the space between a word and the move number after it
+    ("If26 ... Kh8, then 27.Qxh7+!", primer p61; "on account of39.Rxc1",
+    p81): the run is numbered as printed and goes where its number puts it,
+    with the numbered moves after it."""
+    pdf = make_book(tmp_path / "little.pdf", ocr=True,
+                    note5="Safer is 5...Na5 6.Bb5+, and if6 ... c6 then 7.dxc6 bxc6")
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    assert _variation_after(book, ids[8], ["Na5", "Bb5+", "c6", "dxc6", "bxc6"]), \
+        [(u["text"], u["reason"]) for u in book["unattached"]]
+
+
 def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     """Moves the text says a player intended ("Fischer probably intended
     29.hxg6 hxg6", tangborn p17) are a variation from where they would have
