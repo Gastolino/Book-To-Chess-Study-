@@ -919,8 +919,11 @@ def colour_header_merge(header, text):
     h = dict(header or {"white": "", "black": "", "event": "", "site": "", "year": None,
                         "text": "", "by_colour": True})
     c = pt.colour_header(text)
+    box = pt.box_header(text)
     if c is not None:
         h[c[0]] = c[1]
+    elif box is not None:
+        h["white"], h["black"] = box
     else:
         place = pt.join_year(text.strip())
         m = re.search(r"((?:1[5-9]|20)\d)([\dlI\]])\W{0,2}$", place)
@@ -2173,7 +2176,8 @@ class _Builder:
                 self.close(off)
                 self.header_at.append((self.ci, off))
                 self.pending_header = (
-                    colour_header_merge(None, x["text"]) if pt.colour_header(x["text"]) else
+                    colour_header_merge(None, x["text"])
+                    if pt.colour_header(x["text"]) or pt.box_header(x["text"]) else
                     parse_game_header(x["text"])) or {
                     "text": x["text"], "white": "", "black": "", "event": "", "site": "",
                     "year": None}

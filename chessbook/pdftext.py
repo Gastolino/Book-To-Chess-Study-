@@ -1100,6 +1100,25 @@ def colour_header(text):
     return m.group(1).lower(), m.group(2).strip()
 
 
+# "□ G.Jones ■ J.Sarkar": each player after a box of his colour, which OCR
+# reads as a letter or a dot ("D G.Jones • J.Sarkar", "0 G.Jones • O.Abhishek")
+_BOX_HEADER_RE = re.compile(rf"^[□◻○D0O]\s+(?P<white>{_NAMES})\s+[■◼●•·]\s+(?P<black>{_NAMES})\s*$")
+
+
+def box_header(text):
+    """(white, black) for a line that names the players of a game, each after
+    a box of his colour ("□ G.Jones ■ J.Sarkar"), else None."""
+    m = _BOX_HEADER_RE.match(text.strip())
+    if m is None or len(text.split()) > 10:
+        return None
+    white, black = m.group("white").strip(), m.group("black").strip()
+    if not (white[0].isupper() and black[0].isupper()) or any(
+            w.isalpha() and w.islower() and w not in _NAME_PARTICLES
+            for w in (white + " " + black).split()):
+        return None
+    return white, black
+
+
 def _name_side(name):
     words = name.split()
     return name.replace(" ", "") in ("N.N.", "NN.", "N.N") or (
@@ -1339,7 +1358,7 @@ def page_lines(doc, page_index, fonts=None):
         f = feats[k]
         text = rl["text"]
         names_body = _names_font_is_body(rl, ctx)
-        if _game_header(text, names_body):
+        if _game_header(text, names_body) or box_header(text):
             role[k] = "game_header"
         elif _is_heading(f, ctx, text):
             role[k] = "heading"
@@ -1453,6 +1472,19 @@ def page_lines(doc, page_index, fonts=None):
                             and re.search(r"(?:1[5-9]|20)\d[\dlI\]]\W{0,2}$", join_year(ri["text"]))):
                         role[i] = "game_header"
                         break
+                break
+
+    # The line of place and year under a header that boxes the players
+    # ("□ G.Jones ■ J.Sarkar" over "Gibraltar 2007").
+    for k, rl in enumerate(rls):
+        if role[k] != "game_header" or box_header(rl["text"]) is None:
+            continue
+        for i, ri in enumerate(rls):
+            g = ri["bbox"][1] - rl["bbox"][3]
+            if (role[i] == "text" and -1 <= g <= 0.8 * bs and len(ri["text"]) <= 40
+                    and min(rl["bbox"][2], ri["bbox"][2]) > max(rl["bbox"][0], ri["bbox"][0])
+                    and re.search(r"(?:1[5-9]|20)\d[\dlI\]]\W{0,2}$", join_year(ri["text"]))):
+                role[i] = "game_header"
                 break
 
     # Reading order and columns.
