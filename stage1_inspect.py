@@ -168,6 +168,52 @@ MOVE_DOTS = ".•…·"
 # A word that holds a square or castles: the shape of a move, figurine junk
 # before it or not ("♘ec3", "tL'lec3", "'ifb2?", "d6!").
 MOVE_SHAPE_RE = re.compile(r"[a-h][1-8]|^[0O]-[0O]")
+# OCR's letters for a rank at the end of a move ("exfS" for exf5, "tiJel" for
+# Ne1, "Itel!" for Re1!, "cst?" for c5+?): such a word has a move's shape
+# where it is no word of small letters with a vowel ("label", "feel", "as"),
+# unless it is a pawn's capture ("dxes").
+MOVE_OCR_RE = re.compile(r"[a-h][SIls]t?[!?+]*$")
+# Black's tab: how far from its number, in line heights, Black's move stands
+# in a book that sets the moves as a table (with the dots between).
+BLACK_TAB = 6
+
+
+def _move_shaped(w):
+    if MOVE_SHAPE_RE.search(w):
+        return True
+    core = w.rstrip("!?+")
+    return bool(MOVE_OCR_RE.search(w)) and (
+        not re.fullmatch(r"[a-z]*[aeiouy][a-z]*", core) or bool(re.fullmatch(r"[a-h]x[a-h][sl]", core)))
+
+
+def move_beside(r, others):
+    """The (text, rect) of others that continues the bare number at r as its
+    move (continues_as_move), or None."""
+    h = r.y1 - r.y0
+    best = None
+    for t, o in others:
+        words = (t or "").split()
+        if o is r or not words:
+            continue
+        dots, shaped = words[0][0] in MOVE_DOTS, _move_shaped(words[0])
+        if not (dots or shaped):
+            continue
+        overlap = min(r.y1, o.y1) - max(r.y0, o.y0)
+        gap = o.x0 - r.x1
+        if (o.x0 > (r.x0 + r.x1) / 2 and overlap >= 0.5 * min(h, o.y1 - o.y0)
+                and (gap <= 3 * h or (shaped and gap <= BLACK_TAB * h))
+                and (best is None or o.x0 < best[1].x0)):
+            best = (t, o)
+    if best is None or best[1].x0 - r.x1 <= 3 * h:
+        return best
+    # a move at Black's tab has nothing but the dots (a picture) between
+    o = best[1]
+    for t, q in others:
+        if q is r or q is o or not (t or "").strip():
+            continue
+        if r.x1 <= (q.x0 + q.x1) / 2 <= o.x0 and min(r.y1, q.y1) - max(r.y0, q.y0) > 0:
+            return None
+    return best
 
 
 def continues_as_move(r, others):
@@ -176,18 +222,11 @@ def continues_as_move(r, others):
     number's dot and move ("17" and "• .ixf6t ..."), and books that set their
     moves as a table print the move a tab away ("11" and "♘ec3"), within
     three line heights of the number. Such a number is not a diagram label,
-    which stands alone on its line. (A move further off, at Black's tab, has
-    the dots between, which ClearScan may print as a picture.)"""
-    h = r.y1 - r.y0
-    for t, o in others:
-        words = (t or "").split()
-        if o is r or not words or not (words[0][0] in MOVE_DOTS or MOVE_SHAPE_RE.search(words[0])):
-            continue
-        overlap = min(r.y1, o.y1) - max(r.y0, o.y0)
-        if (o.x0 > (r.x0 + r.x1) / 2 and o.x0 - r.x1 <= 3 * h
-                and overlap >= 0.5 * min(h, o.y1 - o.y0)):
-            return True
-    return False
+    which stands alone on its line. A move further off stands at Black's
+    tab, with the dots between, which ClearScan prints as a picture: it
+    counts where nothing else stands between, up to BLACK_TAB line heights
+    off. The move's shape may hold OCR's letters for its rank (MOVE_OCR_RE)."""
+    return move_beside(r, others) is not None
 
 
 def board_coords(pic, lines):
