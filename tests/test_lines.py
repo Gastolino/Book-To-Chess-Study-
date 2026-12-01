@@ -1075,3 +1075,27 @@ def test_a_run_after_a_bracket_closed_before_a_colon_goes_on_with_the_variation(
     c6 = nodes[_var(book, *QGD, "Nf3", "Bf5", "Bd3", "Bxd3", "Qxd3", "c6")]
     assert c6["number"] == 9 and c6["black"]
     assert not book["unattached"]
+
+
+def test_a_move_read_as_printed_in_the_game_is_no_guess_after_an_older_variation(tmp_path):
+    """"7.Qc2 at once allows 7...c5. Nor is 7.Nf3 any better. ... only then
+    comes 8.Qc2": in OCR's text a move may be read for its twin, so "Qc2"
+    would read as Qe2 after 7.Qc2 c5, the older variation of the note that
+    ends where the run begins. The game itself plays 8.Qc2, as printed: the
+    run is that move, and no guess hangs from the older variation."""
+    b = _bare_book([
+        "Here 7.Qc2 at once allows 7...c5 with easy play. Nor is 7.Nf3 any",
+        "better. So the bishop comes out first, and only then comes 8.Qc2 with",
+        "a small edge."])
+    b.doc.set_metadata({"producer": "ABBYY FineReader 11"})
+    book = _build(tmp_path, b)
+    nodes = book["nodes"]
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+    c5 = nodes[_var(book, *QGD, "Qc2", "c5")]
+    assert c5["number"] == 7 and c5["black"] and not c5["children"]
+    qc2 = _var(book, *QGD, "Bd3", "Nbd7", "Qc2")
+    marks = [m for p in book["pages"] for m in p["marks"] if m["node"] == qc2]
+    assert len(marks) == 2 and all(m["status"] == "ok" and m["raw"] == "Qc2" for m in marks)
+    assert not [n for n in nodes.values() if n["status"] in ("guessed", "ambiguous")]
+    assert not book["unattached"]
