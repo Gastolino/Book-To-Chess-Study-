@@ -97,6 +97,15 @@ def test_bare_ellipsis_before_black_move():
     assert toks[2].number is None and toks[2].black and toks[3].black
 
 
+def test_a_capital_word_after_a_number_is_no_move():
+    """The move after "39" is printed as a picture, and the next printed line
+    begins with the word "A" set in the move font: "A" is no move."""
+    text = "37 ...\nf5\n\n     \n38\nKh4\n\n   \n39\n\nA        \n      "
+    assert ("move", "A") not in kinds(text, dotless=True)
+    assert ("move", "A") not in kinds(text, dotless=True, lenient=True)
+    assert ("move", "Kh4") in kinds(text, dotless=True)
+
+
 def test_number_glued_to_previous_move():
     toks = tokenize("9.\x18xd4t10.®c3 \x1bxd4")
     assert [(t.kind, t.raw) for t in toks] == [

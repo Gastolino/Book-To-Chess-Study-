@@ -1374,6 +1374,8 @@ def _shape(w: str) -> Optional[str]:
         return None
     if core in _STOP_WORDS or core.lower() in _STOP_WORDS and core[1:].islower():
         return None
+    if core in ("A", "I"):
+        return None          # a word ("A desperate move"), never a square without its file
     parses = _parse_raw(w).parses
     if not parses or (core.isalpha() and all(p.rch is None and not p.whole for p in parses)):
         return None          # a word whose only reading lacks a rank ("Or", "and")
