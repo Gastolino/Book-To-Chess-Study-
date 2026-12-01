@@ -109,3 +109,32 @@ def test_long_notation_names_the_square_left():
                 {"W": "K", "'W": "Q"})
     # p140 prints "1...Kg8xf8": no rook's capture from f7
     assert not fits("'1f;>g8xf'8", "Rxf8+", "5rk1/5R2/p2q4/1pnQ2Np/8/P1P5/1P4PP/7K w - - 1 2", {})
+
+
+def test_glyph_for_a_piece_and_its_file():
+    # kia p142 prints "37...Kf8" for "\x9e8": the font draws the king and the f
+    # as one glyph, which the reading's table holds as the king's on the f-file
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from chessbook.movetext import GlyphModel
+    model = GlyphModel()
+    model.lig_counts["\x9e"][("K", 5)] = 10
+    model.use_counts["\x9e"] = 10
+    model.lig_counts["\x18"][("N", 5)] = 4          # junk printed with a file as a rule
+    model.use_counts["\x18"] = 40
+    model.lig_counts["ț"][("N", 3)] = 5        # the knight and the d: no f-file square
+    model.use_counts["ț"] = 5
+    counts = score.with_ligatures({}, model)
+    assert counts == {(score.LIGATURE, "\x9e"): ("K", "f"), (score.LIGATURE, "ț"): ("N", "d")}
+    g = score.glyph_pieces({}, counts)
+    fen = "6k1/1r3pp1/3b4/4p3/1P1nP2P/6P1/R2B1P2/5BK1 b - - 0 37"
+    assert fits("\x9e8", "Kf8", fen, g)
+    assert not fits("\x9e8", "Bf8", fen, g) and not fits("\x9e8", "Kh8", fen, g)
+    assert not fits("\x9e8", "Kf8", fen, {})        # the bishop reaches f8 as well
+    # the Primer p77 prints "30...Rd1+" for "J\x1dM1t", p329 "16...Rf6" for "\xdfU6"
+    g = score.glyph_pieces({}, {(score.LIGATURE, "J\x1dM"): ("R", "d"),
+                                (score.LIGATURE, "\xdfU"): ("R", "f")})
+    fen = "3r2k1/5ppp/8/8/8/8/5PPP/3QR1K1 b - - 0 30"
+    assert fits("J\x1dM1t", "Rd1", fen, g) and not fits("J\x1dM1t", "Rd2", fen, g)
+    assert not fits("J\x1dM1t", "Rxd1", fen, g)     # a capture prints its mark
+    assert fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", g)
+    assert not fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", {})

@@ -41,7 +41,10 @@ notation the square the piece leaves is printed, so the move is one from
 that square: the "fl" set for an f-file square is then f1, f2, f3 or f7,
 and the "H" set for a rank and its "+" any rank with check ("Qc5-fl" for
 Qc5-f2, "Bd6-hH" for Bd6-h2+). What follows a promotion's "=" is the new
-piece and holds no square ("c8=Wft" for c8=Q+). The
+piece and holds no square ("c8=Wft" for c8=Q+). Junk that the reading's
+table holds as a piece and the file of its square together (KIA's one
+glyph for the king and the f, "\\x9e8" for Kf8; the Primer's "JU4" for Rf4)
+reads, with the rank after it, as that piece's move to that square. The
 success rate of a book is READ / TOKENS. It also prints the moves shown
 green against the print (WRONG), the measure of the silent errors. The
 check compares squares and piece letters with the text layer, so in a
@@ -239,9 +242,45 @@ def glyph_counts(name, code=None):
     try:
         with open(p, "rb") as f:
             _, keep = pickle.load(f)
-        return {j: dict(c) for j, c in keep["glyphs"].counts.items()}
+        return with_ligatures({j: dict(c) for j, c in keep["glyphs"].counts.items()},
+                              keep["glyphs"])
     except Exception:
         return None
+
+
+LIGATURE = "piece and file"
+
+
+def with_ligatures(counts, model):
+    """counts with the junk that the reading's table holds as a piece and
+    the file of its square together, under the key (LIGATURE, junk) and as
+    (piece, file letter): junk that the book prints before a rank alone, at
+    least three times and nearly always for that piece on that file, and
+    hardly ever before a file letter (movetext.GlyphModel.ligature). KIA's
+    font draws the king and the f as one glyph, which the text layer holds
+    as one character ("\\x9e8" prints Kf8 on pp. 142, 211, 224, 252, 270,
+    "\\x9e3" Kf3 on p58, "\\x9e7" Kf7 on p159); the Primer's OCR sets "JU"
+    and "\\xdfU" for the rook and the f ("JU4" prints Rf4 on pp. 297, 329,
+    347, "\\xdfU6" Rf6 on pp. 85, 187, 329) and "J\\x1dM" for the rook and
+    the d ("J\\x1dM1t" prints Rd1+ on p77, pp. 196, 397 likewise)."""
+    for junk in list(getattr(model, "lig_counts", None) or {}):
+        hit = model.ligature(junk)
+        if hit:
+            counts[(LIGATURE, junk)] = (hit[0], "abcdefgh"[hit[1]])
+    return counts
+
+
+def ligature_move(raw, glyphs):
+    """(piece, square) where the print raw is junk that the table holds as
+    a piece and its file (with_ligatures), a rank, and nothing but a check
+    sign or a mark after it; None otherwise."""
+    text = _joined(_norm(raw))
+    for key, hit in (glyphs or {}).items():
+        if isinstance(key, tuple) and key[0] == LIGATURE:
+            m = re.fullmatch(re.escape(key[1]) + r"([1-8])[t+#†‡!?]*", text)
+            if m:
+                return hit[0], hit[1] + m.group(1)
+    return None
 
 
 def glyph_pieces(book, counts=None):
@@ -258,6 +297,9 @@ def glyph_pieces(book, counts=None):
             c[g["piece"]] = c.get(g["piece"], 0) + g["count"]
     out = {}
     for junk, c in by.items():
+        if isinstance(junk, tuple):
+            out[junk] = c           # junk for a piece and its file (with_ligatures)
+            continue
         top = max(c, key=c.get)
         if c[top] >= 3 and c[top] >= 0.9 * sum(c.values()):
             out[junk] = top
@@ -394,6 +436,12 @@ def agrees_here(raw, san, fen, glyphs=None):
     where the print shows a check sign). The twin file letters b and h
     count only for a move that the print bears out a second time (borne_out),
     and that is the one such move."""
+    lig = ligature_move(raw, glyphs)
+    if lig is not None:
+        # junk for a piece and its file, and a rank: that piece's move to
+        # that square, taking nothing (a capture's mark would stand between)
+        return bool(san) and "x" not in san and SQ.findall(san.split("=")[0])[-1:] == [lig[1]] \
+            and (san[:1] if san[:1] in "KQRBN" else "P") == lig[0]
     if agrees(raw, san, glyphs):
         return True
     if not fen or not san or san.startswith("O-O"):
