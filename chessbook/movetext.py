@@ -657,6 +657,11 @@ class _Parsed:
 _RESULT_RE = re.compile(r"^(?:1-0|0-1|l-0|0-l|1-o|o-1|l-o|o-l|1/2-1/2|½-½|Y2-Y2|1/2-l/2|1:0|0:1)$")
 _CASTLE_RE = re.compile(r"^[0Oo°](?:[-–—_.]?[0Oo°]){1,2}$")
 _PAREN_ANN = re.compile(r"\((?:[!?]{1,2})\)$")
+# Typographic quotation marks, which stand against the first or last word of
+# a quotation ("‘4 d4 exd4 5 0-0 is best.’"). The straight ' is no such mark:
+# OCR prints figurines with it ("'it>c6").
+_QUOTE_OPEN = "‘“„«"
+_QUOTE_CLOSE = "’”»"
 
 
 def _strip_suffix(s: str):
@@ -1307,12 +1312,14 @@ def _plain_square_start(w: str) -> bool:
 
 
 def _pieces(text: str) -> list[tuple[int, int]]:
-    """Space-separated pieces, with brackets and stray punctuation split off."""
+    """Space-separated pieces, with brackets, quotation marks and stray
+    punctuation split off."""
     out = []
     for m in _SPACE_RE.finditer(text):
         s, e = m.span()
         lead = []
-        while s < e and text[s] in "([{" and not _PAREN_ANN.match(text[s:e]):
+        while s < e and ((text[s] in "([{" and not _PAREN_ANN.match(text[s:e]))
+                         or text[s] in _QUOTE_OPEN):
             lead.append((s, s + 1))
             s += 1
         trail = []
@@ -1320,7 +1327,11 @@ def _pieces(text: str) -> list[tuple[int, int]]:
             w = text[s:e]
             ch = w[-1]
             mm = _PAREN_ANN.search(w)
-            if mm and mm.start() > 0:
+            if ch in _QUOTE_CLOSE and e - s >= 2:
+                # a quotation that ends with a move: "in view of 4 c3.’"
+                trail.append((e - 1, e))
+                e -= 1
+            elif mm and mm.start() > 0:
                 trail.append((s + mm.start(), e))
                 e = s + mm.start()
             elif ch == ")" and "=" in w[:-1] and _open_parens(text, s) <= 0:

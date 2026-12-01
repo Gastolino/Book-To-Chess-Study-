@@ -298,8 +298,9 @@ def test_a_move_beside_a_quotation_mark_is_read(tmp_path):
     from chessbook.movetext import find_sequences
     from test_assemble import MAIN_SAN, _variation_after, line_titled, main_line, sans
     seqs = find_sequences("in view of 18 Ng4.’ (Smith) or ‘18 Nd4 Bd7’ and “19 Nc4.”", dotless=True)
+    # (the marks are no part of the moves)
     assert [[t.raw for t in s.tokens if t.kind == "move"] for s in seqs] == [
-        ["Ng4.’"], ["Nd4", "Bd7’"], ["Nc4.”"]]
+        ["Ng4"], ["Nd4", "Bd7"], ["Nc4"]]
     assert [s.first_number for s in seqs] == [18, 18, 19]
     chapter = _kindle_game(
         _spans("1 e4 e5 2 Nf3 Nc6 3 Bc4"),
