@@ -4607,7 +4607,7 @@ class _Builder:
             parent, how = cands[0]
             nodes = self.insert_waiting(L, parent, run)
         else:
-            best, tried, deep = None, None, []
+            best, tried, deep, older = None, None, [], None
             for parent, how in cands:
                 fen = self.nodes[parent]["fen"]
                 if fen is None or (how in ("resume", "deeper") and best is not None):
@@ -4623,11 +4623,22 @@ class _Builder:
                     if f[0] == 0 and all(d.status == "ok" for d in decs):
                         deep.append((f, parent, decs))
                     continue
+                printed = all(d.status == "ok" and not d.cost for d in decs)
+                if f[0] == 0 and not printed and (older is not None or how == "resume"):
+                    # an older variation that ends where the run begins, after
+                    # which a move reads only as a guess ("21 Qc6" after 20 Qc6
+                    # Qf5, where the queen stands on c6 already): the run goes
+                    # there unless a place after it in the list, the line's own
+                    # move among them, reads every move as it is printed
+                    older = older or (f, parent, decs)
+                    continue
                 if f[0] == 0:
                     best = (f, parent, decs)
                     break
                 if f[0] == 1 and (best is None or f < best[0]):
                     best = (f, parent, decs)
+            if older is not None and (best is None or best[0][0] != 0):
+                best = older
             if best is None and deep and len({_position(self.nodes[p]["fen"])
                                               for _, p, _ in deep}) == 1:
                 best = deep[0]
