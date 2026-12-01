@@ -1199,6 +1199,14 @@ _LEAD_DOTS_RE = re.compile(r"^([.…•·]+)(.+)$", re.S)
 # a pawn's move, as OCR reads it ("f6", "exd5", "es" for e5, "f51" for f5!)
 _PAWN_AFTER_DOT_RE = re.compile(r"[a-h](?:x[a-h])?[1-8sS](?![a-zA-Z])")
 _GLUE_AFTER = set("12345678t+#!?)")
+# A word of prose that a move number may follow, with the space between them
+# lost in OCR's text ("If26 ... Kh8", "lf9 ... 0-0", "of23 ... fxe6",
+# "by6.Nf7+"): the word and the number, which a move's dots follow. No piece
+# letter starts these words ("Lf2" is a German bishop's move), and a square
+# they hold ("if2", "of2") is no move after a word of prose.
+_PROSE_NUM_RE = re.compile(r"((?:[Iil]f|[Oo]f|[Bb]y|[Oo]n|[Aa]fter|[Ww]ith|[Tt]hen|[Aa]nd))"
+                           r"(\d{1,3})(?=$|[.…•·])")
+_DOTS_NEXT_RE = re.compile(r"[ ]{1,2}[.…•·]")
 _GLUED_NUM_RE = re.compile(r"([0-9][0-9lIOo]{0,2}|[lI][0-9lIOo]{0,2}|[sS])(?=[.…•·]+\S)")
 _DOTLESS_RE = re.compile(r"^(\d{1,3})(?=[^\d.…•·])(.+)$", re.S)
 _ONE_GLYPH_RE = re.compile(r"^(?:[1Il](?=J[^ ])|U(?=[:J][^ ]))")
@@ -1335,6 +1343,12 @@ def _pieces(text: str) -> list[tuple[int, int]]:
             else:
                 break
         out.extend(lead)
+        g = _PROSE_NUM_RE.match(text, s, e) if s < e and not trail else None
+        if g and (g.end() < e or _DOTS_NEXT_RE.match(text, e)):
+            # a number glued to the word before it, with a move's dots after
+            # it: "If26 ... Kh8", "of39.Rxc1"
+            out.append((s, g.end(1)))
+            s = g.end(1)
         if s < e:
             pos = s          # numbers glued to the end of the previous move: "xd4t10.Kc3"
             while True:
