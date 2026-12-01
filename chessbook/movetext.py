@@ -1301,6 +1301,10 @@ _LEAD_DOTS_RE = re.compile(r"^([.…•·]+)(.+)$", re.S)
 # a pawn's move, as OCR reads it ("f6", "exd5", "es" for e5, "f51" for f5!)
 _PAWN_AFTER_DOT_RE = re.compile(r"[a-h](?:x[a-h])?[1-8sS](?![a-zA-Z])")
 _GLUE_AFTER = set("12345678t+#!?)")
+# a move printed whole in letters ("h5", "Nbd7", "exd5+", "O-O", "12.Nf3"), before a
+# full stop that a move number is glued to (_glue_cut); junk such as "2@e5" is none
+_WHOLE_MOVE_RE = re.compile(r"^(?:\d{1,3}[.…]+)?(?:[A-Z]?[a-h]?[1-8]?x?[a-h][1-8](?:=[A-Z])?|[0O]-[0O](?:-[0O])?)"
+                            r"[+#!?]*$")
 _GLUED_NUM_RE = re.compile(r"([0-9][0-9lIOo]{0,2}|[lI][0-9lIOo]{0,2}|[sS])(?=[.…•·]+\S)")
 _DOTLESS_RE = re.compile(r"^(\d{1,3})(?=[^\d.…•·])(.+)$", re.S)
 _ONE_GLYPH_RE = re.compile(r"^(?:[1Il](?=J[^ ])|U(?=[:J][^ ]))")
@@ -1454,7 +1458,11 @@ def _pieces(text: str) -> list[tuple[int, int]]:
                 cut = _glue_cut(text, pos, e)
                 if cut is None:
                     break
-                out.append((pos, cut))
+                if text[cut - 1] == ".":
+                    # the full stop between a move and the number glued behind it
+                    out.extend([(pos, cut - 1), (cut - 1, cut)])
+                else:
+                    out.append((pos, cut))
                 pos = cut
             out.append((pos, e))
         out.extend(reversed(trail))
@@ -1487,6 +1495,13 @@ def _glue_cut(text: str, s: int, e: int) -> Optional[int]:
     """
     first = None
     for p in range(s + 2, e - 1):
+        if text[p - 1] == "." and (text[p - 2] in _GLUE_AFTER or text[p - 2] in "O0"):
+            # a space lost after a full stop ("h5.23...Qb8"): the number is
+            # the whole of its digits, when a move printed whole stands
+            # before the stop
+            g = _GLUED_NUM_RE.match(text, p, e)
+            if g and _read_number(g.group(1)) and _WHOLE_MOVE_RE.match(text[s:p - 1]):
+                return p
         if text[p - 1] not in _GLUE_AFTER:
             continue
         g = _GLUED_NUM_RE.match(text, p, e)

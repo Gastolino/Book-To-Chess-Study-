@@ -109,6 +109,24 @@ def test_glued_number_cut_leaves_a_whole_move():
     assert moves("5.Ng5 Ngt66.Bd3 e6") == ["Ng5", "Ngt6", "Bd3", "e6"]
 
 
+def test_a_number_glued_behind_a_full_stop_is_read_whole():
+    """"is the decisive mistake. h5.23...Qb8 24.Bxe6 fxe6" (a space lost
+    after the stop): the move number is the whole of its digits, "23...",
+    not the "3..." that is left when "h5.2" is cut off as a word."""
+    toks = tokenize("is the decisive mistake. h5.23...Qb8 24.Bxe6 fxe6", exact=True)
+    assert [(t.raw, t.number, t.black) for t in toks if t.kind == "move"] == [
+        ("Qb8", 23, True), ("Bxe6", 24, False), ("fxe6", 24, True)]
+    assert numbers("after Nf3.12.Bd3 e6") == [("12.", 12, False)]
+    assert [(t.raw, t.number, t.black) for t in tokenize("10.O-O.11...a6 12.Nc3", exact=True)
+            if t.kind == "move"] == [("O-O", 10, False), ("a6", 11, True), ("Nc3", 12, False)]
+    # a move with its number glued on is cut as before, a decimal is no number,
+    # and junk before the stop is no move to cut a number from ("2@e5.2.Bd2"
+    # for 22.Bd2 stays one word)
+    assert moves("5.Ng5 Ngt66.Bd3 e6") == ["Ng5", "Ngt6", "Bd3", "e6"]
+    assert numbers("an edge of 0.23...or so") == []
+    assert moves("21...Ne8 2@e5.2.Bd2 Qc6") == ["Ne8", "2@e5.2.Bd2", "Qc6"]
+
+
 def test_number_one_merged_with_rook_glyph():
     # "U:g6" is 1.Rg6: the "1." and the first stroke of the rook's "E:" became a "U"
     assert kinds("U:g6 i>hs 2.i>f6") == [("number", "U"), ("move", ":g6"), ("move", "i>hs"),
