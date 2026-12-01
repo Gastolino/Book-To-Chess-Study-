@@ -254,6 +254,62 @@ def test_slip_of_a_named_square_or_capture_mark():
     assert d.san[:2] == "Ra" and d.slip
 
 
+def test_lone_slip_of_a_square():
+    # a square read as another square with nothing else in the print to bear
+    # the move out is a lone slip (Decoded.lone_slip): a file letter or rank
+    # digit read as another, an "l" after a file letter read as another rank
+    # than the first, castling read to the other side
+    def one(fen, text):
+        (d,) = decode(chess.Board(fen), find_sequences(text)[0].tokens)
+        return d.san, d.lone_slip
+    queen = "4q1k1/r4p1p/P3b1p1/R1b1p3/4P2P/6P1/3Q1P1K/8 b - - 0 40"
+    assert one(queen, "40...Qc7") == ("Qe7", True)
+    assert one(queen, "40...Qe7") == ("Qe7", False)
+    retreat = "r1bq1rk1/1pp2pbp/n4np1/p1P1p3/Q3P3/2N1BN1P/PP3PP1/3RKB1R w K - 2 12"
+    assert one(retreat, "12.Qdl") == ("Qd7", True)          # planning p104 prints "12 Qd1"
+    castle = "rn2k2r/ppqnbppp/2p1p1b1/3p4/6PN/3PPN1P/PPP1QPB1/R1B1K2R b KQkq - 4 11"
+    assert one(castle, "11...0-0-0") == ("O-O", True)        # kia p291
+    assert one(castle, "11...0-0") == ("O-O", False)
+    # a check sign on a move that gives check, a capture mark on a move that
+    # takes, and the square the piece leaves bear the reading out
+    bishop = "7k/pp5p/8/b3p3/b1P1PpBn/2PP4/P6P/3N1NK1 b - - 2 43"
+    assert one(bishop, "43...Bh6+") == ("Bb6+", False)       # the Primer p231 prints Bb6+
+    assert one(bishop, "43...Bh6") == ("Bb6+", True)
+    rook = "8/5pkp/4b1p1/2Q5/pp2P3/P5PP/1Pr2PB1/3R2K1 b - - 0 28"
+    assert one(rook, "28...Rxe5") == ("Rxc5", False)         # kia p84 prints Rxc5
+    # OCR's shapes that name no other square are no slip
+    assert one("6k1/5ppp/8/8/7P/8/5PP1/6K1 w - - 0 1", "1.hs") == ("h5", False)
+    assert one("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "1.Rel") == ("Re1", False)
+
+
+def test_square_left_over_is_no_certain_reading():
+    # ".if3" prints Bf3. Where no bishop reaches f3 (the line went wrong before
+    # it: kia p133, the Primer p265), the token still reads as a bishop's move
+    # to f1, the "i" of the figurine's junk taken for the rank and "f3" left
+    # over as a promotion's piece: such a reading is a lone slip, never
+    # certain. Text after a promotion's square still reads as the piece
+    # ("e8Q").
+    g = GlyphModel()
+    g.learn([(".i", "B")] * 10)
+    toks = find_sequences("12 .if3 Qd7", dotless=True)[0].tokens
+    b = chess.Board("rn3rk1/p1q1npbp/2p3p1/1p2p3/P1NpP1b1/2PP1NP1/1P3PBP/R1BQR1K1 w - - 1 12")
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.raw == ".if3" and d.san in ("Bf1", "Bh1") and d.lone_slip
+    b = chess.Board("rn3rk1/p1q1npbp/2p3p1/1p2p3/P1NpP1b1/2PP2P1/1P3PBP/R1BQR1K1 w - - 1 12")
+    d = decode(b, toks, glyphs=g)[0]
+    assert (d.san, d.status, d.lone_slip) == ("Bf3", "ok", False)
+    b = chess.Board("6k1/4P3/8/8/8/8/8/4K3 w - - 0 1")
+    (d,) = decode(b, find_sequences("1.e8Q")[0].tokens, glyphs=g)
+    assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
+
+
+def test_half_point_as_ocr_prints_it():
+    # "Yz-Yz" is OCR's "½-½" (kia pp. 23, 99, 154; gpa p58): the result, which
+    # ends the game, and no move of it
+    toks = tokenize("40.Rxf7+ Kg8 Yz-Yz", lenient=True)
+    assert [(t.kind, t.raw) for t in toks][-2:] == [("move", "Kg8"), ("result", "Yz-Yz")]
+
+
 def test_bang_read_as_1_after_a_square():
     # "c41?" is c4!? and "d3l" d3! with the "!" read as 1 or l, not a move to
     # the first rank ("Kh1", "Ne1") with "c4" read as junk
@@ -729,3 +785,52 @@ def test_initial_in_a_text_set_in_type_is_no_move_number():
     text = "as in S. Lakatos-D.Majer, correspondence 2009"
     assert [t.kind for t in tokenize(text, exact=True)].count("number") == 0
     assert [t.raw for t in tokenize(text) if t.kind == "number"] == ["S."]
+
+
+def test_a_glyph_for_a_piece_and_its_file_is_learnt():
+    """KIA's font draws the king and the f of its square as one glyph, which
+    the text layer holds as one character with the rank after it (p142
+    prints "32 Kf1 Kf8" where the text reads "\\x9e1", "\\x9e8"). The moves
+    after such a move show which square it was; once the book has shown the
+    character three times as the same piece on the same file, and never
+    with a file letter after it, it is read as that piece and file."""
+    board = chess.Board("k7/ppp5/8/8/8/8/8/6K1 w - - 0 1")
+    text = "1.Ϋ1 a6 2.:e2 a5 3.Ϋ3 b6 4.:g4 b5 5.Ϋ5 c6 6.:e6 c5"
+    g = GlyphModel()
+    decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+    assert [d.san for d in decs][::2] == ["Kf1", "Ke2", "Kf3", "Kg4", "Kf5", "Ke6"]
+    assert [d.status for d in decs][::4] == ["guessed"] * 3
+    assert g.ligature("Ϋ") is None
+    g.learn_run(decs)
+    assert g.ligature("Ϋ") == ("K", 5)
+    again = decode(board, find_sequences("1.Ϋ1 a6 2.Ϋ2 a5")[0].tokens, glyphs=g)
+    assert [(d.san, d.status) for d in again][::2] == [("Kf1", "ok"), ("Kf2", "ok")]
+    # ... and the piece is learnt with it, for the next pass and the audit's score
+    g2 = GlyphModel()
+    g2.learn_run(decode(board, find_sequences(text)[0].tokens, glyphs=g))
+    assert g2.strong("Ϋ") and max(g2.prior("Ϋ").items(), key=lambda kv: kv[1])[0] == "K"
+    # junk that the book prints with a file letter as well is no such glyph:
+    # the Primer's knight loses the f of its square now and then ("\x185")
+    primer = GlyphModel()
+    b2 = chess.Board("k7/ppp5/8/8/8/8/8/1N4K1 w - - 0 1")
+    t2 = "1.\x18d2 a6 2.\x183 a5 3.\x18e5 b6 4.\x18g4 b5 5.\x186 c6 6.\x18e4 c5 7.\x186 b4 8.\x18d5 a4"
+    primer.learn_run(decode(b2, find_sequences(t2)[0].tokens, glyphs=primer))
+    assert primer.ligature("\x18") is None
+
+
+def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
+    """The Primer p211 prints "3.b8=Q" ("b8='i'" in its text) in a note
+    whose position the program held wrong: no pawn stood on b7 there, and
+    the print was read as the bishop's move to b8, green. A pawn's square on
+    the last rank with "=" and a piece after it is a promotion; a reading
+    that promotes nothing leaves the print unread and is a guess."""
+    board = chess.Board("8/8/2k5/8/5B2/8/8/K7 w - - 0 1")
+    d = decode(board, find_sequences("1.b8='i' \x14d7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Bb8" and d.lone_slip
+    # the promotion itself, and a move with an evaluation's "=" after it, are no such guess
+    board = chess.Board("7k/1P6/8/8/8/8/8/4K3 w - - 0 1")
+    d = decode(board, find_sequences("1.b8=Wft \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "b8=Q+" and not d.lone_slip
+    board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
+    d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
+    assert d.san == "Rd8+" and not d.lone_slip

@@ -103,6 +103,7 @@ _SPACE_SET = frozenset(SPACES)
 COORD_CHARS = frozenset("abcdefgh12345678")
 _FILE_SET = frozenset("abcdefgh")
 _RANK_CHARS = frozenset("12345678lISsB")     # a rank, and what OCR prints for some
+_RANK_SET = frozenset("12345678")
 SIZE_TOL = 0.04          # sizes of one font within 4 % are one size
 HEAD_ZONE = 0.13         # running heads and page numbers lie in the top or bottom 13 %
 
@@ -244,8 +245,12 @@ def set_letter_map(doc, mapping):
     from an h may be named b wherever it stands. mapping: {(font name, glyph
     id): letter} (see assemble.square_twins). Every later page_lines call on
     doc gives that letter in place of the text's where the glyph stands as
-    the file of a square: a rank follows it, and no letter after that. Only
-    the pages' lines are read again; the fonts and chapters stay as learnt."""
+    the file of a square: a rank follows it, and no letter after that. A
+    glyph named as a rank is read likewise as the rank the mapping gives it
+    (a font's own glyph for a "7" that its text layer names "1": gpa prints
+    "19...Qe7" and holds "Qe1"), where it stands as the rank of a square: a
+    file letter before it. Only the pages' lines are read again; the fonts
+    and chapters stay as learnt."""
     doc = _as_doc(doc)
     c = _cache(doc)
     mapping = dict(mapping or {})
@@ -261,14 +266,15 @@ def letter_map(doc):
 
 
 def square_glyphs(doc, i):
-    """The letters a-h of page i (0-based) as the text layer names them, with
-    the glyph that draws each: [(letter, font name, glyph id, bbox)]."""
+    """The letters a-h and the ranks 1-8 of page i (0-based) as the text layer
+    names them, with the glyph that draws each: [(character, font name,
+    glyph id, bbox)]."""
     doc = _as_doc(doc)
     cache = _cache(doc).setdefault("glyphs", {})
     if i not in cache:
         cache[i] = [(chr(ch[0]), s["font"], ch[1], tuple(ch[3]))
                     for s in doc[i].get_texttrace() for ch in s["chars"]
-                    if ch[1] >= 0 and chr(ch[0]) in _FILE_SET]
+                    if ch[1] >= 0 and (chr(ch[0]) in _FILE_SET or chr(ch[0]) in _RANK_SET)]
     return cache[i]
 
 
@@ -277,7 +283,12 @@ def _letter_swaps(doc, i, chars, origins, mapping):
     otherwise: {index: letter}. origins holds each character's (font, x, y)."""
     out = {}
     for j, (ch, *_rest) in enumerate(chars):
-        if ch not in _FILE_SET or j + 1 >= len(chars) or chars[j + 1][0] not in _RANK_CHARS \
+        if ch in _RANK_SET:
+            # the rank of a square: a file letter before it, no digit after it
+            if not j or chars[j - 1][0] not in _FILE_SET \
+                    or (j + 1 < len(chars) and chars[j + 1][0] in _RANK_SET):
+                continue
+        elif ch not in _FILE_SET or j + 1 >= len(chars) or chars[j + 1][0] not in _RANK_CHARS \
                 or (j + 2 < len(chars) and chars[j + 2][0].islower() and chars[j + 2][0] != "x"):
             continue
         drawn = _cache(doc).setdefault("drawn", {})
@@ -286,7 +297,7 @@ def _letter_swaps(doc, i, chars, origins, mapping):
                         for s in doc[i].get_texttrace() for c in s["chars"]}
         font, x, y = origins[j]
         letter = mapping.get((font, drawn[i].get((font, round(x, 1), round(y, 1), ch))))
-        if letter:
+        if letter and (letter in _RANK_SET) == (ch in _RANK_SET):
             out[j] = letter
     return out
 

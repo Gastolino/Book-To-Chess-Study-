@@ -570,6 +570,49 @@ def test_misread_square_after_a_doubtful_move_is_not_certain(tmp_path):
     assert clear[12] == "ok" and all(st == "ok" for st in clear)
 
 
+def test_square_read_as_another_square_needs_a_second_witness(tmp_path):
+    """OCR sets a square's letter or digit as its twin ("3.Be4" for Bc4, the
+    c an e; "8.Ne3" for Nc3), and the same reading fits a line that went
+    wrong unseen (kia p308 prints "19 Nc6", read as Ne5 in a note placed a
+    move late; planning p104 prints "12 Qd1", read as Qd7). Nothing but the
+    square tells the two apart, so such a move is a guess in a line read
+    without any doubt too. A check sign on a move that gives check
+    ("7.Qf8+" for Qf3+) or a capture mark on a move that takes ("5...Nxd6"
+    for Nxd5) bears the reading out, and it stays certain."""
+    def statuses(tmp, game):
+        tmp.mkdir()
+        pdf = make_book(tmp / "little.pdf", game=game, ocr=True)
+        book = build_book(pdf, output_dir=tmp / "output", books_dir=tmp / "books")
+        ids = main_line(book, line_titled(book, "Smith - Jones"))
+        assert sans(book, ids) == MAIN_SAN
+        return [book["nodes"][i]["status"] for i in ids]
+    lone = statuses(tmp_path / "a", ["1.e4 e5 2.Nf3 Nc6 3.Be4 Nf6", *GAME_EN[1:3], "8.Ne3"])
+    assert lone[4] == "guessed" and lone[14] == "guessed"
+    assert all(st == "ok" for k, st in enumerate(lone) if k not in (4, 14))
+    borne = statuses(tmp_path / "b", [GAME_EN[0], "4.Ng5 d5 5.exd5 Nxd6",
+                                      "6.Nxf7 Kxf7 7.Qf8+ Ke6", GAME_EN[3]])
+    assert all(st == "ok" for st in borne)
+
+
+def test_rank_glyph_named_as_another_rank(tmp_path):
+    """A font may hold a glyph of its own for a digit that its text layer
+    names as another (gpa's bold font draws the 7 of "19...Qe7" and
+    "18...Qc7" with a glyph named "1"). Here the "1" of a second font stands
+    where the game moves to the seventh rank, three times, and nowhere as a
+    1: the moves show what the glyph draws, and the last pass reads it so.
+    The moves are then read as printed, with no slip and no doubt."""
+    game = [GAME_EN[0], GAME_EN[1],
+            [("6.Nxf", True), ("1", "hebo"), (" Kxf", True), ("1", "hebo"), (" 7.Qf3+ Ke6", True)],
+            [("8.Nc3 Nce", True), ("1", "hebo")]]
+    pdf = make_book(tmp_path / "little.pdf", game=game, ocr=True)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    nodes = book["nodes"]
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN + ["Ne7"]
+    assert [nodes[i]["raw"] for i in ids][10:12] == ["Nxf7", "Kxf7"] and nodes[ids[15]]["raw"] == "Nce7"
+    assert all(nodes[i]["status"] == "ok" for i in ids)
+
+
 def test_misread_square_where_a_note_leaves_the_line_is_not_certain(tmp_path):
     """A note's first move off the line read through a slip of its square
     ("5...Na6", where the knight reaches a5, not a6) may stand at another move
