@@ -19,15 +19,22 @@ CONTAINER = """<?xml version="1.0"?>
 </container>"""
 
 
-def board_png(px=240):
-    """The chequered board of test_assemble._Writer.picture, px pixels wide."""
+MARGIN = (52, 30)   # the white space left and right of, and above and below, a board with a margin
+
+
+def board_png(px=240, margin=False):
+    """The chequered board of test_assemble._Writer.picture, px pixels wide.
+    With margin it stands in a picture wider than tall, white space round it
+    (MARGIN), as a publisher's conversion to EPUB saves a diagram."""
     sq = px // 8
-    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, px, px), False)
+    mx, my = MARGIN if margin else (0, 0)
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, px + 2 * mx, px + 2 * my), False)
     pix.clear_with(255)
     for r in range(8):
         for c in range(8):
             if (r + c) % 2:
-                pix.set_rect(pymupdf.IRect(c * sq, r * sq, c * sq + sq, r * sq + sq), (110,))
+                pix.set_rect(pymupdf.IRect(mx + c * sq, my + r * sq, mx + c * sq + sq,
+                                           my + r * sq + sq), (110,))
     return pix.tobytes("png")
 
 
@@ -68,10 +75,11 @@ ADOBE_FONTS = "http://ns.adobe.com/pdf/enc#RC"
 
 
 def make_epub(path, title="Little Epub", game=GAME_EN, svg=False, encrypted=False,
-              obfuscated_fonts=False, rights=False, prose=1, chapter=None):
+              obfuscated_fonts=False, rights=False, prose=1, chapter=None, margin=False):
     """Write the book to path and return it. chapter is the game of the
     chapter as HTML (its header, moves and notes), in place of the one made
-    from game. encrypted adds
+    from game. margin sets each exercise board in a picture wider than tall,
+    with white space round the board (board_png). encrypted adds
     META-INF/encryption.xml that encrypts the chapters, as a seller's lock
     does; obfuscated_fonts embeds a font and an encryption.xml that only
     obfuscates it, as publishers do in books with no lock; rights adds
@@ -82,7 +90,8 @@ def make_epub(path, title="Little Epub", game=GAME_EN, svg=False, encrypted=Fals
     if svg:
         board = lambda n: f"<p>{n}</p><div>{board_svg()}</div><p>White to move</p>"  # noqa: E731
     else:
-        board = lambda n: (f'<p>{n}</p><p><img src="board{n}.png" width="240" height="240" '  # noqa: E731
+        w, h = (240 + 2 * MARGIN[0], 240 + 2 * MARGIN[1]) if margin else (240, 240)
+        board = lambda n: (f'<p>{n}</p><p><img src="board{n}.png" width="{w}" height="{h}" '  # noqa: E731
                            f'alt="Diagram {n}"/></p><p>White to move</p>')
     if chapter is None:
         chapter = (
@@ -141,7 +150,7 @@ def make_epub(path, title="Little Epub", game=GAME_EN, svg=False, encrypted=Fals
         for name, text in pages.items():
             z.writestr("OEBPS/" + name, text)
         if not svg:
-            png = board_png()
+            png = board_png(margin=margin)
             for n in (1, 2):
                 z.writestr(f"OEBPS/board{n}.png", png)
     return path
