@@ -178,6 +178,9 @@ SQUARE_KAPPA = 4.0      # weight of the default square readings against the book
 SQUARE_MIN_N = 5        # observations of a character before its learnt readings count
 GLYPH_STRONG_N = 2      # whole-junk observations before a learnt glyph is trusted ...
 GLYPH_STRONG_SHARE = 0.75   # ... when this share of them name one piece
+LIGATURE_MIN_N = 3      # moves read from junk and a rank alone before the junk is taken
+LIGATURE_SHARE = 0.9    # for a piece and its file: this share of them the same piece and
+                        # file, and this share of the junk's moves printed without a file
 WEAK_SPREAD = 0.7       # most a weakly learnt glyph may favour one piece over another;
                         # below the cheapest misread of a printed square
 C_IMPLIED_NONCAP = 1.0  # a junk glyph that includes the capture mark, on a non-capture
@@ -335,6 +338,12 @@ class GlyphModel:
     ("Nf5" printed "N5") or prints "f3" as "6" then reads those cheaply.
     learn_run() feeds both from one decoded run.
 
+    A font may draw a piece and the file of its square as one glyph, which
+    the text layer holds as one character with the rank after it (KIA's king
+    and f: "\\x9e1" for Kf1). ligature() gives the piece and file of junk
+    that the book's moves have shown so: printed with a rank and no file,
+    always the same piece on the same file.
+
     exact marks a book whose text layer holds the letters it was set in
     (pdftext.exact_text), not what OCR made of them: a square character is
     then the file or rank it names and nothing else, a piece letter of the
@@ -359,6 +368,10 @@ class GlyphModel:
         # glyph -> Counter(True: capture, False: no capture), for moves printed
         # without a capture mark: some junk stands for the piece and the "x"
         self.capture_counts: dict[str, Counter] = defaultdict(Counter)
+        # glyph -> Counter((piece, file)) of its moves printed with a rank and
+        # no file, and glyph -> the number of its moves, however printed
+        self.lig_counts: dict[str, Counter] = defaultdict(Counter)
+        self.use_counts: Counter = Counter()
         self._cache: dict[str, dict[str, float]] = {}
         self._square_cache: dict = {}
         if seed:
@@ -408,6 +421,15 @@ class GlyphModel:
         """
         pairs, squares = [], []
         for d in decoded:
+            if d.san and d.uci and d.glyph and d.status in square_statuses \
+                    and not d.san.startswith("O-O"):
+                # (a move read from junk and a rank alone is dear, and the moves
+                # after it chose it: counted whatever it cost)
+                junk = _strip_spaces(d.glyph)
+                self.use_counts[junk] += 1
+                if d.square_read[0] is None and d.square_read[1] is not None:
+                    to = chess.Move.from_uci(d.uci).to_square
+                    self.lig_counts[junk][(_san_piece(d.san), chess.square_file(to))] += 1
             if not d.san or d.cost > max_cost:
                 continue
             if d.status in statuses and d.glyph:
@@ -460,6 +482,25 @@ class GlyphModel:
         nearly always as one piece, for its learnt reading to be trusted."""
         n, share = self.support(prefix)
         return n >= GLYPH_STRONG_N and share >= GLYPH_STRONG_SHARE
+
+    def ligature(self, prefix: str) -> Optional[tuple]:
+        """(piece letter, file index) when the book prints this junk for a
+        piece and the file of its square together: LIGATURE_MIN_N of its
+        moves or more were printed with a rank and no file, nearly all of
+        them (LIGATURE_SHARE) that piece's to that file, and the junk stands
+        before a printed file hardly ever (junk that loses its file letter now
+        and then, the Primer's "\\x185" for Nf5, is no such glyph). None otherwise.
+        (A model kept from before this was learnt has no such counts.)"""
+        counts = getattr(self, "lig_counts", None)
+        c = counts.get(_strip_spaces(prefix)) if counts else None
+        if not c:
+            return None
+        n = sum(c.values())
+        best, k = c.most_common(1)[0]
+        if n < LIGATURE_MIN_N or k < LIGATURE_SHARE * n \
+                or n < LIGATURE_SHARE * self.use_counts[_strip_spaces(prefix)]:
+            return None
+        return best
 
     def implies_capture(self, prefix: str) -> bool:
         """True when the book prints this junk for a piece and its capture
@@ -948,6 +989,7 @@ class _Scorer:
         self._promo_cache: dict[str, dict[int, float]] = {}
         self._cand_cache: dict = {}
         self._index_cache: dict = {}
+        self._lig_cache: dict = {}
 
     def piece_costs(self, prefix: str) -> dict[int, float]:
         hit = self._piece_cache.get(prefix)
@@ -990,9 +1032,23 @@ class _Scorer:
                 if len(self.glyphs) else self
         return self._plain
 
+    def ligature(self, p) -> Optional[tuple]:
+        """The (piece type, file) that the junk of parse p stands for, where p
+        reads a rank with no file before it and the book prints that junk
+        for a piece and its file together (GlyphModel.ligature)."""
+        if p.whole or p.fch is not None or p.rch is None or not p.prefix \
+                or p.prefix in self.letters:
+            return None
+        if p.prefix not in self._lig_cache:
+            lig = self.glyphs.ligature(p.prefix)
+            self._lig_cache[p.prefix] = lig and (LETTER_PIECE[lig[0]], lig[1])
+        return self._lig_cache[p.prefix]
+
     def weak_glyph(self, prefix: Optional[str]) -> bool:
         """True for junk whose reading rests on weak learnt evidence."""
         if not prefix or prefix in self.letters:
+            return False
+        if self.glyphs.ligature(prefix):
             return False
         return not (len(self.glyphs) and self.glyphs.strong(prefix))
 
@@ -1048,6 +1104,9 @@ class _Scorer:
             if p.fch in self.letters:
                 continue        # the book's piece letter ("C3" in French) is no file
             fc = g.file_costs(p.fch, p.rch is None)
+            lig = self.ligature(p)
+            if lig is not None:
+                fc = {**fc, lig[1]: 0.0}        # the junk holds the file
             rc = g.rank_costs(p.rch, p.fch is None)
             if p.long and not g.exact:
                 rc = long_rank_costs(rc, p.rch)
@@ -1063,6 +1122,10 @@ class _Scorer:
     def _reading_cost(self, board, m, pt, p, dc, is_cap, need, same_file, best):
         """Cost of reading move m through parse p (dc: its destination cost)."""
         pc = self.piece_costs(p.prefix)[pt]
+        lig = self.ligature(p)
+        if lig is not None:
+            # junk that the book prints for a piece and its file together
+            pc = 0.0 if pt == lig[0] else C_WRONG_LETTER
         c = dc + pc
         if c >= best:
             return c, pc

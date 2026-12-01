@@ -785,3 +785,34 @@ def test_initial_in_a_text_set_in_type_is_no_move_number():
     text = "as in S. Lakatos-D.Majer, correspondence 2009"
     assert [t.kind for t in tokenize(text, exact=True)].count("number") == 0
     assert [t.raw for t in tokenize(text) if t.kind == "number"] == ["S."]
+
+
+def test_a_glyph_for_a_piece_and_its_file_is_learnt():
+    """KIA's font draws the king and the f of its square as one glyph, which
+    the text layer holds as one character with the rank after it (p142
+    prints "32 Kf1 Kf8" where the text reads "\\x9e1", "\\x9e8"). The moves
+    after such a move show which square it was; once the book has shown the
+    character three times as the same piece on the same file, and never
+    with a file letter after it, it is read as that piece and file."""
+    board = chess.Board("k7/ppp5/8/8/8/8/8/6K1 w - - 0 1")
+    text = "1.Ϋ1 a6 2.:e2 a5 3.Ϋ3 b6 4.:g4 b5 5.Ϋ5 c6 6.:e6 c5"
+    g = GlyphModel()
+    decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+    assert [d.san for d in decs][::2] == ["Kf1", "Ke2", "Kf3", "Kg4", "Kf5", "Ke6"]
+    assert [d.status for d in decs][::4] == ["guessed"] * 3
+    assert g.ligature("Ϋ") is None
+    g.learn_run(decs)
+    assert g.ligature("Ϋ") == ("K", 5)
+    again = decode(board, find_sequences("1.Ϋ1 a6 2.Ϋ2 a5")[0].tokens, glyphs=g)
+    assert [(d.san, d.status) for d in again][::2] == [("Kf1", "ok"), ("Kf2", "ok")]
+    # ... and the piece is learnt with it, for the next pass and the audit's score
+    g2 = GlyphModel()
+    g2.learn_run(decode(board, find_sequences(text)[0].tokens, glyphs=g))
+    assert g2.strong("Ϋ") and max(g2.prior("Ϋ").items(), key=lambda kv: kv[1])[0] == "K"
+    # junk that the book prints with a file letter as well is no such glyph:
+    # the Primer's knight loses the f of its square now and then ("\x185")
+    primer = GlyphModel()
+    b2 = chess.Board("k7/ppp5/8/8/8/8/8/1N4K1 w - - 0 1")
+    t2 = "1.\x18d2 a6 2.\x183 a5 3.\x18e5 b6 4.\x18g4 b5 5.\x186 c6 6.\x18e4 c5 7.\x186 b4 8.\x18d5 a4"
+    primer.learn_run(decode(b2, find_sequences(t2)[0].tokens, glyphs=primer))
+    assert primer.ligature("\x18") is None
