@@ -572,7 +572,7 @@ class GlyphModel:
         if hit is None and self.exact and rch is not None:
             hit = self._square_cache[key] = _exact(RANK_READ.get(rch, {}))
         if hit is None:
-            default = RANK_READ.get(rch, {}) if rch is not None else \
+            default = RANK_READ.get(_lost_f_rank(rch, file_missing), {}) if rch is not None else \
                 {r: C_MISSING_RANK for r in range(8)}
             hit = _blend(default, self.rank_counts.get((file_missing, rch or "")), rch is None)
             self._square_cache[key] = hit
@@ -620,6 +620,14 @@ def _strip_spaces(text: Optional[str]) -> str:
 def _exact(reads: dict) -> dict:
     """The readings of a character that are no misreading of it."""
     return {k: c for k, c in reads.items() if c == 0.0}
+
+
+def _lost_f_rank(rch: Optional[str], file_missing: bool) -> Optional[str]:
+    """The key of RANK_READ for rank character rch: an "l" whose file letter
+    is missing or unread is the "fl" ligature's, which OCR lost the f of or
+    set as another letter ("JU'l" and "J:Ul" print Rf2, "i>fl" Kf2): a 1, a 7
+    or a 2."""
+    return "fl" if file_missing and rch == "l" else rch
 
 
 def _blend(default: dict, counts: Optional[Counter], missing: bool) -> dict:
@@ -861,6 +869,8 @@ def _enumerate_parses(core: str) -> list:
                     continue
                 if fch == "f" and rch == "l":
                     rread, rch = RANK_READ["fl"], "fl"      # the "fl" ligature
+                elif fread is None and rch == "l":
+                    rread = RANK_READ[_lost_f_rank(rch, True)]
                 dest = _dest_costs(fread, rread)
                 for cap, rest2 in _capture_opts(rest):
                     for dfile, drank, prefix in _disamb_opts(rest2, is_long):
