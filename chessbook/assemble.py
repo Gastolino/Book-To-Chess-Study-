@@ -697,12 +697,14 @@ def _board_ply(fen):
 _DRAW_RE = re.compile(r"^(?:[1l]/2|½|Y2)-(?:[1l]/2|½|Y2)$")
 
 
-def _moves_only(text, depth):
+def _moves_only(text, depth, tail=False):
     """A line read by its shape: (classes, number, depth). Outside brackets
     the line holds moves only, a move number or a move first and no other
     word ("2.afSxg7+ hSxg7 3.'ifh5xh7+ [3...Kh8 4.Qh8#]"): those words are
     "m" and the bracketed ones "n", and number is the line's first move
     number (0 when it opens with a move); else classes and number are None.
+    With tail, the moves may end in a sentence ("Qxc2+ 5.Ka3 b5 followed by
+    mate."): the moves before its first word are "m", the sentence "n".
     depth is the depth of brackets at the start of the line, and at its end."""
     words = text.split(" ")
     inside = []
@@ -721,11 +723,45 @@ def _moves_only(text, depth):
         # a line that goes on with the moves before it opens with a move, which
         # tokenize takes for one only after a number
         toks = tokenize("1. " + rest, lenient=True)[1:]
+    if toks and tail and toks[0].kind in ("number", "move") \
+            and any(t.kind == "other" for t in toks):
+        cut = _prose_tail(words, inside)
+        if cut is not None:
+            classes, first = cut
+            return classes, first, depth
     if not toks or toks[0].kind not in ("number", "move") \
             or not any(t.kind == "move" for t in toks) or any(t.kind == "other" for t in toks):
         return None, None, depth
     first = (toks[0].number or 0) if toks[0].kind == "number" else 0
     return ["n" if x else "m" for x in inside], first, depth
+
+
+def _prose_tail(words, inside):
+    """(classes, number) for a line whose moves end in a sentence (see
+    _moves_only): the words outside brackets before the sentence's first word
+    hold moves only, one at least, and a move number among them (the line's
+    numbering goes on: "b4 and then wait" ends a sentence of the notes), and
+    the sentence opens with a word in small letters. None otherwise."""
+    for i, w in enumerate(words):
+        if inside[i] or not w:
+            continue
+        head = " ".join(x for x, y in zip(words[:i + 1], inside) if not y)
+        toks = tokenize(head, lenient=True)
+        if toks and toks[0].kind == "other":
+            toks = tokenize("1. " + head, lenient=True)[1:]
+        if not any(t.kind == "other" for t in toks):
+            continue
+        before = " ".join(x for x, y in zip(words[:i], inside) if not y)
+        btoks = tokenize(before, lenient=True)
+        if btoks and btoks[0].kind == "other":
+            btoks = tokenize("1. " + before, lenient=True)[1:]
+        if (not any(t.kind == "move" for t in btoks) or any(t.kind == "other" for t in btoks)
+                or not any(t.kind == "number" for t in btoks)
+                or btoks[-1].kind != "move" or not re.match(r"[a-z]{2,}[,.!:;]?$", w)):
+            return None
+        first = (btoks[0].number or 0) if btoks[0].kind == "number" else 0
+        return ["n" if (x or k >= i) else "m" for k, x in enumerate(inside)], first
+    return None
 
 
 def _norm_result(raw):
@@ -883,8 +919,11 @@ def colour_header_merge(header, text):
     h = dict(header or {"white": "", "black": "", "event": "", "site": "", "year": None,
                         "text": "", "by_colour": True})
     c = pt.colour_header(text)
+    box = pt.box_header(text)
     if c is not None:
         h[c[0]] = c[1]
+    elif box is not None:
+        h["white"], h["black"] = box
     else:
         place = pt.join_year(text.strip())
         m = re.search(r"((?:1[5-9]|20)\d)([\dlI\]])\W{0,2}$", place)
@@ -1723,6 +1762,7 @@ class _Builder:
                 by_line[k].append(did)
             st.event("page", p)
             prev = prev_classes = None
+            shaped_line = False     # the line before was read by its shape and ends in moves
             # OCR set the page's main lines in the body font: no word stands in
             # the move font, and a line of moves alone is read by its shape
             bare = bool(self.moves_font) and not self.dec.glyphs.exact and not any(
@@ -1730,7 +1770,7 @@ class _Builder:
             for k, ln in enumerate(lines):
                 for did in sorted(by_line.get(k, []), key=sel.id_key):
                     st.event("diagram", did)
-                    fresh, going = True, False
+                    fresh, going, shaped_line = True, False, False
                 role = ln["role"]
                 if role == "label" and self.move_number_label(lines, k):
                     role = "text"
@@ -1746,17 +1786,23 @@ class _Builder:
                 if role in ("heading", "game_header", "caption"):
                     st.event(role, ln)
                     prev = None
+                    shaped_line = False
                     if role != "caption":
                         list_next = None
                         fresh = going = False
                         depth = 0
                     continue
                 classes = self.word_classes(ln, lines[k + 1] if k + 1 < len(lines) else None)
+                after_moves, shaped_line = shaped_line, False
                 if bare and role == "text":
-                    shaped, first, depth = _moves_only(ln["text"], depth)
+                    # (the line after a line of moves goes on with them up to
+                    # a sentence that ends them: "'iWa4xc2+ 5 . .t;b2-a 3
+                    # b7-b5 followed by mate.")
+                    shaped, first, depth = _moves_only(ln["text"], depth, tail=after_moves)
                     if first is not None and (first == 1 or fresh or going):
                         classes = shaped
                         going = True
+                        shaped_line = classes[-1] == "m"
                 fresh = False
                 if prev is not None and prev_classes:
                     self.number_line_move(prev, prev_classes, ln, classes)
@@ -2130,7 +2176,8 @@ class _Builder:
                 self.close(off)
                 self.header_at.append((self.ci, off))
                 self.pending_header = (
-                    colour_header_merge(None, x["text"]) if pt.colour_header(x["text"]) else
+                    colour_header_merge(None, x["text"])
+                    if pt.colour_header(x["text"]) or pt.box_header(x["text"]) else
                     parse_game_header(x["text"])) or {
                     "text": x["text"], "white": "", "black": "", "event": "", "site": "",
                     "year": None}
