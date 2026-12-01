@@ -70,9 +70,17 @@ def _page_pictures(page):
     cover, boards = 0.0, []
     # An image placed twice on a page is listed once per placement, and each
     # listing returns every placement's rectangle: take each image once.
+    # MuPDF finds an image's placements by its content, so two images of the
+    # same pixels (an EPUB's two drawings of one empty board) each return
+    # both places: take each place once.
+    seen = set()
     for img in {img[0]: img for img in page.get_images(full=True)}.values():
         for r in page.get_image_rects(img[0]):
             r = r & page.rect
+            place = tuple(round(v, 1) for v in r)
+            if place in seen:
+                continue
+            seen.add(place)
             share = abs(r) / area
             if share >= FULL_PAGE:
                 cover = max(cover, share)
