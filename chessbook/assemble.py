@@ -8088,7 +8088,7 @@ def book_numbering(doc):
     """How the book numbers its moves, learnt from its text: {"dotless": True when
     it prints numbers without a dot ("1 e4 c5 2 Nf3"), "counts": the clean
     dotless and dotted examples found (movetext.numbering_counts)}."""
-    counts = numbering_counts(page.get_text() for page in doc)
+    counts = numbering_counts(pt.latin_twins(page.get_text()) for page in doc)
     dotless = counts["dotless"] >= DOTLESS_MIN and counts["dotless"] >= DOTLESS_SHARE * counts["dotted"]
     return {"dotless": dotless, "counts": counts}
 

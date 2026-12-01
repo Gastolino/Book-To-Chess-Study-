@@ -392,6 +392,59 @@ def _split_ligatures(d):
                 s["chars"] = out
 
 
+# Cyrillic letters drawn like Latin ones. A book translated from Russian keeps
+# some of them in its squares and moves ("е4", "Nс6", "Ваden"): in a word that
+# also holds Latin letters or digits they read as the Latin letters. A word
+# wholly in Cyrillic stays as it is.
+CYRILLIC_TWINS = {"а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "х": "x", "у": "y",
+                  "һ": "h", "і": "i", "ј": "j", "ѕ": "s",
+                  "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "К": "K", "М": "M",
+                  "О": "O", "Р": "P", "Т": "T", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S"}
+
+
+def _is_cyrillic(ch):
+    return "Ѐ" <= ch <= "ӿ"
+
+
+def _twinned(word):
+    """Whether the word (its characters) mixes Cyrillic twins of Latin
+    letters (CYRILLIC_TWINS) with Latin letters or digits, and holds no other
+    Cyrillic letter."""
+    cyr = [c for c in word if _is_cyrillic(c)]
+    return bool(cyr) and all(c in CYRILLIC_TWINS for c in cyr) and any(
+        c.isdigit() or "a" <= c.lower() <= "z" for c in word)
+
+
+_WORD_RE = re.compile(r"\S+")
+
+
+def latin_twins(text):
+    """text with the Latin letters in place of their Cyrillic twins, in each
+    word that _twinned."""
+    if not any(_is_cyrillic(c) for c in text):
+        return text
+    return _WORD_RE.sub(lambda m: "".join(CYRILLIC_TWINS.get(c, c) for c in m.group())
+                        if _twinned(m.group()) else m.group(), text)
+
+
+def _latin_twins(d):
+    """latin_twins on the characters of a rawdict page d."""
+    for b in d["blocks"]:
+        for ln in b.get("lines", ()):
+            chars = [c for s in ln["spans"] for c in s["chars"]]
+            if not any(_is_cyrillic(c["c"]) for c in chars):
+                continue
+            word = []
+            for c in chars + [None]:
+                if c is not None and not c["c"].isspace():
+                    word.append(c)
+                    continue
+                if _twinned([w["c"] for w in word]):
+                    for w in word:
+                        w["c"] = CYRILLIC_TWINS.get(w["c"], w["c"])
+                word = []
+
+
 def _raw_page(doc, i):
     cache = _cache(doc)["raw"]
     if i in cache:
@@ -403,6 +456,7 @@ def _raw_page(doc, i):
     letters = _cache(doc).get("lettermap")
     if _from_epub(doc):
         _split_ligatures(d)
+    _latin_twins(d)
     lines, whole = [], []
     for b in d["blocks"]:
         if b.get("type", 0) != 0:
