@@ -86,6 +86,22 @@ def test_a_stored_reading_opens_the_same_book(tmp_path, monkeypatch, garbled):
     assert "<html" in driver.index()
 
 
+def test_a_reading_from_before_the_puzzles_gets_its_puzzles(tmp_path, monkeypatch, garbled):
+    """A reading stored by code before the puzzle books holds no "puzzles": the
+    restored book has them, from book.json alone, as a new reading would."""
+    driver = _driver(tmp_path, monkeypatch)
+    driver.process(str(garbled), lambda *_: None)
+    want = json.loads(json.dumps(driver.STATE["book"]["puzzles"]))
+    del driver.STATE["book"]["puzzles"]
+    driver.STATE["reading_version"] = "older-code"
+    old = tmp_path / "old.bin"
+    old.write_bytes(driver.save_reading())
+    driver.STATE.clear()
+    events = json.loads(driver.restore(str(garbled), str(old)))
+    assert events[0]["outdated"] == "code"
+    assert driver.STATE["book"]["puzzles"] == want
+
+
 def test_a_reading_without_thumbnails_is_saved_again_with_them(tmp_path, monkeypatch, garbled):
     """A reading stored before the thumbnails went into it draws them once,
     asks to be saved again, and keeps the version of the code that made it
@@ -411,6 +427,26 @@ def test_cover_is_a_small_jpeg(tmp_path, monkeypatch, garbled):
     driver = _driver(tmp_path, monkeypatch)
     data = driver.cover(str(garbled))
     assert data[:3] == b"\xff\xd8\xff" and len(data) < 60000
+
+
+def test_driver_converts_an_epub(tmp_path, monkeypatch):
+    """An EPUB added in the browser is laid out into a PDF, which is then read as any PDF."""
+    import zipfile
+    from epub_fixture import make_epub
+    driver = _driver(tmp_path, monkeypatch)
+    src = make_epub(tmp_path / "little.epub")
+    out = json.loads(driver.convert(str(src)))
+    pdf = Path(out["path"])
+    assert pdf == tmp_path / "little.epub.pdf" and pdf.read_bytes()[:5] == b"%PDF-"
+    assert not src.exists()
+    driver.process(str(pdf), lambda *_: None)
+    assert driver.STATE["book"]["lines"] and driver.STATE["book"]["title"] == "Little Epub"
+    with zipfile.ZipFile(tmp_path / "plain.epub", "w") as z:
+        z.writestr("a.txt", "no book")
+    # the EpubError's message goes to the reader as it is (marked "epub")
+    assert json.loads(driver.convert(str(tmp_path / "plain.epub"))) == {
+        "error": "The program cannot read this file as an EPUB book. Please choose a chess book PDF or EPUB file.",
+        "epub": True}
 
 
 # ---------------------------------------------------------------- the server

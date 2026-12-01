@@ -373,6 +373,121 @@ def test_the_library_uses_the_server_only_when_the_site_answers(tmp_path):
     assert "if (books) store = serverStore;" in lib and "store = deviceStore();" in lib
 
 
+def test_the_app_takes_an_epub(tmp_path):
+    """An EPUB chosen or dropped is laid out into a PDF by the worker (driver.convert) and
+    then added or read as a PDF named <name>.epub.pdf; the library knows it again by its
+    PDF's id or by the EPUB's own hash."""
+    import zipfile
+    page = build(tmp_path)
+    assert ('accept="application/pdf,.pdf,application/epub+zip,.epub,.chessbook,application/zip,.zip"'
+            in page)
+    assert "a chess book in PDF or EPUB form" in page and 'aria-label="Choose a chess book (PDF or EPUB)"' in page
+    assert "or click to choose a PDF or EPUB file" in page and "Please choose a PDF or EPUB file." in page
+    assert "if (LIB.isEpub(raw, file.name)) {" in page and "pdf = await LIB.convert(file);" in page
+    assert page.count('replace(/(\\.epub)?\\.pdf$/i, "")') == 2
+    # the status names the file the reader chose, not the PDF it is laid out into
+    assert 'status("Reading " + fileName.replace(/\\.epub\\.pdf$/i, ".epub"));' in page
+    assert "status(LIB.epubWords(err), true);" in page and "could not open this EPUB book (" not in page
+    lib = (tmp_path / "site" / "library.js").read_text(encoding="utf-8")
+    for text in ('type: "convert"', 'm.type === "converted"', '"mimetypeapplication/epub+zip"',
+                 '"chessbook-source:"', 'replace(/(\\.epub)?\\.pdf$/i, "")', "if (isEpub(raw, file.name)) return addEpub(file);",
+                 "Laid out from an EPUB file, so its page numbers are the program's own and differ from any "
+                 "printed edition.",
+                 # the note is in the entry's label too, which a screen reader says in place of its words
+                 '(/\\.epub\\.pdf$/i.test(b.fileName) ? " " + EPUB_NOTE : "")',
+                 # a book added again opens saying so, in place of "Opening the book." (said after it
+                 # at once, the first message was never seen)
+                 "return api.open(known, null, null, null, ALREADY);",
+                 'say(note || (store.kind === "device" ? "Opening the book." : "Downloading the book."));',
+                 # the EpubError's message is shown as it is
+                 "err.epub = !!m.epub;", "say(epubWords(err), true);",
+                 "Please choose a chess book PDF or EPUB, or a book file saved from a library."):
+        assert text in lib, text
+    # the EPUB test comes before the book file's: both are zips
+    assert lib.index("return addEpub(file)") < lib.index("return addBookFile(file)")
+    worker = (tmp_path / "site" / "worker.js").read_text(encoding="utf-8")
+    assert 'msg.type === "convert"' in worker and 'type: "converted", error: out.error, epub: !!out.epub' in worker
+    assert "chessbook/epub.py" in zipfile.ZipFile(tmp_path / "site" / "app.zip").namelist()
+
+
+def test_a_book_file_carries_the_answers_to_the_puzzles(tmp_path):
+    """The answers to a book's puzzles (the reader's "chessbook-puzzles:" key) go
+    into the book file's book.json beside the corrections, the selection and
+    the bookmarks, and come back from it into the browser, for a new book and
+    for one the library holds; the server keeps only the three it knows."""
+    build(tmp_path)
+    lib = (tmp_path / "site" / "library.js").read_text(encoding="utf-8")
+    assert 'const FILE_KINDS = KINDS.concat(["puzzles"]);' in lib
+    assert 'const KINDS = ["corrections", "selection", "bookmarks"];' in lib
+    book_file = lib[lib.index("async function bookFile(b)"):lib.index("async function addBookFile(file)")]
+    assert 'puzzles = localData(b, "puzzles")' in book_file
+    assert "puzzles: { data: puzzles.data, updated: puzzles.updated }," in book_file
+    add = lib[lib.index("async function addBookFile(file)"):lib.index("async function mergeBookFile(")]
+    assert "for (const kind of FILE_KINDS) {" in add and "localStorage.setItem(storageKey(mm, kind), v)" in add
+    merge = lib[lib.index("async function mergeBookFile("):lib.index("api.open = async function")]
+    assert "for (const kind of FILE_KINDS) {" in merge
+    # the reader keeps the answers under the key the library writes
+    from chessbook import puzzle_js
+    assert '"chessbook-puzzles:" + D.book.pdf + ":" + D.pageCount' in puzzle_js.PUZZLE_JS
+    assert '"chessbook-" + kind + ":" + mm.name + ":" + mm.pages' in lib
+
+
+def _js_function(src, name):
+    """The source of the function `name` of library.js, by its braces."""
+    i = src.index("  function " + name + "(")
+    depth, j = 0, src.index("{", i)
+    while True:
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i:j + 1]
+        j += 1
+
+
+PUZZLE_DATES_JS = r"""
+const store = {};
+const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); },
+  removeItem: (k) => { delete store[k]; } };
+const META = "chessbook-meta:", KINDS = ["corrections", "selection", "bookmarks"], FILE_KINDS = KINDS.concat(["puzzles"]);
+let pushed = 0, now = 1000;
+Date.now = () => now;
+const schedule = () => { pushed++; };
+const api = { current: { id: "b1" } };
+const safeName = (s) => s;
+__FUNCS__
+const b = { id: "b1", fileName: "x.pdf", pages: 9 };
+saveMeta("b1", { name: "x.pdf", pages: 9 });
+// device B: the reader answers a puzzle at time 2000 (the reader's page writes the key; the shell sees it)
+now = 2000;
+const key = "chessbook-puzzles:x.pdf:9";
+localStorage.setItem(key, JSON.stringify({ mode: "puzzles", answers: {} }));
+noticeKey(key);
+// later (an import at time 9000), the device's answers are dated by their change, not by now
+now = 9000;
+const here = localData(b, "puzzles");
+console.log(JSON.stringify({ updated: here.updated, pushed }));
+"""
+
+
+def test_the_answers_to_the_puzzles_are_dated_when_they_change(tmp_path):
+    """A change of the answers made on this device is dated when it is made (as
+    the corrections are), so that a book file from another device whose
+    answers are newer replaces them on import; the change is not sent to the
+    server, which keeps only the three kinds it knows."""
+    import json
+    import shutil
+    node = shutil.which("node") or "/opt/node22/bin/node"
+    if not Path(node).exists():
+        pytest.skip("node is missing")
+    build(tmp_path)
+    lib = (tmp_path / "site" / "library.js").read_text(encoding="utf-8")
+    funcs = "\n".join(_js_function(lib, n) for n in
+                      ("meta", "saveMeta", "storageKey", "localValue", "seen", "noticeKey", "localData"))
+    js = tmp_path / "dates.js"
+    js.write_text(PUZZLE_DATES_JS.replace("__FUNCS__", funcs), encoding="utf-8")
+    out = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True, check=True).stdout)
+    assert out == {"updated": 2000, "pushed": 0}
+
+
 def test_the_icons_are_the_revolving_book_at_their_sizes():
     """The app's icons (tools/make_icons.py) are the revolving book that
     chessbook/style.py draws: web/icon.svg is that drawing, still, on the page

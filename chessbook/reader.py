@@ -38,6 +38,7 @@ import pymupdf
 from . import corrections, pgnout, style
 from .chess_js import CHESS_JS
 from .engine_js import ENGINE_CSS, ENGINE_JS
+from .puzzle_js import INDEX_PUZZLE_JS, PUZZLE_CSS, PUZZLE_JS
 from .region_js import REGION_CSS, REGION_JS
 from .review_js import CORRECTIONS_JS, EYE_SVG, REVIEW_CSS, REVIEW_JS
 from .movetext import LETTER_SETS, junk_prefix
@@ -298,7 +299,7 @@ CHAPTER_CSS = r"""
 .where .book{color:var(--muted);min-width:0;overflow-wrap:anywhere}
 .where h1{font-size:17px;line-height:1.35;min-width:0;overflow-wrap:anywhere}
 .tools{display:flex;align-items:center;gap:24px;flex:none}
-#showread[aria-pressed="true"]{color:var(--accent)}
+#showread[aria-pressed="true"],#bhide[aria-pressed="true"]{color:var(--accent)}
 /* A touch screen keeps a tapped button in :hover until the next tap elsewhere, which would paint a
    switch just turned off in the accent colour of a switch that is on */
 @media (hover:none){.ib[aria-pressed="false"]:not(:disabled):hover{color:var(--fg)}}
@@ -354,6 +355,13 @@ height:0;border-top:1px solid var(--fail);transform:rotate(-45deg)}
 .k.wait{border:1px dotted var(--muted)}
 .k.unatt{border:1px dashed var(--muted)}
 .k.off{width:12px;height:12px;border:1px dashed var(--muted)}
+.k.cover{border:1px dotted var(--muted);background:var(--page)}
+/* the cover's meaning shows while a mode covers moves, with or without reading mode */
+.legend .coverkey{display:none}
+.hiding .legend,.puzzling .legend{display:flex}
+.hiding .legend .coverkey,.puzzling .legend .coverkey{display:inline-flex}
+.hiding:not(.reading) .legend > span:not(.coverkey),.puzzling:not(.reading) .legend > span:not(.coverkey){display:none}
+body.hiding:not(.reading) .key,body.puzzling:not(.reading) .key{display:grid}
 /* the fitted page never scrolls sideways, so that a page sliding in during a turn adds no scroll
    bar; the enlarged page does, and a strip as wide as it keeps its scroll range while the page
    slides (otherwise the browser would shorten the range and hold the page still) */
@@ -364,7 +372,7 @@ height:0;border-top:1px solid var(--fail);transform:rotate(-45deg)}
 /* buttons at the page's edges that turn it (wide layout only; a phone swipes) */
 .pagewrap{position:relative}
 .edgeturn{display:none;position:absolute;top:50%;z-index:6;width:28px;height:56px;margin-top:-28px;
-padding:0;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:14px;
+padding:0;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:2px;
 background:var(--bg);color:var(--fg);opacity:.75;cursor:pointer}
 .edgeturn:hover{opacity:1}
 .edgeturn:disabled{visibility:hidden}
@@ -401,6 +409,12 @@ body:not(.reading) .mark.current{border-bottom:2px solid var(--bookmark)}
 .reading .mark.st-unattached{outline:1px dashed var(--muted)}
 .reading .mark:hover,.reading .diag:hover{outline:1px solid var(--accent)}
 .reading .mark.current,.reading .diag.current{outline:1.5px solid var(--accent)}
+/* Hide next moves: a move the reader has not reached is covered by a plain box in the paper colour
+   (DESIGN.md), over any outline of its status, and in the move list it shows as a dotted blank */
+body.hiding .mark.hid{background:var(--page);outline:1px dotted var(--muted);cursor:pointer}
+body.hiding .mark.hid::after,body.hiding .eye.hid{display:none}
+.tree .mv.hid .san{color:var(--muted)}
+.tree .mv.hid{border-bottom:1px dotted var(--muted)}
 .mark:focus-visible,.diag:focus-visible,.reading .mark:focus-visible,.reading .diag:focus-visible{
 outline:1.5px solid var(--accent);outline-offset:1px;z-index:4}
 .pagefoot{margin-top:16px;display:grid;gap:8px}
@@ -450,7 +464,9 @@ body:not(.reading) .offpage{display:none}
 .dhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:8px}
 .links{list-style:none;margin:0;padding:0}
 .links li{margin:2px 0}
-.controls{display:flex;align-items:center;margin:8px -8px 4px}
+.controls{display:flex;flex-wrap:wrap;align-items:center;margin:8px -8px 4px}
+@media (max-width:400px){.controls .ib{padding:8px 6px}}
+@media (max-width:340px){.controls .ib{padding:8px 4px}}
 .controls .gap{flex:1}
 .controls #bgear svg{width:16px;height:16px}
 .ltitle{font-size:17px;line-height:1.35}
@@ -532,7 +548,7 @@ body:not(.reading) .rtools{display:none}
 .pagecol{padding:16px 16px 8px}
 .key > *{grid-area:auto}
 .legend{display:none;visibility:visible}
-.reading .legend{display:flex}
+.reading .legend,.hiding .legend,.puzzling .legend{display:flex}
 /* (an entry wider than a phone's window wraps rather than scroll the page sideways) */
 .legend > span{white-space:normal}
 .reading .key .help{display:none}
@@ -544,10 +560,14 @@ body{padding-bottom:64px}
 .mbar{display:flex;align-items:center;gap:16px;position:fixed;left:0;right:0;bottom:0;z-index:10;
 padding:8px 16px;background:var(--bg);border-top:1px solid var(--line)}
 .mside{flex:1;min-width:0;display:flex;align-items:center;gap:4px 12px}
-.mtxt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mbtns{display:flex;align-items:center;gap:0 12px;flex:none}
+.mtxt{flex:1;min-width:5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* (the icons close together, as in the bar at the top, so that the current move keeps its room
+   beside them; the words Board and Moves stand further apart) */
+.mbtns{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:0 4px;flex:0 1 auto;min-width:0}
+.mbtns .tb{margin-left:8px}
 .mbar .ib{padding:8px 6px}
-#mboard[aria-pressed="true"],#mzoom[aria-pressed="true"],#mread[aria-pressed="true"]{color:var(--accent)}
+@media (max-width:420px){.mbar .ib{padding:8px 4px}}
+#mboard[aria-pressed="true"],#mzoom[aria-pressed="true"],#mread[aria-pressed="true"],#mhide[aria-pressed="true"]{color:var(--accent)}
 /* the bar's magnifier enlarges the page: the button under the page is for wider screens */
 #zoom{display:none}
 /* The board follows the page picture (the script moves it there from the panel) and, while
@@ -610,7 +630,7 @@ column-gap:24px;align-items:start}
 .mbar{padding:10px 24px}
 .mbtns{gap:0 20px}
 .mini.on{width:260px}}
-""" + REVIEW_CSS + ENGINE_CSS + REGION_CSS
+""" + REVIEW_CSS + ENGINE_CSS + REGION_CSS + PUZZLE_CSS
 
 CHAPTER_JS = r"""
 (function(){
@@ -625,6 +645,18 @@ const S = {page: null, node: null, line: null, flip: false, diagram: null, mini:
 // at: the box the reader is on, {page, key} (the key of a printed move, which a new reading keeps),
 // or null; last: the last box lit, from which the arrows go on after a step that lit none
 // wanted: the place the hash asked for that this reading does not hold yet, {page, node, key}
+// Hide next moves: on; the side the reader plays ("first": the side to move at the line's start,
+// "w", "b" or "both"); seen: the moves reached, which show (not stored: a reload covers the rest);
+// timer: the book's reply to come
+const HM = {on: false, side: "first", seen: new Set(), timer: 0};
+// a move is hidden while the mode is on and the reader has not reached it; a line's start never is.
+// Puzzle mode hides with the same cover the moves of the solutions whose answers the reader has not
+// checked (pzHidden, chessbook/puzzle_js.py)
+function hidden(id){
+  const n = D.nodes[id];
+  return !!n && n.parent != null && ((HM.on && !HM.seen.has(id)) || pzHidden(id));
+}
+function seedSeen(){ for (let id = S.node; id != null && D.nodes[id]; id = D.nodes[id].parent) HM.seen.add(id); }
 const imgCache = {};
 const IMG_KEEP = 4;  // decoded page pictures kept for the diagram crops: the last few pages only
 // the compact layout (one column, the board at the foot of the window): phones, and tablets held
@@ -844,6 +876,7 @@ function nodeFen(id){ const n = D.nodes[id]; return n && n.fen ? n.fen : null; }
 function setState(){
   window.readerState = {fen: S.node ? nodeFen(S.node) : null, nodeId: S.node, page: S.page};
   if (S.diagram) window.readerState.diagram = S.diagram;
+  if (PZ.id) Object.assign(window.readerState, {puzzle: PZ.id, fen: PZ.fen});
   // the app's library keeps the page, the move and its box last read, to open the book there again
   if (window.CHESSBOOK_APP && S.page) {
     parent.postMessage({position: {page: S.page, node: S.node || null, key: atKey(), label: label(S.page)}}, "*");
@@ -852,6 +885,7 @@ function setState(){
   if (!t) return;
   // (while the thread asks for a move, the bar names the move its board shows)
   if (TH.on && TH.fen) { threadLabel(); return; }
+  if (PZ.id && PZ.items[PZ.id]) { t.textContent = pzName(PZ.items[PZ.id]); return; }
   if (S.node) t.innerHTML = D.nodes[S.node].parent == null ? "Start position" :
     "<span class=n>" + moveHtml(S.node, true) + "</span>";
   else if (S.diagram) t.textContent = cap(diagramLabel(S.diagram));
@@ -1078,10 +1112,14 @@ function stageAt(clip){
   document.body.append(st);
   return st;
 }
+// (a page fitted to the window's height ends at its own foot, which may differ a little from the
+// last page's: the stage carries on at the taller of the two)
 function sameClip(st, clip){
   const r = st.getBoundingClientRect();
-  return Math.abs(r.left - clip.left) < 1 && Math.abs(r.top - clip.top) < 1 && Math.abs(r.width - (clip.right - clip.left)) < 1 &&
-    Math.abs(r.height - (clip.bottom - clip.top)) < 1;
+  if (!(Math.abs(r.left - clip.left) < 1 && Math.abs(r.top - clip.top) < 1 && Math.abs(r.width - (clip.right - clip.left)) < 1))
+    return false;
+  if (clip.bottom - clip.top > r.height) st.style.height = (clip.bottom - clip.top) + "px";
+  return true;
 }
 function putOn(st, clip, part){
   const s = part.el.style;
@@ -1246,6 +1284,19 @@ function diagramName(d, p){
   if (d.label) return "Diagram " + d.label;
   return "Unnumbered diagram on " + pageName(p);
 }
+// the words of a box on the page, as its tooltip and its name; a hidden move says only that it is
+function markTitle(b, m){
+  const n = m.node ? D.nodes[m.node] : null;
+  let t = n ? (n.san || n.assumed || "“" + shown(m.raw) + "”") : "“" + shown(m.raw) + "”";
+  t += ": " + lcfirst(m.auto || (n && n.auto) ? D.words.auto : m.corrected || (n && n.corrected) ? D.words.corrected :
+    (D.words[m.status] || m.status));
+  if (m.reason) t += ", because " + m.reason;
+  t += ".";
+  if (m.ref && n) t = "“" + shown(m.raw) + "” names " + moveText(m.node, true) + ", a move the line has played.";
+  if (b.classList.contains("hid")) t = "A hidden move";
+  b.title = t;
+  b.setAttribute("aria-label", t);
+}
 function showPage(p){
   const P = D.pages[p];
   S.page = p;
@@ -1274,15 +1325,8 @@ function showPage(p){
     if (m.node) b.dataset.node = m.node;
     if (m.seq) b.dataset.seq = m.seq;
     b.dataset.mark = i;
-    const n = m.node ? D.nodes[m.node] : null;
-    let t = n ? (n.san || n.assumed || "“" + shown(m.raw) + "”") : "“" + shown(m.raw) + "”";
-    t += ": " + lcfirst(m.auto || (n && n.auto) ? D.words.auto : m.corrected || (n && n.corrected) ? D.words.corrected :
-      (D.words[m.status] || m.status));
-    if (m.reason) t += ", because " + m.reason;
-    t += ".";
-    if (m.ref && n) t = "“" + shown(m.raw) + "” names " + moveText(m.node, true) + ", a move the line has played.";
-    b.title = t;
-    b.setAttribute("aria-label", t);
+    if ((m.node && hidden(m.node)) || (m.seq && pzHiddenSeq(m.seq))) b.classList.add("hid");
+    markTitle(b, m);
     ov.appendChild(b);
   });
   pageEyes();
@@ -1301,6 +1345,7 @@ function showPage(p){
   pageState();
   renderChips();
   highlightMark(false);
+  hideRefresh();
   if (S.diagram && !P.diagrams.some(d => d.id === S.diagram)) closeDiagram();
   setState();
 }
@@ -1440,6 +1485,36 @@ function highlightMark(scroll){
   if (!el) return;
   el.classList.add("current");
   if (scroll) revealMark(el);
+}
+// Hide next moves: the moves of the move list and the boxes of the page that are hidden (hidden())
+// are covered, the others show; only what changed is drawn again
+function hideRefresh(){
+  let changed = false, focused = null;
+  for (const el of $("tree").querySelectorAll(".mv[data-node]")) {
+    const id = el.dataset.node;
+    if (!D.nodes[id] || el.classList.contains("hid") === hidden(id)) continue;
+    if (el === document.activeElement) focused = id;
+    // (a hidden move keeps whether it shows its number, for when it shows again)
+    el.outerHTML = mvHtml(id, el.dataset.need === "1" || !!el.querySelector(".mn"));
+    changed = true;
+  }
+  if (changed) markTreeCurrent(false);
+  // (the button that had the focus is drawn again: its new one takes it, so that the reader keeps
+  // their place in the move list)
+  if (focused) {
+    const el = $("tree").querySelector(".mv[data-node='" + focused + "']");
+    if (el) el.focus({preventScroll: true});
+  }
+  const P = S.page ? D.pages[S.page] : null;
+  if (!P) return;
+  for (const el of $("ov").querySelectorAll(".mark[data-node],.mark[data-seq]")) {
+    const hid = el.dataset.node ? hidden(el.dataset.node) : pzHiddenSeq(el.dataset.seq);
+    if (el.classList.contains("hid") === hid) continue;
+    el.classList.toggle("hid", hid);
+    markTitle(el, P.marks[parseInt(el.dataset.mark, 10)]);
+    const eye = $("ov").querySelector(".eye[data-eye='" + el.dataset.mark + "']");
+    if (eye) eye.classList.toggle("hid", hid);
+  }
 }
 
 // Keep the current move in the part of the screen that is free: above the
@@ -1595,6 +1670,8 @@ function boardFor(){
   // [kind, html or diagram id, note]
   // a move asked for on the board (the thread): its position, with the move offered drawn on it
   if (TH.on && TH.fen) return ["svg", offerArrow(boardSvg(TH.fen, S.flip, TH.uci), TH.offer, S.flip), ""];
+  // a puzzle open: its position, and the answer played on it so far
+  if (PZ.id) return PZ.fen ? ["svg", boardSvg(PZ.fen, S.flip, PZ.uci), pzBoardNote()] : ["crop", PZ.id, pzBoardNote()];
   if (S.preview) return ["svg", boardSvg(S.preview.fen, S.flip, S.preview.uci), S.preview.note];
   const n = S.node ? D.nodes[S.node] : null;
   const fen = n ? nodeFen(S.node) : null;
@@ -1686,7 +1763,7 @@ function renderMini(){
   if (S.diagram && !S.node) { kind = "crop"; x = S.diagram; }
   // (while a section of the page is drawn, the board keeps off the page as it does for an editor)
   const editing = !!(RV.edit && document.getElementById("fix") && !$("fix").hidden) || RG.draw;
-  const want = S.mini === null ? !!(S.node || S.diagram || editing) : S.mini;
+  const want = S.mini === null ? !!(S.node || S.diagram || PZ.id || editing) : S.mini;
   $("mboard").setAttribute("aria-pressed", String(want));
   // while the thread asks for a move, the move is made on the full board: it stands at the foot of the
   // window under the sheet, and the small board is not shown (one board, with squares a finger fits)
@@ -1895,6 +1972,13 @@ function moveText(id, needNumber){ return moveNumber(id, needNumber) + moveBody(
 function moveHtml(id, needNumber){ return esc(moveNumber(id, needNumber)) + moveBodyHtml(id); }
 function mvHtml(id, needNumber){
   const n = D.nodes[id];
+  // a hidden move: a blank, its move never written into the page; its number shows, which tells
+  // nothing of the move and which covered move it is
+  if (hidden(id)) {
+    const hn = moveNumber(id, needNumber);
+    return "<button class='mv hid' tabindex='-1' data-node='" + id + "'" + (needNumber ? " data-need='1'" : "") +
+      " title='A hidden move'>" + (hn ? "<span class=mn>" + esc(hn) + "</span>" : "") + "<span class=san>…</span></button>";
+  }
   let tip = n.auto ? (n.corrected === "assumed" ? D.words.inserted : D.words.auto) : n.corrected === "added" ? D.words.added :
     n.corrected ? D.words.corrected : (D.words[n.status] || n.status);
   if (n.status === "failed" && n.assumed) tip += "; the program assumed " + n.assumed;
@@ -1983,6 +2067,7 @@ function renderTree(){
   $("linemeta").innerHTML = lineMeta(L);
   for (const a of $("linemeta").querySelectorAll(".dlink"))
     a.addEventListener("click", (e) => { e.preventDefault(); showDiagram(a.dataset.diagram); });
+  hideRefresh();
 }
 function fitTree(){
   // on wide screens the move list gives way to the comment, but keeps at least three rows, and it
@@ -2113,14 +2198,21 @@ function selectNode(id, opts){
   opts = opts || {};
   const n = D.nodes[id];
   if (!n) return;
+  // (a puzzle's solution, hidden until the reader checks an answer, is not chosen)
+  if (pzBlocks(id)) return;
+  // (My answers takes the move list's place: a move chosen brings the list back)
+  if (!$("pzsec").hidden) setAnswers(false);
   const treeFocus = $("tree").contains(document.activeElement);
   if (S.diagram) closeDiagram();
+  if (PZ.id) puzzleClose(true);
   S.preview = null;
   if (RV.edit && !(RV.edit.kind === "move" && RV.edit.node === id) && RV.edit.kind !== "symbol" &&
       RV.edit.kind !== "region" && !(RV.edit.kind === "gap" && gapKeyOf(id) === RV.edit.key) &&
       !(RV.edit.kind === "thread" && TH.self)) closeFix();
   const lineChanged = S.line !== n.line;
   S.node = id; S.line = n.line;
+  seedSeen();
+  clearTimeout(HM.timer);
   if (!opts.keepWanted) S.wanted = null;   // the reader chose a move: the wanted place is forgotten
   const box = "at" in opts ? opts.at : placeFor(id, !!opts.fromPage);
   S.at = placeOf(box);
@@ -2130,6 +2222,9 @@ function selectNode(id, opts){
   if (lineChanged) { renderTree(); renderChips(); }
   renderBoard();
   renderInfo();
+  // (the moves reached show before the move list is marked and given the focus: drawn again after,
+  // the focused button would be taken away)
+  hideRefresh();
   layoutPanel(opts.scrollTree !== false);
   highlightMark(!!opts.scrollPage);
   if (treeFocus) { const el = $("tree").querySelector(".mv.cur"); if (el) el.focus({preventScroll: true}); }
@@ -2150,8 +2245,9 @@ function firstLineHere(){
 // the arrows: the next box of the sentence, the page turned only the way they go
 function step(dir){
   S.wanted = null;
+  if (PZ.id) { puzzleStep(dir); return; }
   if (!S.node) {
-    const lid = S.line || firstLineHere();
+    const lid = openLine(S.line || firstLineHere());
     if (lid) selectNode(D.lines[lid].root, {at: null, scrollPage: true});
     return;
   }
@@ -2166,19 +2262,24 @@ function stepTo(id){
 // up and down: the move's other variations, at the box nearest this one (a page away at most)
 function sideStep(dir){
   S.wanted = null;
-  if (!S.node) return;
+  if (!S.node || PZ.id) return;
   const sib = siblings(S.node);
-  const j = sib.indexOf(S.node) + dir;
+  let j = sib.indexOf(S.node) + dir;
+  // (a hidden variation is skipped: Hide next moves)
+  while (j >= 0 && j < sib.length && hidden(sib[j])) j += dir;
   if (j < 0 || j >= sib.length) return;
   const id = sib[j], P = placeNow(), from = litOf(P) || (P.last && P.last.page === S.page ? P.last : null);
   let box = nearest(boxesOn(id, S.page), from);
   if (!box) box = nearest((OCC[id] || []).filter(b => Math.abs(b.page - S.page) === 1), from || {pos: S.page * 1e5});
   selectNode(id, {at: box, scrollPage: true});
 }
-// Home: the start position, on this page; End: the forward steps to the end of the line
+// Home: the start position, on this page; End: the forward steps to the end of the line, or to the
+// last move shown while Hide next moves is on
 function toEnd(dir){
   S.wanted = null;
+  if (PZ.id) { if (dir < 0) puzzleRestart(); return; }
   if (!S.line) S.line = firstLineHere();
+  S.line = openLine(S.line);
   if (!S.line) return;
   const root = D.lines[S.line].root;
   if (dir < 0) { selectNode(root, {at: null, scrollPage: true}); return; }
@@ -2186,11 +2287,25 @@ function toEnd(dir){
   if (!P.node) P = {node: root, at: null, last: P.last, page: S.page, line: S.line};
   for (let k = 0; k < 5000; k++) {
     const t = stepPlace(P, 1);
-    if (!t) break;
+    if (!t || hidden(t.node)) break;
     P = stepped(P, t);
   }
   S.last = placeOf(P.last);
   selectNode(P.node, {at: P.at, scrollPage: true});
+}
+// the line lid, or, when puzzle mode covers it (a puzzle's solution), the first line here it does not
+function openLine(lid){
+  if (!lid || !D.lines[lid] || !pzHiddenRoot(D.lines[lid].root)) return lid;
+  return linesHere().find(l => D.lines[l] && !pzHiddenRoot(D.lines[l].root)) || lid;
+}
+// a click on a hidden move: the position before it (a line's first move: the start position)
+function hiddenClick(id){
+  if (pzHidden(id)) { puzzleHiddenClick(D.solNodes[id]); return; }
+  selectNode(D.nodes[id].parent, {at: null, scrollPage: true});
+  // (the pointer is still over the page, where the arrow keys turn it: the next one steps the moves,
+  // as the message says, until the pointer comes back to the page)
+  overPage = false;
+  say("This move is hidden. Find it on the board, or use the Next move arrow under the board (or the right arrow key) to see the book's move.");
 }
 function governing(){
   // a line that began on an earlier page and goes on here: [line, its last move before this page]
@@ -2233,6 +2348,8 @@ function defaultView(){
 // reading mode, and for a diagram no line reaches, the diagram's own panel (its reading, Use this
 // diagram, Correct the position).
 function openDiagram(id){
+  // puzzle mode: a puzzle's diagram opens the puzzle, and the line of its solution stays hidden
+  if (PZ.on && PZ.items[id] && PZ.items[id].here) { puzzleOpen(id); return; }
   const [, d] = diagramInfo(id);
   if (d && !reading()) {
     const lid = (d.lines || []).find(l => D.lines[l]);
@@ -2245,6 +2362,8 @@ function showDiagram(id){
   const [p, d] = diagramInfo(id);
   if (!d) return;
   if (RV.edit) closeFix();
+  if (PZ.id) puzzleClose(true);
+  if (!$("pzsec").hidden) setAnswers(false);
   S.diagram = id;
   for (const el of document.querySelectorAll(".diag.current")) el.classList.remove("current");
   const el = document.querySelector(".diag[data-diagram='" + id + "']");
@@ -2384,6 +2503,45 @@ function setReading(on){
   closeSymMenu();
 }
 
+// Hide next moves: the moves after the one reached are covered until the reader plays them on the
+// board (boardMove) or shows the book's move with the right arrow
+function setHide(on, quiet){
+  HM.on = on;
+  document.body.classList.toggle("hiding", on);
+  const name = on ? "Show next moves" : "Hide next moves";
+  for (const b of [$("bhide"), $("mhide")]) {
+    if (!b) continue;
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", name);
+    b.title = name + " (H)";
+  }
+  $("bfwd").title = on ? "Show the book's move (right arrow)" : "Next move (right arrow)";
+  $("bfwd").setAttribute("aria-label", on ? "Show the book's move" : "Next move");
+  try { localStorage.setItem("chessbook-hide", on ? "1" : "0"); } catch (e) { /* no storage */ }
+  HM.seen.clear();
+  seedSeen();
+  clearTimeout(HM.timer);
+  hideRefresh();
+  // (the engine's moves would tell the next move)
+  if (EV.on) evRenderNow();
+  if (!quiet) say(on ? "The next moves are hidden. " + hideSideWords() + " Play your move on the board." : "Every move is shown.");
+}
+// the side the reader plays in this line: "w", "b" or "both" ("first": the side to move at its start)
+function hideMe(){
+  if (HM.side !== "first") return HM.side;
+  const L = S.line ? D.lines[S.line] : null;
+  return ((L && (L.start_fen || nodeFen(L.root))) || "- w").split(" ")[1] === "b" ? "b" : "w";
+}
+function hideSideWords(){
+  const me = hideMe();
+  return (me === "both" ? "You play both sides" : "You play " + (me === "b" ? "Black" : "White")) +
+    " (Settings, the gear under the board, changes it).";
+}
+function setHideSide(v){
+  HM.side = v;
+  try { localStorage.setItem("chessbook-hide-side", v); } catch (e) { /* no storage */ }
+}
+
 function setInverted(on){
   document.body.classList.toggle("inverted", on);
   $("invbtn").setAttribute("aria-pressed", String(on));
@@ -2431,6 +2589,14 @@ function fromHash(){
     goPage(tn[1], true);
     return true;
   }
+  const pz = /^page=(\d+)&puzzle=([^&]+)$/.exec(h);
+  if (pz) {
+    goPage(pz[1], true);
+    let did = "";
+    try { did = decodeURIComponent(pz[2]); } catch (e) { did = ""; }
+    if (PZ.on && PZ.items[did] && PZ.items[did].here) puzzleOpen(did);
+    return true;
+  }
   const m = /^(page|node|line)=(.+)$/.exec(h);
   if (!m) return false;
   if (m[1] === "page") { goPage(m[2], true); return true; }
@@ -2466,6 +2632,14 @@ function init(){
       if (box) b = box;
     }
     S.wanted = null;
+    // a hidden move: the position before it, where the reader may find it on the board (a pencil's
+    // tap included, which would show the move in its corrector). A tap that joins lines, anchors a
+    // section's moves or attaches a sequence names the move and shows nothing of it: it goes on, as
+    // in the move list
+    if (b.dataset.node && b.classList.contains("mark") && hidden(b.dataset.node) && !PEN.connect && !regionOpen() &&
+        !(RV.edit && RV.edit.kind === "seq")) { hiddenClick(b.dataset.node); return; }
+    // (a puzzle's solution in words, covered until the reader checks an answer)
+    if (b.dataset.seq && !b.dataset.node && pzHiddenSeq(b.dataset.seq)) { puzzleHiddenClick(D.solMarks[b.dataset.seq]); return; }
     if (penClick(b)) return;
     if (b.dataset.eye) { openSymMenu(b); return; }
     if (RV.edit && RV.edit.kind === "seq" && b.dataset.node) {
@@ -2498,6 +2672,7 @@ function init(){
     if (t && t.dataset.node && PEN.connect) { finishConnect(t.dataset.node); return; }
     // (the move a box in no line follows, while the thread asks for its move)
     if (t && t.dataset.node && threadTree(t.dataset.node)) return;
+    if (t && t.dataset.node && hidden(t.dataset.node)) { hiddenClick(t.dataset.node); return; }
     if (t && t.dataset.node) {
       selectNode(t.dataset.node, {scrollTree: false, scrollPage: true});
       openIfFailed(t.dataset.node);
@@ -2591,6 +2766,7 @@ function init(){
   $("pagenum").addEventListener("focus", () => $("pagenum").select());
   // (the bar at the foot of a phone's window holds it too: the row under the board follows the page
   // there, out of view until a move is chosen)
+  for (const b of [$("bhide"), $("mhide")]) b.addEventListener("click", () => setHide(!HM.on));
   for (const b of [$("showread"), $("mread")]) b.addEventListener("click", () => {
     const on = !reading();
     setReading(on);
@@ -2639,6 +2815,7 @@ function init(){
     else if (e.key === "End") { toEnd(1); e.preventDefault(); }
     else if (e.key === "PageDown") { turnPage(1); e.preventDefault(); }
     else if (e.key === "PageUp") { turnPage(-1); e.preventDefault(); }
+    else if (e.key === "h") { setHide(!HM.on); e.preventDefault(); }
   });
   window.addEventListener("hashchange", fromHash);
   let resizing = 0;
@@ -2664,6 +2841,13 @@ function init(){
   let rd = false;
   try { rd = localStorage.getItem("chessbook-reading") === "1"; } catch (e) { rd = false; }
   setReading(rd);
+  { let hd = false, side = "first";
+    try { hd = localStorage.getItem("chessbook-hide") === "1"; side = localStorage.getItem("chessbook-hide-side") || side; }
+    catch (e) { hd = false; }
+    HM.side = ["first", "w", "b", "both"].includes(side) ? side : "first";
+    setHide(hd, true); }
+  // puzzle mode, as the reader left it, before the page shows its covers
+  initPuzzles();
   // (the pencil is the tool reading mode starts with, as when the reader turns it on)
   if (rd && !PEN.on) setPencil(true, true);
   // the moves of the sections read on the pages that the book does not hold yet (the reader opened
@@ -2676,6 +2860,8 @@ function init(){
   // a link to a page (from the contents page, or the page arrows at the end of a chapter) shows
   // the first line on that page, as an opening without a link does
   if (!fromHash() || (!S.node && !S.diagram)) defaultView();
+  // (the puzzle the reader had open in this tab, on the page shown)
+  puzzleResume();
   if (arrived) {
     // this reader opened from a turn in the chapter before or after: the page shows where that
     // reader left its place, enlarged if that page was, and its picture fades in over the place
@@ -2701,7 +2887,7 @@ function init(){
 }
 init();
 })();
-""".replace("init();\n})();", REVIEW_JS.replace("__EYE__", EYE_SVG) + REGION_JS + ENGINE_JS +
+""".replace("init();\n})();", REVIEW_JS.replace("__EYE__", EYE_SVG) + REGION_JS + ENGINE_JS + PUZZLE_JS +
                                      "\ninit();\n})();")
 
 CHAPTER_HTML = """<!doctype html>
@@ -2726,10 +2912,11 @@ CHAPTER_HTML = """<!doctype html>
 <a class="nav ib" href="index.html" aria-label="Contents" title="Contents: the chapters and their pages">__ICON_CONTENTS__</a>
 <button class="ib" id="bmbtn" aria-pressed="false" aria-label="Bookmark this page" title="Bookmark: a tap marks this page and the chosen move.">__ICON_BOOKMARK__</button>
 <button class="ib" id="invbtn" aria-pressed="false" aria-label="Invert the page: white text on black" title="Invert the page: white text on black.">__ICON_INVERT__</button>
+<button class="tb" id="pzbtn" aria-pressed="false" hidden>My answers</button>
 __PGNBTN__
 </nav>
 </header>
-<div class="notes small"><p id="pagemsg" role="status"></p><p class="muted" id="selnote" role="status"></p></div>
+<div class="notes small"><p id="pagemsg" role="status"></p><p class="muted" id="selnote" role="status"></p><p class="pzask" id="pzask"></p></div>
 <main class="reader">
 <section class="pagecol" aria-label="Book page">
 <p class="offpage small" id="offpage"></p>
@@ -2748,8 +2935,10 @@ __PGNBTN__
 <div class="key small muted">
 <div class="help"><p class="mouse">A click on a move or a diagram shows it in the panel. The left and right arrow keys step through the moves, the up and down arrow keys switch between the moves the book gives at a branch, and Page Up and Page Down turn the pages.</p>
 <p class="touch">A tap on a move or a diagram shows it on the board. A swipe across the page turns it.</p>
-<p>A piece moved on the board, by dragging it or by tapping it and then its new square, goes on with the line. A move that the line does not hold corrects the line or adds a variation, as you choose.</p></div>
+<p>A piece moved on the board, by dragging it or by tapping it and then its new square, goes on with the line. A move that the line does not hold corrects the line or adds a variation, as you choose.</p>
+<p>The H key (or the eye under the board) hides the next moves: a move on the board is then checked against the book's, which shows once you play it or ask for it.</p></div>
 <div class="legend" aria-label="What the outlines and marks mean">
+<span class="coverkey"><i class="k cover"></i>A move hidden until you play it (Hide next moves, the H key) or check your answer (Puzzles)</span>
 <span class="ls">A move with no outline is read without doubt.</span>
 <span><i class="k doubt"></i>Chosen from several readings</span>
 <span><i class="k fail"></i><i class="dot st-failed"></i>Not read</span>
@@ -2784,18 +2973,21 @@ __PGNBTN__
 <button class="ib" id="bend" title="End of the line (End)" aria-label="End of the line">__ICON_END__</button>
 <span class="gap"></span>
 <button class="ib" id="showread" aria-pressed="false" aria-label="Show reading" title="Show reading">__ICON_READING__</button>
+<button class="ib" id="bhide" aria-pressed="false" aria-label="Hide next moves" title="Hide next moves (H)">__ICON_HIDE__</button>
+<button class="ib" id="bpuzzle" aria-pressed="false" aria-label="Puzzles" title="Puzzles" hidden>__ICON_PUZZLE__</button>
 <span class="gap"></span>
 <button class="ib" id="bflip" title="Turn the board round" aria-label="Turn the board round">__ICON_FLIP__</button>
 <button class="ib" id="bcpu" aria-pressed="false" title="Analysis with Stockfish" aria-label="Analysis with Stockfish">__ICON_CPU__</button>
-<button class="ib" id="bgear" aria-pressed="false" title="Analysis settings" aria-label="Analysis settings">__ICON_GEAR__</button>
+<button class="ib" id="bgear" aria-pressed="false" title="Settings" aria-label="Settings">__ICON_GEAR__</button>
 </div>
 </div>
 <section class="sec" id="evalsec" aria-label="Analysis" hidden>
 <div class="evhead"><p class="small muted evstatus" id="evstatus" role="status"></p><button class="tb small" id="evdeeper" hidden>Deeper</button></div>
 <ol class="evlines" id="evlines"></ol>
 </section>
-<section class="sec" id="evset" aria-label="Analysis settings" hidden></section>
+<section class="sec" id="evset" aria-label="Settings" hidden></section>
 <section class="sec" id="fix" aria-label="Correction" hidden></section>
+<section class="sec" id="pzsec" aria-label="My answers" hidden></section>
 <section class="sec" id="review" aria-label="Review" hidden>
 <div class="revhead"><h2 class="ltitle">Review</h2></div>
 <p class="small muted" id="revsum"></p>
@@ -2813,6 +3005,8 @@ __PGNBTN__
 <div class="mini" id="mini" aria-label="Small board"><div id="minibox"></div></div>
 <div class="mside"><span class="mtxt" id="mtxt"></span><span class="meval small" id="mevalnum"></span>
 <span class="mbtns"><button class="ib" id="mread" aria-pressed="false" aria-label="Show reading" title="Show reading">__ICON_READING__</button>
+<button class="ib" id="mhide" aria-pressed="false" aria-label="Hide next moves" title="Hide next moves (H)">__ICON_HIDE__</button>
+<button class="ib" id="mpuzzle" aria-pressed="false" aria-label="Puzzles" title="Puzzles" hidden>__ICON_PUZZLE__</button>
 <button class="ib rtool" id="mpen" aria-pressed="false" aria-label="Pencil: correct what the program read">__ICON_PENCIL__</button>
 <button class="ib rtool" id="mregion" aria-pressed="false" aria-label="Read a section of the page that the program missed">__ICON_SECTION__</button>
 <button class="ib" id="mcpu" aria-pressed="false" aria-label="Analysis with Stockfish">__ICON_CPU__</button>
@@ -2902,6 +3096,7 @@ def chapter_data(book, ch, pgn_text, engine=False):
     chapters = [{"index": c["index"], "title": c["title"], "start": c["start"], "end": c["end"],
                  "file": c["file"], "empty": c["end"] < c["start"]} for c in book["chapters"]]
     sel = book.get("selection") or {}
+    puzzles, puzzle_book, sol_nodes, sol_marks = puzzle_data(book, ch, lines, nodes)
     return {
         "book": {"title": book["title"], "pdf": book["pdf"]},
         "chapter": {"index": idx, "title": ch["title"], "start": ch["start"], "end": ch["end"],
@@ -2926,7 +3121,36 @@ def chapter_data(book, ch, pgn_text, engine=False):
         "engine": bool(engine),
         # bookmarks the build was given; the browser's own come first
         "bookmarks": bookmarks_of(book),
+        # the puzzles (assemble.puzzle_index): those printed on the chapter's pages, with their
+        # solutions wherever they stand, and those whose solution lines are in the chapter ("here"
+        # false); whether the book is likely a book of puzzles; the moves of the solution lines
+        # in the chapter, each with its puzzle's diagram
+        "puzzles": puzzles, "puzzleBook": puzzle_book, "solNodes": sol_nodes, "solMarks": sol_marks,
     }
+
+
+def puzzle_data(book, ch, lines, nodes):
+    """(puzzles, puzzleBook, solNodes, solMarks) of chapter_data: see there.
+    solMarks: the key of each mark in no line, on the chapter's pages, that
+    is the solution in words of a puzzle, with the puzzle's diagram."""
+    pz = book.get("puzzles") or {}
+    items = pz.get("items") or []
+    out, sol_marks = [], {}
+    for it in items:
+        sol = it.get("solution") or {}
+        mine = ch["start"] <= it["page"] <= ch["end"]
+        noted_here = bool(sol.get("note")) and ch["start"] <= (sol.get("page") or 0) <= ch["end"]
+        if mine or sol.get("line") in lines or noted_here:
+            out.append(dict(it, here=mine))
+        if noted_here and sol.get("key"):
+            sol_marks[sol["key"]] = it["diagram"]
+    by_line = {(it.get("solution") or {}).get("line"): it["diagram"] for it in out
+               if (it.get("solution") or {}).get("line") in lines}
+    sol_nodes = {nid: by_line[n["line"]] for nid, n in nodes.items()
+                 if n["line"] in by_line and n.get("parent") is not None}
+    book_info = {"likely": bool(pz.get("likely")), "score": pz.get("score", 0),
+                 "reasons": pz.get("reasons") or {}, "count": len(items)}
+    return out, book_info, sol_nodes, sol_marks
 
 
 def legal_moves(fen):
@@ -3005,6 +3229,8 @@ def chapter_html(book, ch, images, pgn_text, pgn_info, engine=False):
         "__ICON_GEAR__": style.icon("gear"),
         "__ICON_BOOKMARK__": style.icon("bookmark"),
         "__ICON_INVERT__": style.icon("invert"),
+        "__ICON_HIDE__": style.icon("hide"),
+        "__ICON_PUZZLE__": style.icon("puzzle"),
         "__PIECES__": _pieces_defs(),
         "__EYE__": EYE_SVG,
         "__SELJS__": SELECTION_JS,
@@ -3038,6 +3264,8 @@ border-bottom:1px solid var(--line)}
 .actions .msg{flex:1 1 280px;text-align:right}
 .actions .msg:empty{display:none}
 .summary{margin:24px 0 0}
+#pztoggle[aria-pressed="true"]{color:var(--accent)}
+.pzline[hidden]{display:none}
 .cols,.chapter summary{display:grid;grid-template-columns:24px minmax(0,1fr) repeat(5,72px);align-items:baseline}
 .cols{margin:24px 0 0;padding:0 64px 8px 30px}
 .cols span{text-align:right}
@@ -3282,6 +3510,7 @@ INDEX_HTML = """<!doctype html>
 <p class="summary">__SUMMARY__</p>
 <p class="summary small muted" id="fixnote"></p>
 <p class="summary small" id="bmlist">__BOOKMARKS__</p>
+<p class="summary small pzline" id="pzline" hidden></p>
 __COLS__
 <ol class="chapters">
 __CHAPTERS__
@@ -3293,6 +3522,7 @@ __CHAPTERS__
 <script>__CORRJS__</script>
 <script>__CHESSJS__</script>
 <script>__JS__</script>
+<script>__PZJS__</script>
 </body>
 </html>
 """
@@ -3474,6 +3704,10 @@ def index_html(book, thumbs, sizes, app=False, loading=False):
                    "diagrams": [{"id": d["id"], "kind": d["kind"], "label": d.get("label")}
                                 for d in p["diagrams"]]}
                   for p in book["pages"] if p["diagrams"]],
+        # every puzzle of the book, for the tally of the reader's answers (chapter_data "puzzles")
+        "puzzles": [{k: it.get(k) for k in ("diagram", "label", "page", "chapter", "solution")}
+                    for it in (book.get("puzzles") or {}).get("items") or []],
+        "puzzleBook": puzzle_data(book, {"start": 0, "end": -1}, {}, {})[1],
     }
     rep = {
         "__TITLE__": e(f"{book['title']} Contents"),
@@ -3499,6 +3733,7 @@ def index_html(book, thumbs, sizes, app=False, loading=False):
         "__CORRJS__": CORRECTIONS_JS,
         "__CHESSJS__": CHESS_JS,
         "__JS__": INDEX_JS,
+        "__PZJS__": INDEX_PUZZLE_JS,
         "__DATA__": _json_script(data),
     }
     out = INDEX_HTML

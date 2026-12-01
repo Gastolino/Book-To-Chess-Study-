@@ -62,7 +62,7 @@ font-variant-ligatures:none}
 .evset .row{display:grid;grid-template-columns:7em minmax(0,1fr);align-items:baseline;gap:4px 16px}
 .evset .lab{color:var(--muted)}
 .evset .opts{display:flex;flex-wrap:wrap;gap:4px 16px;min-width:0}
-.evset .tb[aria-pressed="true"]{color:var(--accent);text-decoration:underline}
+.evset .tb[aria-pressed="true"],.evset .tb[aria-checked="true"]{color:var(--accent);text-decoration:underline}
 .evfoot{color:var(--muted);border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
 .meval{flex:none;font-family:"Geist Mono",ui-monospace,Menlo,Consolas,monospace;font-variant-ligatures:none;
 font-variant-numeric:tabular-nums;color:var(--muted)}
@@ -334,6 +334,7 @@ function evInfo(line){
 function shownFen(){
   // the position the board shows (the board of a diagram, a preview, a move, the position
   // before a gap, the start of the line), or null when it shows no position
+  if (PZ.id) return PZ.fen;
   if (S.diagram) { const [, d] = diagramInfo(S.diagram); return d && d.fen ? d.fen : null; }
   if (TH.on && TH.fen) return TH.fen;
   if (S.preview) return S.preview.fen;
@@ -431,6 +432,7 @@ function setAnalysis(on){
   }
   EV.ran = shownFen();
   evStatus();
+  evRender();
   if (!EV.worker) evStart(); else evGo();
   layoutPanel(false);
 }
@@ -490,7 +492,10 @@ function evRenderNow(){
   const src = EV.fen ? moveSource($("board")) : null;
   const canPlay = !!src && src.fen === EV.fen;
   let h = "";
-  EV.lines.forEach((l, i) => {
+  // Hide next moves: the engine's moves would tell the book's (the bar stays)
+  if (PZ.id && EV.on) h = "<li class='small muted'>Stockfish's moves are hidden while a puzzle is open.</li>";
+  else if (HM.on && EV.on) h = "<li class='small muted'>Stockfish's moves are hidden while Hide next moves is on.</li>";
+  else EV.lines.forEach((l, i) => {
     if (!l) return;
     const moves = evSan(EV.fen, l.pv);
     if (!moves.length) return;
@@ -528,6 +533,7 @@ function deeper(){
 function evArrow(){
   // the top suggestion as an arrow on the board, when the settings ask for it
   for (const el of document.querySelectorAll("#board .eva, #board .evh")) el.remove();
+  if (HM.on || PZ.id) return;
   if (!EV.on || !EV.settings.arrow || !EV.lines[0] || !EV.fen) return;
   const svg = $("board").querySelector("svg.board");
   if (!svg) return;
@@ -565,7 +571,13 @@ function renderSettings(){
   const opt = (key, value, label) => "<button class='tb' data-set='" + key + "' data-value='" + esc(String(value)) + "' aria-pressed='" +
     String(s[key] === value) + "'>" + esc(label) + "</button>";
   const row = (label, opts) => "<div class='row'><span class='lab'>" + label + "</span><span class='opts'>" + opts + "</span></div>";
-  let h = row("Lines", [1, 2, 3, 4, 5].map(k => opt("lines", k, String(k))).join(""));
+  // the side whose moves the reader finds while Hide next moves is on (the book plays the other's)
+  const side = (v, label) => "<button class='tb' role='radio' data-set='hideside' data-value='" + v + "' aria-checked='" +
+    String(HM.side === v) + "'>" + esc(label) + "</button>";
+  let h = "<div class='row'><span class='lab' id='hmside'>Hide next moves: you play</span><span class='opts' role='radiogroup' " +
+    "aria-labelledby='hmside'>" + side("first", "The side to move first") + side("w", "White") + side("b", "Black") +
+    side("both", "Both sides") + "</span></div>";
+  h += row("Lines", [1, 2, 3, 4, 5].map(k => opt("lines", k, String(k))).join(""));
   h += row("Stop at", EV_LIMITS.map(l => opt("limit", l[0], l[1])).join(""));
   h += row("Analyse", opt("auto", true, "every position shown") + opt("auto", false, "only when the icon is pressed"));
   h += row("Arrow", opt("arrow", true, "best move on the board") + opt("arrow", false, "none"));
@@ -576,6 +588,7 @@ function renderSettings(){
   $("evset").innerHTML = "<div class='evset small'>" + h + "</div>";
 }
 function setOption(key, value){
+  if (key === "hideside") { setHideSide(value); renderSettings(); return; }
   const s = EV.settings;
   if (key === "lines" || key === "hash") value = parseInt(value, 10);
   else if (key === "auto" || key === "arrow") value = value === "true";

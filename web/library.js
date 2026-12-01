@@ -50,8 +50,13 @@ const LIB = (() => {
   const RETRY = 30000;
   const META = "chessbook-library:";
   const HINT = "chessbook-homehint";
+  // "chessbook-source:<an EPUB's hash>" names the id of the PDF it was laid out into (addEpub)
+  const SOURCE = "chessbook-source:";
   // what the reader keeps in localStorage under "chessbook-<kind>:<file>:<pages>"
   const KINDS = ["corrections", "selection", "bookmarks"];
+  // and the reader's answers to the book's puzzles ("chessbook-puzzles:..."), which a book file
+  // carries and this browser keeps, but which the server does not hold
+  const FILE_KINDS = KINDS.concat(["puzzles"]);
   let readyWaiters = [];
   let store = null;
 
@@ -516,8 +521,8 @@ const LIB = (() => {
     return titleOf(b).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) ||
       "Chess book";
   }
-  // What the browser holds for book b of the kind "corrections", "selection"
-  // or "bookmarks": {data, updated} (updated is 0 when it holds nothing).
+  // What the browser holds for book b of the kind "corrections", "selection",
+  // "bookmarks" or "puzzles": {data, updated} (updated is 0 when it holds nothing).
   function localData(b, kind) {
     const mm = meta(b.id);
     const key = storageKey({ name: mm.name || safeName(b.fileName), pages: b.pages || mm.pages }, kind);
@@ -543,7 +548,7 @@ const LIB = (() => {
     const position = local && (!b.position || local.updated > b.position.updated)
       ? Object.assign({}, local.data, { updated: local.updated }) : b.position;
     const corr = localData(b, "corrections"), sel = localData(b, "selection");
-    const marks = bookmarksOf(b);
+    const marks = bookmarksOf(b), puzzles = localData(b, "puzzles");
     const info = {
       format: "chessbook", formatVersion: 1, saved: Date.now(), id: b.id, fileName: b.fileName,
       title: b.title || null, pages: b.pages || null, size: pdf.length, added: b.added, opened: b.opened,
@@ -552,6 +557,7 @@ const LIB = (() => {
       corrections: { data: corr.data, updated: corr.updated },
       selection: { data: sel.data, updated: sel.updated },
       bookmarks: { data: marks.data, updated: marks.updated },
+      puzzles: { data: puzzles.data, updated: puzzles.updated },
     };
     const entries = [{ name: "book.json", bytes: new TextEncoder().encode(JSON.stringify(info, null, 1)) },
                      { name: "book.pdf", bytes: pdf }];
@@ -634,7 +640,7 @@ const LIB = (() => {
   function titleOf(b) {
     if (b.title) return b.title;
     // until the program has read the book: its file name, in words
-    return b.fileName.replace(/\.pdf$/i, "").replace(/[_]+/g, " ").trim() || "A chess book";
+    return b.fileName.replace(/(\.epub)?\.pdf$/i, "").replace(/[_]+/g, " ").trim() || "A chess book";
   }
   function day(ms) {
     const d = new Date(ms), now = new Date();
@@ -729,8 +735,16 @@ const LIB = (() => {
       m.className = "meta";
       m.textContent = describe(b);
       words.append(t, m);
+      if (/\.epub\.pdf$/i.test(b.fileName)) {
+        const e = document.createElement("span");
+        e.className = "meta epub";
+        e.textContent = EPUB_NOTE;
+        words.append(e);
+      }
       open.append(cover, words);
-      open.setAttribute("aria-label", "Open " + titleOf(b) + ". " + describe(b) + ".");
+      // the label replaces the button's words for a screen reader, so it holds the EPUB's note too
+      open.setAttribute("aria-label", "Open " + titleOf(b) + ". " + describe(b) + "." +
+                        (/\.epub\.pdf$/i.test(b.fileName) ? " " + EPUB_NOTE : ""));
       open.addEventListener("click", () => api.open(b));
       const acts = document.createElement("span");
       acts.className = "acts";
@@ -792,7 +806,7 @@ const LIB = (() => {
     yes.focus();
   }
   // What the browser keeps for a removed book: its record, its corrections, its
-  // selection and its bookmarks.
+  // selection, its bookmarks and the answers to its puzzles.
   function forget(b) {
     const name = meta(b.id).name || safeName(b.fileName);
     try {
@@ -800,7 +814,7 @@ const LIB = (() => {
       const keys = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && KINDS.some((kind) => k.startsWith("chessbook-" + kind + ":" + name + ":"))) keys.push(k);
+        if (k && FILE_KINDS.some((kind) => k.startsWith("chessbook-" + kind + ":" + name + ":"))) keys.push(k);
       }
       keys.forEach((k) => localStorage.removeItem(k));
     } catch (e) { /* no storage */ }
@@ -833,15 +847,15 @@ const LIB = (() => {
     $("drop").querySelector(".big").textContent = "Add a book";
     if (store.kind === "device") {
       $("drop").querySelector(".small").textContent =
-        "Choose a chess book PDF, or a book file saved from a library, or drop one here. The program reads " +
-        "a PDF once and keeps it on this device.";
-      $("drop").setAttribute("aria-label", "Add a chess book PDF or a book file to your library");
+        "Choose a chess book PDF or EPUB, or a book file saved from a library, or drop one here. The program " +
+        "reads a book once and keeps it on this device.";
+      $("drop").setAttribute("aria-label", "Add a chess book PDF or EPUB, or a book file, to your library");
       $("libempty").textContent = "Your library on this device holds no books yet. Add a chess book below: " +
         "the program reads it once and keeps it here, so that it opens at once the next time.";
     } else {
       $("drop").querySelector(".small").textContent =
-        "Choose a chess book PDF, or drop one here. The program reads it once and keeps it in your library.";
-      $("drop").setAttribute("aria-label", "Add a chess book PDF to your library");
+        "Choose a chess book PDF or EPUB, or drop one here. The program reads it once and keeps it in your library.";
+      $("drop").setAttribute("aria-label", "Add a chess book PDF or EPUB to your library");
     }
     $("another").textContent = "Library";
     homeHint();
@@ -908,19 +922,84 @@ const LIB = (() => {
   }
 
   // ---------------------------------------------------------------- adding and opening
-  // A file the user chose: a PDF, or a book file saved from a library.
+  // A file the user chose: a PDF, an EPUB, or a book file saved from a library.
   api.add = async function (file) {
     if (busy) return;
-    let head = "";
-    try { head = String.fromCharCode(...new Uint8Array(await file.slice(0, 5).arrayBuffer())); }
-    catch (e) { head = ""; }
+    let raw = new Uint8Array(0);
+    try { raw = new Uint8Array(await file.slice(0, 58).arrayBuffer()); }
+    catch (e) { raw = new Uint8Array(0); }
+    const head = String.fromCharCode(...raw.subarray(0, 5));
+    if (isEpub(raw, file.name)) return addEpub(file);
     if (head.startsWith("PK\u0003\u0004")) return addBookFile(file);
     if (head !== "%PDF-" && !/\.pdf$/i.test(file.name)) {
-      say("Please choose a chess book PDF, or a book file saved from a library.", true);
+      say("Please choose a chess book PDF or EPUB, or a book file saved from a library.", true);
       return;
     }
     return addPdf(file);
   };
+  // An EPUB (chessbook/epub.py is_epub): a zip whose first entry is its stored mimetype, or a
+  // file named .epub. raw: the file's first 58 bytes.
+  api.isEpub = isEpub;
+  function isEpub(raw, name) {
+    return (String.fromCharCode(...raw.subarray(0, 4)) === "PK\u0003\u0004" &&
+            String.fromCharCode(...raw.subarray(30, 58)) === "mimetypeapplication/epub+zip") ||
+      /\.epub$/i.test(name || "");
+  }
+  // An EPUB, laid out into pages by the worker (driver.convert): a PDF File named
+  // <name>.epub.pdf, so that it never stands for the reader's own <name>.pdf.
+  let converting = null;
+  api.convert = convertEpub;
+  const EPUB_NOTE = "Laid out from an EPUB file, so its page numbers are the program's own and differ from any printed edition.";
+  const ALREADY = "This book is already in your library, so the program opens it.";
+  async function convertEpub(file) {
+    await whenReady();
+    say("Preparing the EPUB book for reading.");
+    const bytes = await file.arrayBuffer();
+    const m = await new Promise((resolve) => {
+      converting = resolve;
+      worker.postMessage({ type: "convert", name: safeName(file.name), bytes }, [bytes]);
+    });
+    if (m.error) {
+      const err = new Error(m.error);
+      err.epub = !!m.epub;  // the program's message for the reader (chessbook/epub.py EpubError)
+      throw err;
+    }
+    return new File([m.bytes], file.name.replace(/\.epub$/i, "") + ".epub.pdf", { type: "application/pdf" });
+  }
+  // What the reader is told when an EPUB cannot be laid out: the program's own message (a locked
+  // or broken EPUB), or for any other failure what to do about it.
+  function epubWords(err) {
+    return err && err.epub ? String(err.message)
+      : "The program cannot read this file as an EPUB book. Please choose a chess book PDF or EPUB file.";
+  }
+  api.epubWords = epubWords;
+  // The PDF of an EPUB is added as any PDF. The same EPUB gives the same PDF, so its id knows
+  // the book again on any device; the EPUB's own hash (SOURCE) knows it again on this one after
+  // a new program has laid it out differently.
+  async function addEpub(file) {
+    busy = true;
+    working(true);
+    let src, pdf;
+    try {
+      src = await sha256(await file.arrayBuffer());
+      let id = null;
+      try { id = localStorage.getItem(SOURCE + src); } catch (e) { id = null; }
+      const known = id && api.books.find((b) => b.id === id);
+      if (known) {
+        busy = false;
+        return api.open(known, null, null, null, ALREADY);
+      }
+      pdf = await convertEpub(file);
+    } catch (err) {
+      busy = false;
+      working(false);
+      say(epubWords(err), true);
+      return;
+    }
+    busy = false;
+    await addPdf(pdf);
+    try { localStorage.setItem(SOURCE + src, await sha256(await pdf.arrayBuffer())); } catch (e) { /* no storage */ }
+  }
   async function addPdf(file) {
     busy = true;
     working(true);
@@ -931,8 +1010,7 @@ const LIB = (() => {
       const known = api.books.find((b) => b.id === id);
       if (known) {
         busy = false;
-        say("This book is already in your library.");
-        return api.open(known);
+        return api.open(known, null, null, null, ALREADY);
       }
       if (buffer.byteLength > store.maxPdf) {
         busy = false;
@@ -1021,11 +1099,12 @@ const LIB = (() => {
                         : "The book could not be added to your library (" + err.message + "). ") +
           "It opens for now, and is not kept.", true);
     }
-    // the corrections, the selection, the bookmarks and the place, as the reader keeps them
+    // the corrections, the selection, the bookmarks, the answers to the puzzles and the place, as
+    // the reader keeps them
     const mm = meta(id);
     mm.name = name;
     if (info.pages) mm.pages = info.pages;
-    for (const kind of KINDS) {
+    for (const kind of FILE_KINDS) {
       const d = info[kind];
       if (!d || !d.data || !info.pages) continue;
       const v = JSON.stringify(d.data);
@@ -1057,7 +1136,7 @@ const LIB = (() => {
     mm.pages = mm.pages || b.pages || info.pages;
     const pages = b.pages || info.pages;
     let verdict = "same";
-    for (const kind of KINDS) {
+    for (const kind of FILE_KINDS) {
       const here = localData(Object.assign({}, b, { pages }), kind);
       const there = info[kind] || { data: null, updated: 0 };
       const v = there.data ? JSON.stringify(there.data) : null;
@@ -1095,8 +1174,9 @@ const LIB = (() => {
   // the app comes back to the book: it opens where the reader was (the
   // record's chapter, page, move and view) rather than at the place stored;
   // at = {chapter, page, node, key} opens it at a bookmark instead of the
-  // place last read.
-  api.open = async function (b, given, resume, at) {
+  // place last read. note is said in place of "Opening the book." (the book
+  // was added again and is already in the library).
+  api.open = async function (b, given, resume, at, note) {
     if (busy) return;
     busy = true;
     working(true);
@@ -1109,7 +1189,7 @@ const LIB = (() => {
       else SESSION.begin({ id: b.id, kind: store.kind, title: titleOf(b), name }, null);
     }
     try {
-      if (!given) say(store.kind === "device" ? "Opening the book." : "Downloading the book.");
+      if (!given) say(note || (store.kind === "device" ? "Opening the book." : "Downloading the book."));
       const pdf = given ? given.pdf : await store.pdf(b.id, (text) => say(text));
       // The PDF goes to the worker and is not kept here: "Read again" and a
       // stale reading take it from the store again (a book file the store
@@ -1139,7 +1219,7 @@ const LIB = (() => {
         api.current.file = file;
         lastFile = file;
         lastName = b.fileName;
-        say("Opening the book.");
+        say(note || "Opening the book.");
         // the store's copy is handed over whole; a book file's part is copied out of the file
         const bytes = given ? pdf.slice().buffer : pdf.buffer;
         worker.postMessage({ type: "restore", name, bytes, reading: reading.buffer,
@@ -1183,6 +1263,12 @@ const LIB = (() => {
       readyWaiters = [];
       setTimeout(() => w.forEach((f) => f()), 0);
       return false;
+    }
+    if (m.type === "converted") {
+      const done = converting;
+      converting = null;
+      if (done) done(m);
+      return true;
     }
     if (!api.on) return false;
     const cur = api.current;
@@ -1309,10 +1395,12 @@ const LIB = (() => {
   // Note what the browser holds now for the book: a value that differs from
   // the one seen last is a change made here (to be sent to the server, and
   // dated for a book file).
+  // (the answers to the puzzles are dated too, for a book file, though only the other kinds go
+  // to the server)
   function seen(id) {
     const mm = meta(id);
-    let changed = false;
-    for (const kind of KINDS) {
+    let changed = false, push = false;
+    for (const kind of FILE_KINDS) {
       const key = storageKey(mm, kind);
       if (!key) continue;
       const v = localValue(key);
@@ -1320,15 +1408,14 @@ const LIB = (() => {
       if (v !== st.seen) {
         mm[kind] = { updated: Date.now(), sent: st.sent || 0, seen: v };
         changed = true;
+        if (KINDS.includes(kind)) push = true;
       }
     }
-    if (changed) {
-      saveMeta(id, mm);
-      schedule(PUSH_DELAY);
-    }
+    if (changed) saveMeta(id, mm);
+    if (push) schedule(PUSH_DELAY);
   }
   function noticeKey(key) {
-    const m = /^chessbook-(corrections|selection|bookmarks):/.exec(key);
+    const m = /^chessbook-(corrections|selection|bookmarks|puzzles):/.exec(key);
     if (!m || !api.current) return;
     seen(api.current.id);
   }

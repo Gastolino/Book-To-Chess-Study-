@@ -379,7 +379,7 @@ function buildItems(){
           n.corrected === "placed" || n.corrected === "connected" || n.corrected === "split" ||
           (n.key && (FIX.get("moves", n.key) || FIX.get("connect", n.key) || FIX.get("disconnect", n.key)));
         if (need) out.push({kind: "move", node: m.node, page, order: i, y: m.bbox[1]});
-      } else if (m.seq && !seen.has(m.seq)) {
+      } else if (m.seq && !seen.has(m.seq) && !pzHiddenSeq(m.seq)) {
         seen.add(m.seq);
         out.push({kind: "seq", key: m.seq, page, order: i, y: m.bbox[1]});
       }
@@ -1162,6 +1162,8 @@ function pageEyes(){
     b.style.left = pct(m.bbox[0] - w * 0.15, P.w); b.style.top = pct(m.bbox[1] - h * 0.35, P.h);
     b.style.width = pct(w, P.w); b.style.height = pct(h, P.h);
     b.innerHTML = EYE;
+    // (none on a hidden move: Hide next moves)
+    if (m.node && hidden(m.node)) b.classList.add("hid");
     const t = "Unreadable piece symbol “" + shown(m.symbol) + "”: choose the piece it stands for";
     b.title = t; b.setAttribute("aria-label", t); b.setAttribute("aria-haspopup", "menu");
     ov.appendChild(b);
@@ -2262,6 +2264,7 @@ function applyPatch(p){
     for (const d of D.pages[k].diagrams || []) kinds[d.id] = d.kind;
   }
   for (const k of ["unattached", "dismissed", "symbols", "pgn"]) if (p[k] !== undefined) D[k] = p[k];
+  for (const k of ["puzzles", "puzzleBook", "solNodes", "solMarks"]) if (p[k] !== undefined) D[k] = p[k];
   if (p.corrections) { D.corrections = p.corrections; FIX.rebase(p.corrections); }
   // a new reading of the chapter while the app reads the book (see progressive.py)
   const reread = p.reading !== undefined;
@@ -2280,10 +2283,16 @@ function applyPatch(p){
   if (edit && edit.node && (ren[edit.node] || !D.nodes[edit.node])) edit.node = ren[edit.node] || null;
   if (S.node) S.line = D.nodes[S.node].line;
   else if (S.line && !D.lines[S.line]) S.line = null;
+  // (the moves reached, by their new ids; with the one the reader is on and those before it)
+  HM.seen = new Set([...HM.seen].map(id => ren[id] || id).filter(id => D.nodes[id]));
+  seedSeen();
+  // (an open answer to a hidden move names moves of the old reading)
+  if (edit && edit.kind === "hidemove") hideAgain();
   // (the thread finds its moves again before the page names them)
   threadRebase();
   showPage(S.page);
   renderTree(); renderBoard(); renderInfo(); layoutPanel(false); highlightMark(false);
+  puzzlePatched(p);
   if (RV.on) { const keep = RV.cur; renderReview(); RV.cur = keep; }
   if (edit && edit.kind === "move" && !$("fix").hidden) {
     if (edit.node) { openMove(edit.node); setMsg("Your correction is applied.", "good"); }
@@ -2368,6 +2377,8 @@ function moveSource(box){
   // is, fen, gap: the gap in the text the move fills, or null}, or null when the board takes no move
   // while a move is asked for (the thread) the board takes it from the position the thread shows
   if (TH.on && box.id !== "dpanel") return threadSource();
+  // a puzzle open: the board takes the reader's answer, for both sides
+  if (PZ.id) return PZ.fen && box.id !== "dpanel" ? {puzzle: true, id: null, at: null, fen: PZ.fen, gap: null} : null;
   if (S.preview || (RV.edit && RV.edit.kind === "diagram")) return null;
   if (box.id === "dpanel") {
     // the diagram view: its position, when it starts the line the panel names
@@ -2627,10 +2638,21 @@ function boardMove(src, m){
   if (S.diagram) { closeDiagram(); renderBoard(); }
   // the move the thread asked for
   if (src.thread) { threadMove(m); return; }
+  // a puzzle's answer: the move is noted, and no correction is asked for
+  if (src.puzzle) { puzzleMove(m); return; }
+  // Hide next moves: the move is judged against the book's hidden move
+  clearTimeout(HM.timer);
+  if (HM.on && !src.gap && hideMove(src, m)) return;
   const at = D.nodes[src.at];
   // the move the line holds here: a step, as the arrow makes it
   const hit = at.children.find(c => D.nodes[c].uci === m[1] && decoded(D.nodes[c]));
   if (hit) { stepTo(hit); openIfFailed(hit); return; }
+  offBook(src, m);
+}
+// a move on the board that the line does not hold here: it fills a gap, makes the reader's variation
+// longer, or opens the chooser (correct the line, add a variation)
+function offBook(src, m){
+  const at = D.nodes[src.at];
   // a gap in the text: the move fills it (a correction, so in reading mode only)
   const gapHere = !!src.gap && samePos(gapMoves(src.gap)[0], src.fen);
   if (gapHere && reading()) {
@@ -2687,6 +2709,77 @@ function boardMove(src, m){
   $("bmcancel").addEventListener("click", () => closeFix());
   keepChooserInView();
 }
+/* ---------------- Hide next moves: the reader's move against the book's */
+// The reader's move (uci) from node at, judged against the book's: verdict "book" (the book's move),
+// "variation" (a variation the book gives), "wrong" (another move), "unread" (the program could not
+// read the book's move) or "end" (the line ends here); hit: the book's move played, exp: the move
+// the book plays. (The puzzles judge with it too.)
+function judgeMove(at, uci){
+  const exp = cont(at);
+  const hit = D.nodes[at].children.find(c => D.nodes[c].uci === uci && decoded(D.nodes[c])) || null;
+  const verdict = hit ? (hit === exp ? "book" : "variation") : !exp ? "end" : !decoded(D.nodes[exp]) ? "unread" : "wrong";
+  return {verdict, hit, exp};
+}
+// true when the move is answered here: a hidden move of the book steps to it and shows it, and
+// another move is refused; a move the reader can see already goes on as usual
+function hideMove(src, m){
+  const j = judgeMove(src.at, m[1]);
+  if (j.hit) {
+    if (!hidden(j.hit)) return false;
+    // (a variation is often the book's refutation of a move: it is no "right")
+    const still = j.verdict === "variation" && j.exp && hidden(j.exp);
+    stepTo(j.hit);
+    const said = j.verdict === "book" ? "Right: " + moveText(j.hit, true) + " is the book's move."
+      : "The book gives " + moveText(j.hit, true) + " as a variation." + (still ? " Its main move here is still hidden." : "");
+    say(said);
+    hideReply(said);
+    return true;
+  }
+  if (j.verdict === "end" || !hidden(j.exp)) return false;
+  // the book's move the program could not read: the sheet does not name it (moveText would give the
+  // text recognition's reading of it)
+  hideWrong(src, m, j.exp, j.verdict === "unread");
+  return true;
+}
+function hideWrong(src, m, exp, unread){
+  const n = D.nodes[exp];
+  let h = "<div class=fh><h3>Your move <span class=n>" + esc(playedText(src, m)) + "</span></h3></div>";
+  h += "<p class='small muted'>" + (unread ? "The program could not read the book's next move here, so it cannot check yours." :
+    "The book plays another move here." + (n.status === "guessed" || n.status === "ambiguous" ?
+    " The program's reading of the book's move is in doubt, so check the page." : "")) + "</p>";
+  if (unread) say("The program could not read the book's next move here, so it cannot check yours.");
+  h += "<div class=boardacts><button class=tb id=hmagain>Try again</button><button class=tb id=hmshow>Show the book's move</button>" +
+    (reading() ? "<button class=tb id=hmfix>Correct the book's move</button>" : "") + "</div>";
+  RV.edit = {kind: "hidemove"};
+  showFix(h, "hidemove", false);
+  preview(CJ.after(src.fen, m[1]), m[1], "");
+  $("hmagain").addEventListener("click", hideAgain);
+  $("hmshow").addEventListener("click", () => {
+    closeFix(); stepTo(exp);
+    const said = "The book plays " + moveText(exp, true) + " here.";
+    say(said);
+    hideReply(said);
+  });
+  if ($("hmfix")) $("hmfix").addEventListener("click", () => { closeFix(); offBook(src, m); });
+  keepChooserInView();
+}
+// Try again (or Escape): the board shows the position before the move once more
+function hideAgain(){ closeFix(); preview(null); BM.pick = null; }
+// the book's reply, when the other side plays it, after a moment (at once with less motion); the
+// message (said) names it, for those who do not watch the board
+function hideReply(said){
+  clearTimeout(HM.timer);
+  const me = hideMe();
+  const c = S.node ? cont(S.node) : null;
+  if (me === "both" || !c || !decoded(D.nodes[c]) || (D.nodes[c].black ? "b" : "w") === me) return;
+  const from = S.node;
+  HM.timer = setTimeout(() => {
+    HM.timer = 0;
+    if (!(HM.on && S.node === from && D.nodes[c])) return;
+    stepTo(c);
+    say((said ? said + " " : "") + "The book answers " + moveText(c, true) + ".");
+  }, REDUCED.matches ? 0 : 500);
+}
 function keepChooserInView(){
   // on a wide screen the chooser sits below the board: the panel scrolls until it shows whole
   if (SMALL.matches) return;
@@ -2715,6 +2808,7 @@ function askPromotion(src, moves){
 // a move tried on the board that is not legal there: one line says so, in the thread's sheet or on
 // the page, and names the first move before it that the program reads with doubt
 function notLegal(src){
+  if (src.puzzle) { say("That move is not legal here."); return; }
   let first = null;
   for (let id = src.at; id != null && D.nodes[id]; id = D.nodes[id].parent) if (doubted(id)) first = id;
   const t = "Not legal here: an earlier move may be misread." +
@@ -2837,7 +2931,11 @@ function initReview(){
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#symmenu") && !e.target.closest(".eye")) closeSymMenu();
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSymMenu(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeSymMenu();
+    if (RV.edit && RV.edit.kind === "hidemove") hideAgain();
+  });
   window.addEventListener("scroll", closeSymMenu, {passive: true});
   window.addEventListener("resize", placeSheet);
 }

@@ -48,6 +48,15 @@ chess notation.
   the current move the accent outline, and shows the tools that correct the
   reading (the pencil, Read a section, Review); outside reading mode those
   tools are hidden.
+- While Hide next moves is on, a plain box in the paper colour with a 1px
+  dotted outline covers each printed move the reader has not reached. It is
+  the one filled shape over the page, and it carries no text.
+- Puzzle mode (the Puzzles icon, a piece of a jigsaw puzzle) covers the moves
+  of a puzzle's solution with the same box until the reader checks an answer
+  to that puzzle. A solution in words (a sentence of the page) is covered
+  the same way. The status of an answer (matches, partly matches, side line, differs, noted,
+  not tried) is a small ring in the ok, doubt or fail colour beside its word,
+  and never a fill.
 
 ## Colour
 
@@ -69,6 +78,7 @@ Give `body` an explicit background.
 | `--board-light` | `#ecebe6` | `#b9b8b2` | light squares |
 | `--board-dark` | `#bdbab2` | `#8f8d87` | dark squares |
 | `--bookmark` | `#f2b705` | `#f2b705` | the bookmark icon when set, the ribbon, and the current move on the page outside reading mode |
+| `--page` | `#fff` | `#d6d6d6` | the paper of the page picture (dimmed in dark mode as the picture is), for the cover of a hidden move |
 
 The warm yellow marks the bookmark (the icon when set and the ribbon) and the
 current move on the page outside reading mode, and nothing else. It keeps the

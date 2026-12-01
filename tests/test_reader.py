@@ -852,7 +852,8 @@ def test_design_guide(little):
             assert v.strip() in ("none", "transparent", "var(--bg)") or v.strip().startswith("var(--ok)") \
                 or v.strip() in ("var(--doubt)", "var(--fail)", "var(--muted)") \
                 or v.strip() in ("var(--board-light)", "var(--board-dark)") \
-                or v.strip() == "var(--line)", (name, v)          # a page whose picture is on its way
+                or v.strip() == "var(--line)" \
+                or v.strip() == "var(--page)", (name, v)  # a page on its way; the cover of a hidden move
         # prose sets 1.5 and the move list 1.7
         for v in re.findall(r"line-height:([^;}]+)", low):
             assert v.strip() in ("1.5", "1.7", "1.35", "1.3", "1.25", "0"), (name, v)
@@ -864,6 +865,142 @@ def test_design_guide(little):
             assert v.strip() in ("400", "500"), (name, v)
         assert "bold" not in low, name
         assert style.base_css() in css and style.tokens_css() in css, name
+
+
+HIDE_SENTENCE = ("While Hide next moves is on, a plain box in the paper colour with a 1px dotted outline "
+                 "covers each printed move the reader has not reached.")
+
+
+def test_hide_controls(little):
+    """Hide next moves has its icon, its buttons beside Show reading (the panel's
+    and the phone bar's), the cover drawn in the paper colour, its stored
+    setting, and the sentence of DESIGN.md that allows the cover."""
+    out, _, _ = little
+    assert "hide" in style.ICONS and "page" in style.TOKENS
+    text = (out / "ch01.html").read_text(encoding="utf-8")
+    assert 'id="bhide"' in text and 'id="mhide"' in text and "__ICON_" not in text
+    assert style.icon("hide") in text
+    assert ".mark.hid" in reader.CHAPTER_CSS and '"chessbook-hide"' in reader.CHAPTER_JS
+    guide = re.sub(r"\s+", " ", (ROOT / "DESIGN.md").read_text(encoding="utf-8"))
+    assert HIDE_SENTENCE in guide
+
+
+HIDE_CHECKS = ("hide button", "tree hidden", "page covers", "wrong move", "try again", "right move",
+               "reply played", "right arrow reveals", "end stops at uncovered", "hidden click goes before",
+               "reload keeps mode", "page turn keeps covers", "inverted cover", "analysis off",
+               "off shows all", "no console errors",
+               # the review of the mode: the unread move is never named, the moves reached outlast a
+               # patch, the focus stays in the move list, the arrow steps after a covered box, the
+               # numbers of covered moves, the room of the phone bar's current move
+               "an unread move stays hidden", "a patch keeps the moves reached", "focus stays in the move list",
+               "the arrow after a covered box steps", "covered moves keep their numbers",
+               "the current move fits the bar")
+
+
+@pytest.mark.skipif(not _browser_ready(), reason="node, Playwright or Chromium is missing")
+def test_hide_next_moves_in_chromium(little):
+    """Hide next moves (tests/hide_e2e.js), from the start of the first game: the
+    moves after the current one are covered in the move list and on the page; a
+    wrong move on the board is refused and Try again brings the board back; the
+    book's move uncovers itself and the book's reply is played; the right arrow
+    shows the book's move; End stops at the last move uncovered; a click on a
+    covered move goes to the position before it; the mode outlasts a reload and
+    the covers a page turn; the inverted page inverts the covers; the engine's
+    moves are hidden; turning the mode off shows every move. Screenshots in the
+    light and dark schemes and on an iPhone 13."""
+    out, _, _ = little
+    screens = ROOT / "output" / "screens"
+    env = dict(os.environ, NODE_PATH=NODE_PATH)
+    from test_assemble import MAIN_SAN
+    proc = subprocess.run([NODE, str(ROOT / "tests" / "hide_e2e.js"), str(out / "ch01.html"), str(screens),
+                           json.dumps(MAIN_SAN)], capture_output=True, text=True, env=env, timeout=600)
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("{")]
+    assert lines, proc.stdout + proc.stderr
+    res = json.loads(lines[-1])
+    failed = [c for c in res["checks"] if not c["ok"]]
+    assert res["ok"], (res.get("failure"), failed, res["errors"])
+    assert res["errors"] == []
+    done = {c["name"] for c in res["checks"] if c["ok"]}
+    assert set(HIDE_CHECKS) <= done, set(HIDE_CHECKS) - done
+    for name in ("hide_1280_light.png", "hide_1280_dark.png", "hide_390_light.png"):
+        assert (screens / name).stat().st_size > 10000, name
+
+
+PUZZLE_SENTENCE = ("Puzzle mode (the Puzzles icon, a piece of a jigsaw puzzle) covers the moves of a puzzle's "
+                   "solution with the same box until the reader checks an answer to that puzzle.")
+
+
+def test_puzzle_controls(little):
+    """The puzzles' switch (the panel's and the phone bar's), My answers, the
+    question's place and the list's section are in the chapter page, with the
+    cover of a hidden move for puzzle mode, the key the answers are kept
+    under and the sentence of DESIGN.md; the contents page holds the line of
+    the tally. The little book is no puzzle book: its two puzzles are in its
+    data, and no question is asked."""
+    out, book, _ = little
+    assert "puzzle" in style.ICONS
+    text = (out / "ch01.html").read_text(encoding="utf-8")
+    for el in ('id="bpuzzle"', 'id="mpuzzle"', 'id="pzbtn"', 'id="pzask"', 'id="pzsec"'):
+        assert el in text, el
+    assert style.icon("puzzle") in text and "__ICON_" not in text
+    assert "body.puzzling .mark.hid" in reader.CHAPTER_CSS and '"chessbook-puzzles:"' in reader.CHAPTER_JS
+    data = script_json(text, "data")
+    assert data["puzzleBook"]["likely"] is False and data["puzzleBook"]["count"] == 2
+    assert [it["diagram"] for it in data["puzzles"]] == ["p6-1", "p6-2"]
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert 'id="pzline"' in index and '"chessbook-puzzles:"' in index
+    assert [it["label"] for it in script_json(index, "data")["puzzles"]] == ["1", "2"]
+    guide = re.sub(r"\s+", " ", (ROOT / "DESIGN.md").read_text(encoding="utf-8"))
+    assert PUZZLE_SENTENCE in guide
+
+
+PUZZLE_CHECKS = ("prompt shows", "prompt answer stored", "prompt shows once", "solution covered on the page",
+                 "no solution SAN in the tree", "covered move says why", "diagram opens the puzzle", "engine arrow off",
+                 "move noted on the board", "note says noted", "wrong answer differs", "side line", "tries counted",
+                 "solution shown", "right answer matches", "my answers list", "tally", "note solution asks",
+                 "own mark stored", "check all", "answers survive reload", "checked solutions uncovered", "index tally",
+                 "toggle turns the mode off", "phone light", "phone dark", "no console errors",
+                 # the review of the mode
+                 "the two answers on one line", "solution in words covered", "the arrow stays on the page of solutions",
+                 "my answers in the chapter of solutions", "a covered move offers its puzzle",
+                 "the puzzle opens in its chapter", "a second tap keeps the answer", "a reload keeps the answer",
+                 "forward arrows off in a puzzle", "the focus stays on the button pressed",
+                 "a move chosen closes my answers", "partly matches", "off with a puzzle open",
+                 "no sideways scroll at 360px")
+
+
+@pytest.mark.skipif(not _browser_ready(), reason="node, Playwright or Chromium is missing")
+def test_puzzles_in_chromium(tmp_path):
+    """Puzzle mode (tests/puzzle_e2e.js) in the reader of the puzzle book of
+    tests/test_puzzles.py: the question to a likely puzzle book, asked once
+    and stored; the solutions covered in the chapter of solutions; a puzzle
+    opened from its diagram, answered on the board, noted and checked (a
+    wrong move differs, the book's side line, a right move matches, a
+    solution in words marked by the reader); My answers and its tally; the
+    answers after a reload; the tally of the contents page; the switch off.
+    Screenshots in the light and dark schemes, on a desktop and on an iPhone
+    13."""
+    from test_puzzles import make_puzzle_book, puzzle_fens
+    pdf = make_puzzle_book(tmp_path / "puzzles.pdf")
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books",
+                      diagram_fens=puzzle_fens())
+    assert book["puzzles"]["likely"]
+    out = tmp_path / "output" / "puzzles" / "reader"
+    reader.build_reader(book, pdf, out)
+    screens = ROOT / "output" / "screens"
+    env = dict(os.environ, NODE_PATH=NODE_PATH)
+    proc = subprocess.run([NODE, str(ROOT / "tests" / "puzzle_e2e.js"), str(out), str(screens)],
+                          capture_output=True, text=True, env=env, timeout=600)
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("{")]
+    assert lines, proc.stdout + proc.stderr
+    res = json.loads(lines[-1])
+    failed = [c for c in res["checks"] if not c["ok"]]
+    assert res["ok"], (res.get("failure"), failed, res["errors"])
+    assert res["errors"] == []
+    done = {c["name"] for c in res["checks"] if c["ok"]}
+    assert set(PUZZLE_CHECKS) <= done, set(PUZZLE_CHECKS) - done
+    for name in ("puzzle_1280_light.png", "puzzle_1280_dark.png", "puzzle_390_light.png", "puzzle_390_dark.png"):
+        assert (screens / name).stat().st_size > 10000, name
 
 
 STAGE1_REPORT = ROOT / "output" / "primer" / "stage1" / "inspect.html"
