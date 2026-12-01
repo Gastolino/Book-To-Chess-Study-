@@ -782,3 +782,28 @@ def test_read_on_from_a_move_in_no_line_stops(variant):
     assert res["moves"] == 0 and res["end"] is None
     assert sans(book) == sans_of(GAME[:9])
     assert any(u["key"] == c4 and "not a legal move" in u["reason"] for u in book["unattached"])
+
+
+def test_the_build_supplies_a_move_its_text_lacks(tmp_path):
+    """The game's own text lacks 5...f5 ("5.Qc1" and, on the next page,
+    "6.c4 Bh6 7.e3 f4"): the moves printed after the gap decide it, so the
+    book as read supplies f5 by itself, as read_on does after a correction,
+    shown as the program's guess, and the moves after it read. A reader who
+    removed that guess keeps the gap after the book is read again."""
+    pdf = make_long(tmp_path / "wells.pdf", lacking=True)
+    book = build(tmp_path, pdf)
+    c4 = key_of(book, "c4")
+    nodes = game(book)
+    f5 = nodes[9]
+    assert (f5["san"], f5["status"], f5["corrected"]) == ("f5", "guessed", "assumed")
+    assert f5["auto"] and not f5.get("key")
+    assert sans(book) == sans_of(GAME[:23])
+    assert all(n["status"] == "ok" for n in nodes[10:] if n.get("key"))
+    assert book["corrections"]["gaps"] == {c4: {"san": ["f5"], "auto": True, "at": at(9)}}
+    assert book["stats"]["corrected"]["gap_moves"] == 0
+    # read again with the program's correction, the book is the same
+    assert comparable(build(tmp_path, pdf, book["corrections"])) == comparable(book)
+    # the reader removed it: the gap stays
+    kept = build(tmp_path, pdf, fixes.decline(book["corrections"], c4))
+    gap = game(kept)[9]
+    assert gap["status"] == "failed" and not gap["san"] and gap.get("gap") == c4

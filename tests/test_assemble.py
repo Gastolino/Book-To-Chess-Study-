@@ -1555,6 +1555,11 @@ def test_primer_nodes_are_consistent(pbook):
             assert b.fen() == n["fen"], nid
         if n["raw"]:
             assert n["page"] and n["bbox"], nid
+        elif n.get("auto"):
+            # a move the text lacks that the moves printed after it decide: the
+            # program supplied it (fill_gaps), as a guess
+            assert n["status"] == "guessed" and n["san"] and n["corrected"] == "assumed" \
+                and n.get("gap"), nid
         else:
             # a gap: the book's text lacks this move, so nothing is printed for it
             assert n["status"] == "failed" and n["san"] is None and n.get("reason"), nid

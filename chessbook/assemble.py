@@ -340,6 +340,7 @@ WORDS_DOUBT = {True: 0.0, False: 0.25, "unsure": 0.75, None: 1.0}
 READ_ON_PAGES = 5
 READ_ON_STEPS = 60
 FILL_MAX = 2
+GAP_FILL_ROUNDS = 40            # rounds of fill_gaps() as the book is read
 DECIDE_PROBE = 12               # printed moves read to tell whether the moves supplied decide
 DECIDE_NEED = 4                 # of which at least this many (or all the run's) must read
 DECIDE_COST = 1.5               # the runner-up's extra reading cost that counts as clearly worse
@@ -6558,11 +6559,14 @@ class _Builder:
         """Keep the assembled lines as the base and apply the corrections
         (apply_checked: self.fix holds them then). The moves that diagrams
         after them read otherwise (misread_squares) are read so, and such a
-        diagram is a checkpoint of the line that now reaches it."""
+        diagram is a checkpoint of the line that now reaches it. Then the
+        moves a line's text lacks are supplied where the moves after them
+        decide them (fill_gaps)."""
         given = fixes.normalise(fix)["diagrams"] if fix is not None else {}
         boards = self.misread_squares({did: v["fen"] for did, v in given.items()})
         self.snapshot()
         res = self.apply_checked(fix)
+        self.fill_gaps()
         for did, (shown, doubt) in boards.items():
             nid = self.after_node.get(did)
             if nid in self.nodes and self.nodes[nid]["fen"] and \
@@ -7650,6 +7654,65 @@ class _Builder:
                     return (f"the program reads {self.move_words(x)} only with doubt once it is "
                             "joined")
         return None
+
+    def fill_gaps(self, rounds=GAP_FILL_ROUNDS):
+        """Supply, as the book is read, the moves that a line's own text lacks
+        (a gap node: its printed numbering skips one move or two) where the
+        moves printed after them decide them, as read_on() does after a
+        correction (read_on_step, decisive_fill): the moves the book leaves out
+        as forced ("1.Nf4+, 2.Ne6+, ..." with Black's king moves unprinted), or
+        a move the text layer lost. The moves supplied are the program's
+        corrections ("gaps" with "auto": true), shown as guesses; the moves
+        printed after them read as far as they read without doubt (as after a
+        join). A gap the reader declined, or one that the replay does not
+        fill as asked (read_on_placed), stays. Each round fills every gap
+        that decides; the next takes up the gaps a fill brought into reach.
+        Returns the keys filled."""
+        filled, refused = [], set()
+        for _ in range(rounds):
+            declined = fixes.TokenIndex(self.fix["declined"])
+            fix = copy.deepcopy(self.fix)
+            made = {}
+            for nid, n in list(self.nodes.items()):
+                gap = n.get("gap")
+                if n["status"] != "failed" or n["san"] or not gap or gap in refused \
+                        or gap in fix["gaps"] or not n.get("main"):
+                    continue
+                par = self.nodes.get(n["parent"])
+                if par is None or not par.get("key") or not par.get("fen"):
+                    continue
+                pg, x, y, raw = fixes.parse_key(gap)
+                if declined.find(pg, (x, y), raw)[0] is not None:
+                    continue
+                try:
+                    s = self.suggest(par["key"], between=False)
+                except ValueError:
+                    continue
+                if s.get("done") or s.get("kind") != "gap" or s.get("key") != gap:
+                    refused.add(gap)
+                    continue
+                step = self.read_on_step(s)
+                if "fill" not in step or step.get("part") != "gaps":
+                    refused.add(gap)
+                    continue
+                made[gap] = (step["value"], n["line"], par["key"])
+            self.__dict__.pop("_between", None)
+            self.__dict__.pop("_box_kinds", None)
+            if not made:
+                break
+            for k, (v, _, _) in made.items():
+                fix["gaps"][k] = v
+            self.apply_checked(fix)
+            bad = [k for k, (_, lid, after) in made.items()
+                   if k not in self.fix["gaps"] or self.read_on_placed(k, lid, after)]
+            if bad:
+                kept = copy.deepcopy(self.fix)
+                for k in bad:
+                    kept["gaps"].pop(k, None)
+                refused.update(bad)
+                self.apply_checked(kept)
+            filled += [k for k in made if k not in bad]
+        return filled
 
     # -------------------------------------------------------- output
     def line_dicts(self):
