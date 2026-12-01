@@ -85,6 +85,7 @@ CONFIDENT = SHAPE_KNOWN # named this surely, a symbol gets no eye
 USE_MIN = 0.5           # less surely named cuts are not given to the decoder
 SMALL = 0.3             # cuts lower than this share of the type's height are no figurines
 BATCH_PAGES = 12        # pages cut per step of cut_steps
+HEAD = "head"           # a spot whose box is the whole token's, the figurine at its head
 
 
 # ---------------------------------------------------------------- where
@@ -127,23 +128,27 @@ def _lines(items):
     """The spots of one page in rows of print: [(spot box, key)] grouped by
     the height of their centres."""
     rows = []
-    for key, box in sorted(items, key=lambda t: (t[1][1] + t[1][3]) / 2):
+    for item in sorted(items, key=lambda t: (t[1][1] + t[1][3]) / 2):
+        box = item[1]
         yc, h = (box[1] + box[3]) / 2, box[3] - box[1]
         if rows and abs(yc - rows[-1]["yc"]) < 0.4 * max(h, rows[-1]["h"]):
-            rows[-1]["items"].append((key, box))
+            rows[-1]["items"].append(item)
         else:
-            rows.append({"yc": yc, "h": h, "items": [(key, box)]})
+            rows.append({"yc": yc, "h": h, "items": [item]})
     return [r["items"] for r in rows]
 
 
 def cut_line(source, items, page_rect):
     """{key: ink mask} for the spots of one row of print. source draws the
-    page (a pymupdf Page or DisplayList); items are [(key, box)]."""
-    h = float(np.median([b[3] - b[1] for _, b in items]))
+    page (a pymupdf Page or DisplayList); items are [(key, box)], or
+    (key, box, HEAD) where box is the whole token's and the figurine stands
+    at its head."""
+    boxes = [it[1] for it in items]
+    h = float(np.median([b[3] - b[1] for b in boxes]))
     if h <= 0:
         return {}
-    clip = pymupdf.Rect(min(b[0] for _, b in items) - 0.4 * h, min(b[1] for _, b in items) - 0.35 * h,
-                        max(b[2] for _, b in items) + 0.4 * h, max(b[3] for _, b in items) + 0.35 * h)
+    clip = pymupdf.Rect(min(b[0] for b in boxes) - 0.4 * h, min(b[1] for b in boxes) - 0.35 * h,
+                        max(b[2] for b in boxes) + 0.4 * h, max(b[3] for b in boxes) + 0.35 * h)
     clip &= page_rect
     if clip.is_empty or clip.width < 2 or clip.height < 2:
         return {}
@@ -157,7 +162,8 @@ def cut_line(source, items, page_rect):
     n, lab, stats, cent = cv2.connectedComponentsWithStats(ink, connectivity=8)
     hp = h * ZOOM
     out = {}
-    for key, box in items:
+    for key, box, *mode in items:
+        head = bool(mode) and mode[0] == HEAD
         x0, x1 = (box[0] - clip.x0) * ZOOM, (box[2] - clip.x0) * ZOOM
         y0, y1 = (box[1] - clip.y0) * ZOOM, (box[3] - clip.y0) * ZOOM
         keep = [j for j in range(1, n)
@@ -169,6 +175,13 @@ def cut_line(source, items, page_rect):
         # a capture mark or a letter beside it that the symbol's box holds
         # too is left out
         big = max(keep, key=lambda j: stats[j][cv2.CC_STAT_WIDTH] * stats[j][cv2.CC_STAT_HEIGHT])
+        if head:
+            # the box is the whole token's: the figurine is its first part
+            # of the type's height (a square printed after it may be a larger
+            # part, its file letter and rank run together)
+            tall = [j for j in keep if stats[j][cv2.CC_STAT_HEIGHT] >= 0.5 * hp]
+            if tall:
+                big = min(tall, key=lambda j: stats[j][cv2.CC_STAT_LEFT])
         lo, hi = stats[big][0], stats[big][0] + stats[big][2]
         slack = 0.1 * (hi - lo)
         keep = [j for j in keep if lo - slack <= cent[j][0] <= hi + slack]
@@ -194,9 +207,9 @@ def cut_steps(doc, spots, batch=BATCH_PAGES):
     generator that yields ("shapes", (pages done, pages)) after every batch
     of pages and returns {key: ink mask}."""
     by_page = defaultdict(list)
-    for key, (page, box, _) in spots.items():
+    for key, (page, box, *rest) in spots.items():
         if page is not None and box is not None:
-            by_page[page].append((key, box))
+            by_page[page].append((key, box, *rest[1:]))
     pages = sorted(by_page)
     out = {}
     for k, p in enumerate(pages):

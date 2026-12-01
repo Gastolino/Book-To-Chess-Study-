@@ -109,6 +109,52 @@ def test_symbol_span_and_letters():
     assert not letter_symbol("tLl", letters) and not letter_symbol("Rx!", letters)
 
 
+def test_junk_before_a_mangled_square():
+    from chessbook.movetext import junk_prefix, mangled_junk
+    # OCR ran the figurine together with the f of the square after it: no
+    # reading finds a clean square, so junk_prefix gives nothing, and the
+    # junk before the rank, which ends in the letter set for the f, is where
+    # the figurine stands (the Primer's "ÒHi" prints Rf7, "lllH3" Nf3,
+    # "J:Ul" Rf2, "JH'3" Rf3)
+    for raw, junk in (("ÒHi", "ÒH"), ("lllH3", "lllH"), ("J:Ul", "J:U"), ("JH'3", "JH"),
+                      ("JU4", "JU"), ("ÞU5", "ÞU")):
+        assert junk_prefix(raw) is None and mangled_junk(raw) == junk, raw
+    # a clean square, a pawn's lost file letter, a letter of the notation, a
+    # file letter, a square or a dash in the junk, junk of one character (a
+    # glyph that may draw the piece and the file together: KIA's "\x9e8"
+    # prints Kf8), and junk that ends in no letter set for the f (KIA's
+    # "'iV1>2!" prints Qb2) are no such junk
+    for raw in ("Wd2", "tLlxf6", ":5", "ex5", "5", "Nf", "R5", "g5t", "c;t>8s", "0-0",
+                "\x185", "\x9e8", ".td4?1", "0-01", "gfF7", "'iV1>2!", "'iW8", "\x1dM6"):
+        assert mangled_junk(raw) is None, raw
+
+
+def _figurine_then_block(path):
+    """A page with one token: the rook's figurine, then a black block wider
+    and taller than it (a square whose file letter and rank OCR ran
+    together), under a text layer that holds one word over both."""
+    pics = figurine_pixmaps()
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=100)
+    page.insert_text((40, 50), "WHi", fontname="helv", fontsize=10)
+    page.draw_rect(pymupdf.Rect(38, 38, 80, 54), color=None, fill=(1, 1, 1))
+    page.insert_image(pymupdf.Rect(40, 41.5, 48, 52), pixmap=pics["R"], keep_proportion=True)
+    page.draw_rect(pymupdf.Rect(50, 39, 66, 53), color=None, fill=(0, 0, 0))
+    doc.save(path)
+    return pymupdf.open(path)
+
+
+def test_a_token_box_cuts_the_figurine_at_its_head(tmp_path):
+    doc = _figurine_then_block(tmp_path / "head.pdf")
+    page = doc[0]
+    box = [40, 41, 66, 53]
+    largest = figshapes.cut_line(page, [("k", box)], page.rect)["k"]
+    head = figshapes.cut_line(page, [("k", box, figshapes.HEAD)], page.rect)["k"]
+    # the largest part is the block; the head is the figurine, narrower
+    assert largest.mean() > 0.9
+    assert head.mean() < 0.8 and head.shape[1] < 0.8 * largest.shape[1]
+
+
 def test_certain_piece():
     # a king on e1 and a queen on d1 both reach d2; only the knight reaches h3
     fen = "4k3/8/8/8/8/8/8/3QK1N1 w - - 0 1"

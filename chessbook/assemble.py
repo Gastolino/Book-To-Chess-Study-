@@ -293,8 +293,13 @@ from .movetext import GlyphModel, Token, clean_run, decode, find_sequences, numb
 from .movetext import DOTLESS_MIN, DOTLESS_SHARE, tokenize
 from .movetext import LETTER_SETS, FIGURINES, _strip_suffix, _number_values, _relabel, _shape
 from .movetext import CAPTURE_CHARS, _ocr_digit_slip, junk_prefix, letter_symbol, symbol_span
+from .movetext import mangled_junk
 from .movetext import _resolve_letters, SHAPE_KNOWN, _RESULT_RE, _CASTLE_RE
 from .movetext import FILE_READ, RANK_READ, _Scorer, _parse_raw, C_FAIL
+
+# a figurine spot whose box is the whole token's, the figurine at its head
+# (figshapes.HEAD; figshapes is imported only where OpenCV is at hand)
+SPOT_HEAD = "head"
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "output"
@@ -1495,13 +1500,25 @@ class _Builder:
         if self.letter_table is None:
             self.letter_table = _resolve_letters(self.dec.decode_letters)
         sym = junk_prefix(tok.raw, self.dec.decode_letters)
+        whole = False
+        if not sym:
+            # junk before a square that OCR mangled with it ("ÒHi" for Rf7):
+            # its characters' boxes say little ("lllH3" gives the first "l"
+            # the whole word), so the figurine is cut from the token's box,
+            # where it is the first part of the type's height (figshapes.cut_line)
+            sym = mangled_junk(tok.raw, self.dec.decode_letters)
+            whole = True
         if not sym or sym in FIGURINES or letter_symbol(sym, self.letter_table):
             return
         key = self.key_of(tok)
         if key is None:
             return
         span = symbol_span(tok.raw, sym)
-        if span is not None:
+        if whole:
+            page, box = self.place_of(tok)
+            if box is not None and box[2] > box[0]:
+                self.spots[key] = (page, box, sym, SPOT_HEAD)
+        elif span is not None:
             page, box = self.st.locate(tok.start + span[0], tok.start + span[1])
             # the square after the symbol must have room of its own: a text
             # layer that gives one character the whole word's box says

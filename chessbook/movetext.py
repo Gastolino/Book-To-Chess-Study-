@@ -2518,6 +2518,41 @@ def junk_prefix(raw: str, letters=None) -> Optional[str]:
     return prefix
 
 
+# the letters that OCR sets for the f of a square run together with the
+# figurine before it (the Primer's "ÒHi" for Rf7, "JU4" for Rf4)
+MANGLED_F = "HU"
+
+
+def mangled_junk(raw: str, letters=None) -> Optional[str]:
+    """The junk of a figurine that OCR ran together with the f of the square
+    after it, where no reading of the token finds a clean square (junk_prefix
+    finds none): the text before the rank of the reading that takes the most
+    of the token for the symbol, which ends in the letter OCR set for the f
+    (MANGLED_F: "ÒH" of "ÒHi", printed Rf7; "lllH" of "lllH3", printed Nf3;
+    "J:U" of "J:Ul", printed Rf2). The figurine stands at its head. None for
+    a castling, a token with a clean square, junk of one character (a glyph
+    of the book's font may draw the piece and the file together: KIA's
+    "\\x9e8" prints Kf8, which the glyph model learns), text that begins with
+    a letter of the notation or a file letter, and text that holds a square
+    or a dash ("d4!7", "0-01"). Other letters before a rank are no sure sign
+    of the f (KIA's "'iV1>2!" prints Qb2)."""
+    parsed = _parse_raw(raw)
+    if parsed.castle or any(p.fch is not None and p.rch is not None for p in parsed.parses):
+        return None
+    known = _resolve_letters(letters)
+    best = None
+    for p in parsed.parses:
+        if not p.prefix or p.rch is None or p.dfile is not None or p.drank is not None \
+                or p.promo is not None or p.whole is not None:
+            continue
+        if best is None or len(p.prefix) > len(best):
+            best = p.prefix
+    if best is None or len(_strip_spaces(best)) < 2 or best[-1] not in MANGLED_F \
+            or best[:1] in known or best[:1] in _FILE_LETTERS or re.search(r"[a-h][1-8]|-", best):
+        return None
+    return best
+
+
 def letter_symbol(sym: str, letters) -> bool:
     """True for a symbol that starts with a piece letter of the notation and
     goes on with file or rank characters only ("Ra" of "Rae1")."""
