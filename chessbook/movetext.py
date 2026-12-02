@@ -295,7 +295,8 @@ class Decoded:
     that gives check, no capture mark on a move that takes, no square that
     the piece leaves (long notation); or when it leaves a square the print
     shows unread (_square_unread), or reads a promotion's print as a move
-    that promotes nothing (_promotion_unread). Such a reading fits a line that went
+    that promotes nothing (_promotion_unread), or moves another piece than
+    the one the picture of its figurine names surely (_shape_other). Such a reading fits a line that went
     wrong as well as OCR's slip in a line read right, so it is a guess
     wherever it stands.
     """
@@ -2504,6 +2505,15 @@ def _shape_sure(tok, pt) -> bool:
     return bool(shape) and shape[1] >= SHAPE_SURE and LETTER_PIECE[shape[0]] == pt
 
 
+def _shape_other(tok, pt) -> bool:
+    """True when the picture of the token's figurine names surely
+    (SHAPE_KNOWN) another piece than pt, the piece of the move read: legal
+    play chose a move the print does not name, as where the line went wrong
+    (kia p216 "25 Na3" read as Ba3, the Primer p66 "1...Rg1" as Kg1)."""
+    shape = getattr(tok, "shape", None)
+    return bool(shape) and shape[1] >= SHAPE_KNOWN and LETTER_PIECE[shape[0]] != pt
+
+
 def junk_prefix(raw: str, letters=None) -> Optional[str]:
     """The piece symbol of a move token that is neither a piece letter of the
     notation nor a figurine: the junk OCR made of a figurine ("tLl" in
@@ -3161,6 +3171,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
         lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
+            or _shape_other(tok, pt) \
             or (_other_square(prs, parsed, m, b) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
