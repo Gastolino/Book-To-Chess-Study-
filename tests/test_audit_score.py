@@ -138,3 +138,248 @@ def test_glyph_for_a_piece_and_its_file():
     assert not fits("J\x1dM1t", "Rxd1", fen, g)     # a capture prints its mark
     assert fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", g)
     assert not fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", {})
+
+
+# --- the path the print gives a move (MISPLACED) -------------------------------
+#
+# Small readings made by hand: a book's nodes (the program's moves) and its
+# pages' marks (the printed moves, in the order of the text), as book.json
+# holds them.
+
+START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+
+def reading(moves, start=START):
+    """moves, in the order of the text: (id, parent id or None, san or None,
+    print, status, page, x, line); a move with san None is a failed one that
+    the program passed over, with san "?Bc6" a failed one where it made Bc6. ("again", id, page, x, line) prints the move id
+    once more. Each mark stands at x on its page's text line (line 0 at y
+    100, line 1 at y 120, ...)."""
+    import chess
+    nodes = {"R": {"san": None, "fen": start, "parent": None, "children": [], "status": "root"}}
+    rows = [r for r in moves if r[0] != "again"]
+    while len(nodes) <= len(rows):          # a parent may be printed after its move
+        for nid, parent, san, raw, status, page, x, line in rows:
+            if nid in nodes or (parent or "R") not in nodes:
+                continue
+            par = nodes[parent or "R"]
+            board = chess.Board(par["fen"])
+            assumed = san[1:] if san and san.startswith("?") else None
+            if san:
+                board.push_san(assumed or san)
+            nodes[nid] = {"san": None if assumed else san, "fen": board.fen(),
+                          "parent": parent or "R", "children": [], "status": status,
+                          "raw": raw, "page": page, "assumed": assumed}
+            par["children"].append(nid)
+    pages = {}
+    for row in moves:
+        if row[0] == "again":
+            _, nid, page, x, line = row
+        else:
+            nid, page, x, line = row[0], row[5], row[6], row[7]
+        n = nodes[nid]
+        y = 100 + 20 * line
+        key = f"{page}:{x},{y}:{n['raw']}"
+        n.setdefault("key", key)
+        pages.setdefault(page, []).append({"key": key, "bbox": [x, y, x + 20, y + 10],
+                                           "node": nid, "status": n["status"], "raw": n["raw"]})
+    return {"nodes": nodes,
+            "pages": [{"page": p, "width": 600, "marks": pages[p], "diagrams": []}
+                      for p in sorted(pages)]}
+
+
+def classes(book, **kw):
+    """score() of the reading, and each mark's class by its print and place."""
+    det = {}
+    out = score.score(book, detail=det, **kw)
+    return out, {k.split(":", 2)[2] + "@" + k.split(":")[1]: v[:2] for k, v in det.items()}
+
+
+def test_a_move_hung_from_a_move_printed_after_it_is_misplaced():
+    # kia p214: a note's run hung under a move that the book prints two pages on
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("v", "c", "Nc6", "Nc6", "ok", 1, 70, 0),       # printed before its parent
+        ("w", "v", "Bb5", "Bb5", "ok", 1, 100, 0),
+        ("c", "b", "Nf3", "Nf3", "ok", 2, 10, 0),
+    ])
+    out, cls = classes(book)
+    assert cls["Nc6@70,100"] == ("misplaced", "order")
+    assert cls["Bb5@100,100"] == ("misplaced", "order")    # and the moves after it
+    assert cls["Nf3@10,100"] == ("read",)
+    assert out["read"] == 3 and out["misplaced"] == 2 and out["wrong"] == 0
+    # without the path check, the counts as before it
+    assert score.score(book, path=False) == {"tokens": 5, "read": 5, "wrong": 0, "rate": 100.0}
+
+
+def test_a_print_of_the_parent_right_before_the_move_witnesses_it():
+    # kia p296 prints "b) 10 Qe2 Qe7 ..." before the game's own "9 e3 Bd6 10 Qe2"
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 40, 1),       # the note names the game's move
+        ("v", "c", "Nc6", "Nc6", "ok", 1, 70, 1),       # and its own answer to it
+        ("b", "a", "e5", "e5", "ok", 1, 10, 2),
+        ("again", "c", 1, 40, 2),
+    ])
+    _, cls = classes(book)
+    assert cls["Nc6@70,120"] == ("read",)
+    # but a move hung from a print of another line is not witnessed so (kia p287
+    # prints the plan "23...Qb7 ... 24 Rc2 and 25 Rec1", read as the game's 25.Rec1)
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("p", "a", "c5", "c5", "ok", 1, 40, 0),         # the plan's line
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 70, 0),       # its "and 2 Nf3", read as the game's
+        ("b", "a", "e5", "e5", "ok", 1, 10, 1),
+        ("again", "c", 1, 40, 1),
+    ])
+    _, cls = classes(book)
+    assert cls["Nf3@70,100"] == ("misplaced", "order")
+    assert cls["Nf3@40,120"] == ("read",)
+
+
+def test_a_move_hung_from_a_move_inside_closed_brackets_is_misplaced():
+    # kia p275: "(... 15 d4 c3! when 16 Bxc3 ...) 15...Rb8 ... 16 Bc3", the
+    # 16 Bc3 after the bracket read in the bracket's line
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("v", "a", "c5", "c5", "ok", 1, 100, 0),        # (1...c5 2.Nf3)
+        ("w", "v", "Nf3", "Nf3", "ok", 1, 130, 0),
+        ("x", "w", "d6", "d6", "ok", 1, 200, 0),        # after the bracket, hung inside it
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 230, 0),
+    ])
+    brackets = {1: {"lines": [[0, 95, 600, 115]], "brackets": [[0, 90, "("], [0, 160, ")"]]}}
+    out, cls = classes(book, brackets=brackets)
+    assert cls["d6@200,100"] == ("misplaced", "bracket")
+    assert cls["Nf3@230,100"] == ("read",) and cls["Nf3@130,100"] == ("read",)
+    assert out["misplaced"] == 1
+    # a ")" inside a move's print is a figurine's junk (kia's "lt)b4"): the
+    # bracket stays open
+    brackets = {1: {"lines": [[0, 95, 600, 115]], "brackets": [[0, 90, "("], [0, 205, ")"]]}}
+    _, cls = classes(book, brackets=brackets)
+    assert cls["d6@200,100"] == ("read",)
+    # without the print's brackets, nothing is decided
+    _, cls = classes(book)
+    assert cls["d6@200,100"] == ("read",)
+    # a label's ")" at a line's head is no bracket ("b1) 10...Qxf4", "B) 19.Rf2")
+    assert score.LABEL.fullmatch("b1") and score.LABEL.fullmatch("B") and score.LABEL.fullmatch("c31")
+
+
+def test_a_typeset_print_without_capture_mark_is_no_capture():
+    # Tangborn p20 prints the threat "16.Ra5", read 16.Rxa5 after 15...a5
+    fen = "4k3/8/8/8/8/5p2/8/4K1N1 w - - 0 1"
+    book = reading([("a", None, "Nxf3", "Nf3", "ok", 1, 10, 0),
+                    ("b", "a", "Kd7", "Kd7", "ok", 1, 40, 0)], start=fen)
+    _, cls = classes(book)
+    assert cls["Nf3@10,100"] == ("misplaced", "capture")
+    assert cls["Kd7@40,100"] == ("misplaced", "capture")
+    # in a scanned book OCR may swallow the mark: no such check
+    _, cls = classes(book, twins=True, typeset=False)
+    assert cls["Nf3@10,100"] == ("read",)
+
+
+def test_a_typeset_pawns_print_is_no_pieces_move():
+    # Grand Prix p86 prints "14...f6", read Qf6, and "15...f5", read Qf5
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("c", "b", "Qf3", "Qf3", "ok", 1, 70, 0),
+        ("d", "c", "Nc6", "Nc6", "ok", 1, 100, 0),
+        ("e", "d", "Qf6", "f6", "ok", 1, 130, 0),
+        ("f", "e", "Nd4", "Nd4", "ok", 1, 160, 0),
+    ])
+    _, cls = classes(book)
+    assert cls["f6@130,100"] == ("misplaced", "piece")
+    assert cls["Nd4@160,100"] == ("misplaced", "piece")
+    assert cls["Qf3@70,100"] == ("read",)
+
+
+def test_a_sure_figurine_junk_names_its_piece():
+    # the Primer p255 prints "25...Rxf1+" for "E:xfl t", read Qxf1+: "E:" is
+    # the rook's junk 176 times and never the queen's
+    counts = {"E:": {"R": 176.0}}
+    fen = "5rk1/4q3/8/8/8/8/6PP/5RK1 b - - 0 1"
+    book = reading([("a", None, "Rxf1+", "E:xfl t", "ok", 1, 10, 0),
+                    ("b", "a", "Kxf1", "Kxfl", "ok", 1, 40, 0)], start=fen)
+    _, cls = classes(book, twins=True, counts=counts)
+    assert cls["E:xfl t@10,100"] == ("read",)
+    fen = "5qk1/4r3/8/8/8/8/6PP/5RK1 b - - 0 1"
+    book = reading([("a", None, "Qxf1+", "E:xfl t", "ok", 1, 10, 0),
+                    ("b", "a", "Kxf1", "Kxfl", "ok", 1, 40, 0)], start=fen)
+    _, cls = classes(book, twins=True, counts=counts)
+    assert cls["E:xfl t@10,100"] == ("misplaced", "piece")
+    assert cls["Kxfl@40,100"] == ("misplaced", "piece")
+    # a junk seen a few times only decides nothing (Planning's "lb" prints a
+    # knight 46 times and, in bold, a rook), nor does a file letter ("hxc4"
+    # prints bxc4 in the Primer)
+    _, cls = classes(book, twins=True, counts={"E:": {"R": 6.0}})
+    assert cls["E:xfl t@10,100"] == ("read",)
+    assert score.printed_figurine("hxc4") is None and score.printed_figurine("E:xfl t") == "E:"
+
+
+def test_moves_after_a_doubtful_move_whose_print_shows_another_move():
+    # Grand Prix p105 prints "18 Nd6!", read Rd6 (guessed): the moves after
+    # it stand on another board, until the boards meet again
+    fen = "6k1/5ppp/8/2q5/8/8/5PPP/1R4K1 b - - 0 34"
+    book = reading([
+        ("a", None, "Qc4", "Qa5", "guessed", 1, 10, 0),
+        ("b", "a", "Rb8+", "Rb8+", "ok", 1, 40, 0),
+        ("c", "b", "Qc8", "Qc8", "ok", 1, 70, 0),
+    ], start=fen)
+    _, cls = classes(book)
+    assert cls["Rb8+@40,100"] == ("misplaced", "board")
+    assert cls["Qc8@70,100"] == ("misplaced", "board")
+    # Alekhine p79 prints "18.Be2N", failed and read as Bc6: from 21.Bf3 on the
+    # boards are one again
+    fen = "6k1/5ppp/8/1B6/8/8/5PPP/6K1 w - - 0 18"
+    # (the bishop on b5 goes to c6 where the book has it go to e2)
+    book = reading([
+        ("a", None, "?Bc6", "Be2N", "failed", 1, 10, 0),
+        ("b", "a", "h6", "h6", "ok", 1, 40, 0),
+        ("c", "b", "Bf3", "Bf3", "ok", 1, 70, 0),
+        ("d", "c", "h5", "h5", "ok", 1, 100, 0),
+    ], start=fen)
+    _, cls = classes(book)
+    assert cls["h6@40,100"] == ("misplaced", "board")
+    assert cls["Bf3@70,100"] == ("read",) and cls["h5@100,100"] == ("read",)
+    # a failed move the program passed over leaves the board as it was
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("f", "a", None, "Qg4!", "failed", 1, 40, 0),
+        ("b", "f", "e5", "e5", "ok", 1, 70, 0),
+    ])
+    _, cls = classes(book)
+    assert cls["e5@70,100"] == ("read",)
+
+
+def test_a_diagram_after_a_move_that_contradicts_its_board():
+    # kia p215: the moves start from another position than the diagram after
+    # them shows (the a-pawns on a5 and a6, printed on a4 and a7)
+    book = reading([
+        ("a", None, "Kd2", "Kd2", "ok", 1, 10, 0),
+        ("b", "a", "Kd8", "Kd8", "ok", 1, 40, 0),
+        ("c", "b", "Kc3", "Kc3", "ok", 2, 10, 0),
+    ], start="4k3/8/p7/P7/8/8/8/4K3 w - - 0 1")
+    shown = {"id": "p1-1", "kind": "board", "selected": True, "rect": [200, 130, 400, 330],
+             "fen": "3k4/p7/8/8/P7/8/3K4/8 w - - 0 1", "reading": {"doubtful": []}}
+    book["pages"][0]["diagrams"] = [shown]
+    _, cls = classes(book)
+    assert cls["Kd2@10,100"] == ("misplaced", "diagram")
+    assert cls["Kd8@40,100"] == ("misplaced", "diagram")
+    assert cls["Kc3@10,100"] == ("misplaced", "diagram")
+    # where the squares apart are ones the board reader doubted, nothing is told
+    shown["reading"]["doubtful"] = ["a7", "a6", "a5", "a4"]
+    _, cls = classes(book)
+    assert cls["Kd8@40,100"] == ("read",)
+    # a diagram a move on (a move the text gives in words), or another
+    # problem's diagram (other men), contradicts nothing
+    shown["reading"]["doubtful"] = []
+    book = reading([("a", None, "Kd2", "Kd2", "ok", 1, 10, 0)],
+                   start="4k3/p7/8/8/P7/8/8/4K3 w - - 0 1")
+    book["pages"][0]["diagrams"] = [shown]
+    _, cls = classes(book)
+    assert cls["Kd2@10,100"] == ("read",)
+    shown["fen"] = "3k4/p7/8/8/P7/8/3K4/7R w - - 0 1"
+    _, cls = classes(book)
+    assert cls["Kd2@10,100"] == ("read",)

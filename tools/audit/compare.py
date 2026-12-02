@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import books  # noqa: E402
 import scan as sc  # noqa: E402
+import score  # noqa: E402
 
 RANK = {"ok": 4, "guessed": 3, "ambiguous": 2, "waiting": 1, "failed": 1, "unattached": 0}
 
@@ -68,12 +69,19 @@ def compare_book(name, base, new, examples):
         kinds[kind] += 1
         ex.setdefault(kind, []).append((k, a, b))
     sc0, sc1 = sc.scan(b0), sc.scan(b1)
+    mis = misplaced_changes(name, base, new, b0, b1)
     print(f"\n{name}: seconds {j0.get('seconds')} -> {j1.get('seconds')}")
     print(f"  moves {j0['stats']['moves']}\n     -> {j1['stats']['moves']}")
     print(f"  lines {j0['stats']['line_status']} -> {j1['stats']['line_status']};"
           f" unplaced {j0['stats']['unattached']} -> {j1['stats']['unattached']}")
     for kind in ("breaks", "silent", "diagrams", "jumps", "unplaced"):
         print(f"  scan {kind}: {len(sc0[kind])} -> {len(sc1[kind])}")
+    print(f"  misplaced: {mis['count'][0]} -> {mis['count'][1]}")
+    for label, rows in (("newly misplaced", mis["new"]), ("no longer misplaced", mis["gone"])):
+        if rows:
+            print(f"  {label}: {len(rows)}")
+            for k, why in rows[:examples]:
+                print(f"      {k}: misplaced: {why}")
     gains = sum(c for k, c in kinds.items() if k.startswith("gain"))
     losses = sum(c for k, c in kinds.items() if k.startswith("loss"))
     for kind, c in kinds.most_common():
@@ -82,7 +90,25 @@ def compare_book(name, base, new, examples):
             print(f"      {k}: {a} -> {b}")
     return {"book": name, "gains": gains, "losses": losses, "kinds": dict(kinds),
             "silent": [len(sc0["silent"]), len(sc1["silent"])],
-            "diagrams": [len(sc0["diagrams"]), len(sc1["diagrams"])]}
+            "diagrams": [len(sc0["diagrams"]), len(sc1["diagrams"])],
+            "misplaced": list(mis["count"])}
+
+
+def misplaced_classes(name, code, book):
+    twins = name in score.TWIN_BOOKS
+    det = {}
+    score.score(book, twins=twins, counts=score.glyph_counts(name, code) if twins else None,
+                brackets=score.book_brackets(name), detail=det)
+    return {k: score.REASONS[v[1]] for k, v in det.items() if v[0] == "misplaced"}
+
+
+def misplaced_changes(name, base, new, b0, b1):
+    """The marks misplaced in one reading and not in the other, each with
+    its reason ("misplaced: hung from a move the print does not put before it")."""
+    m0, m1 = misplaced_classes(name, base, b0), misplaced_classes(name, new, b1)
+    return {"count": (len(m0), len(m1)),
+            "new": sorted((k, m1[k]) for k in set(m1) - set(m0)),
+            "gone": sorted((k, m0[k]) for k in set(m0) - set(m1))}
 
 
 def main():

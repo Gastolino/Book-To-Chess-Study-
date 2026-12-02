@@ -1,7 +1,7 @@
 """The audit's success rate: how much of each book the program reads as printed.
 
 Usage:
-    python3 tools/audit/score.py [CODE ...] [--books a,b] [--json OUT]
+    python3 tools/audit/score.py [CODE ...] [--books a,b] [--json OUT] [--no-path]
 
 For each printed move token of a book (every box the program draws, less
 the boxes placed in no line that hold no square and no castling: words
@@ -11,7 +11,39 @@ such as "ANSWER:" that are not moves), the token counts as READ when
   - its move agrees with the print: the same last square, and the same
     piece where the print names a piece by a letter, and
   - every move before it in its line agrees with the print in the same way
-    (a move that only looks right in a line gone wrong does not count).
+    (a move that only looks right in a line gone wrong does not count), and
+  - the print puts it, and every move before it, where the line has it (the
+    path check, below).
+
+MISPLACED counts the moves shown green whose print agrees, but whose path
+the print contradicts; they are not READ, and they are counted apart from
+WRONG. The path check reads the print only (path_check):
+  - order: a move hangs from a move that the book prints after it (a mark of
+    the parent printed right before it witnesses the parent, and so does a
+    second print of a line's move in prose that follows a move of the same
+    line: "the moves 10 Nc4 and 11 Ne3");
+  - bracket: a move hangs from a move printed inside brackets that close
+    before it, on the same page (the text layer's "(", ")", "[", "]"; a ")"
+    after a label at a line's head, "b1)", and one inside a move's print,
+    "lt)b4", are none);
+  - capture: in a typeset book, a capture whose print shows no capture mark;
+  - piece: in a typeset book, a piece's move whose print is a pawn's ("f6"
+    read Qf6); in a scanned one, a move of another piece than a figurine's
+    junk that the book prints 50 times or more, never for that piece ("E:"
+    is the Primer's rook);
+  - board: after a doubtful move (amber, or failed with a move assumed) whose
+    legible print shows one other legal move, the moves whose board differs
+    from the one that move makes, until the boards meet again; in a typeset
+    book, all moves after a doubtful one whose legible print is no legal move
+    there (a failed move that the program passed over is no such move);
+  - diagram: a diagram printed right after a move (in its column) whose
+    clearly read squares contradict the move's board, with the same men,
+    at most six squares apart, not a move or two on, and matching no move
+    printed from the page before to two pages on: that move, its run back to
+    where its line joins it, and all after it.
+Each reason holds for the move and every move after it in its line (board:
+the move alone; the replay decides the moves after it). With --no-path the
+counts are those of the score without the path check.
 
 OCR's slips of shape that change no move ("cs" for c5, "Khl" for Kh1,
 "£4" for f4, "o-o" for castling, a space inside a square: "Ng4-e 3+", and
