@@ -7872,7 +7872,11 @@ def square_twins(builder, doc):
     (RANK_READ: 1 and 7, 3 and 8) which rank the glyph of that digit. A glyph
     that the moves read as another character TWIN_MIN times or more, and in
     TWIN_SHARE of the moves that tell, is that character (gpa's bold font
-    has a glyph of its own for the 7 of "Qe7" and "Qc7", named "1")."""
+    has a glyph of its own for the 7 of "Qe7" and "Qc7", named "1"). A glyph
+    that the moves do not tell so often is the character its picture draws,
+    where that is the twin of the character it is named by
+    (letterglyphs.drawn_squares: a blotted "h" named "b", an "a" named "8"),
+    unless TWIN_MIN moves read it as another character."""
     told = defaultdict(Counter)
     for n in builder.nodes.values():
         if not n.get("uci") or not n.get("raw") or not n.get("bbox") or not n.get("page") \
@@ -7922,6 +7926,20 @@ def square_twins(builder, doc):
         (letter, k), = c.most_common(1)
         if letter != named and k >= TWIN_MIN and k >= TWIN_SHARE * sum(c.values()):
             out[(font, gid)] = letter
+    # the glyphs used too seldom for the moves to tell: their pictures
+    # (letterglyphs.py), unless TWIN_MIN moves that tell read them otherwise
+    try:
+        from . import letterglyphs
+        drawn = letterglyphs.drawn_squares(doc, known=out)
+    except ImportError:                 # pragma: no cover - numpy or OpenCV missing
+        drawn = {}
+    said = defaultdict(Counter)
+    for (font, gid, named), c in told.items():
+        said[(font, gid)].update(c)
+    for key, ch in drawn.items():
+        if key not in out and not any(letter != ch and k >= TWIN_MIN
+                                      for letter, k in said[key].items()):
+            out[key] = ch
     return out
 
 

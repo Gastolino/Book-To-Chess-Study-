@@ -76,7 +76,8 @@ KEEP_CHAPTERS = 3
 # its look, the app) builds pages from a reading and leaves it valid.
 READING_FILES = ("chessbook/assemble.py", "chessbook/movetext.py", "chessbook/boards.py",
                  "chessbook/figshapes.py", "chessbook/figurines.py", "chessbook/pdftext.py",
-                 "chessbook/textdiagram.py", "chessbook/selection.py", "chessbook/corrections.py",
+                 "chessbook/letterglyphs.py", "chessbook/textdiagram.py", "chessbook/selection.py",
+                 "chessbook/corrections.py",
                  "chessbook/live.py", "chessbook/region.py", "chessbook/assets", "stage1_inspect.py")
 # The form of a stored reading (save_reading); raised by hand when it changes.
 READING_FORMAT = 2

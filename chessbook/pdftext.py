@@ -280,26 +280,55 @@ def square_glyphs(doc, i):
 
 def _letter_swaps(doc, i, chars, origins, mapping):
     """The letters of chars (one line of page i) that set_letter_map reads
-    otherwise: {index: letter}. origins holds each character's (font, x, y)."""
+    otherwise: {index: letter}. origins holds each character's (font, x, y).
+
+    A glyph read as a file letter (named as one, or as a digit: ClearScan's
+    "83" for a3) stands as the file of a square: a rank follows it, and no
+    letter after that; one named as a digit stands apart from other letters
+    and digits too ("1983" stays a year). A glyph read as a rank (named as a
+    digit, or as a letter: "Qea" for Qe8) stands as the rank of a square: a
+    file letter before it, and no digit after it."""
     out = {}
     for j, (ch, *_rest) in enumerate(chars):
-        if ch in _RANK_SET:
-            # the rank of a square: a file letter before it, no digit after it
-            if not j or chars[j - 1][0] not in _FILE_SET \
-                    or (j + 1 < len(chars) and chars[j + 1][0] in _RANK_SET):
-                continue
-        elif ch not in _FILE_SET or j + 1 >= len(chars) or chars[j + 1][0] not in _RANK_CHARS \
-                or (j + 2 < len(chars) and chars[j + 2][0].islower() and chars[j + 2][0] != "x"):
+        if ch not in _RANK_SET and ch not in _FILE_SET:
             continue
-        drawn = _cache(doc).setdefault("drawn", {})
-        if i not in drawn:
-            drawn[i] = {(s["font"], round(c[2][0], 1), round(c[2][1], 1), chr(c[0])): c[1]
-                        for s in doc[i].get_texttrace() for c in s["chars"]}
-        font, x, y = origins[j]
-        letter = mapping.get((font, drawn[i].get((font, round(x, 1), round(y, 1), ch))))
-        if letter and (letter in _RANK_SET) == (ch in _RANK_SET):
-            out[j] = letter
+        nxt = chars[j + 1][0] if j + 1 < len(chars) else ""
+        if ch in _RANK_SET and (not j or chars[j - 1][0] not in _FILE_SET) \
+                and (not nxt or nxt not in _RANK_CHARS):
+            continue            # neither a rank nor a file before a rank
+        if ch in _FILE_SET and (not nxt or nxt not in _RANK_CHARS) \
+                and (not j or chars[j - 1][0] not in _FILE_SET):
+            continue            # neither a file before a rank nor a rank after a file
+        letter = mapping_letter(doc, i, origins[j], ch, mapping)
+        if not letter:
+            continue
+        after = chars[j + 2][0] if j + 2 < len(chars) else ""
+        if letter in _FILE_SET:
+            # the file of a square
+            if not nxt or nxt not in _RANK_CHARS or (after.islower() and after != "x"):
+                continue
+            if ch in _RANK_SET and ((j and chars[j - 1][0].isalnum())
+                                    or (after.isalnum() and after != "x")):
+                continue
+        else:
+            # the rank of a square
+            if not j or chars[j - 1][0] not in _FILE_SET or (nxt and nxt in _RANK_SET):
+                continue
+            if ch in _FILE_SET and nxt.isalpha():
+                continue
+        out[j] = letter
     return out
+
+
+def mapping_letter(doc, i, origin, ch, mapping):
+    """The character that mapping gives the glyph that draws ch at origin
+    ((font, x, y)) on page i (0-based), or None."""
+    drawn = _cache(doc).setdefault("drawn", {})
+    if i not in drawn:
+        drawn[i] = {(s["font"], round(c[2][0], 1), round(c[2][1], 1), chr(c[0])): c[1]
+                    for s in doc[i].get_texttrace() for c in s["chars"]}
+    font, x, y = origin
+    return mapping.get((font, drawn[i].get((font, round(x, 1), round(y, 1), ch))))
 
 
 # ---------------------------------------------------------------- raw pages
