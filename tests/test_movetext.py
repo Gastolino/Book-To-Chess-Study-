@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 from chessbook.movetext import (  # noqa: E402
-    LETTER_SETS, GlyphModel, clean_run, decode, decode_sequence, find_sequences,
+    LETTER_SETS, GlyphModel, Token, clean_run, decode, decode_sequence, find_sequences,
     parse_move_text, tokenize,
 )
 
@@ -335,6 +335,23 @@ def test_square_left_over_is_no_certain_reading():
     b = chess.Board("6k1/4P3/8/8/8/8/8/4K3 w - - 0 1")
     (d,) = decode(b, find_sequences("1.e8Q")[0].tokens, glyphs=g)
     assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
+
+
+def test_file_not_printed_after_unknown_junk_is_no_certain_reading():
+    # "V%6t" (the Primer p355, printed Qh6+): junk and a rank, no file. Read
+    # as Qh6+, the search supplied the file, and the book's table does not
+    # know the junk: the reading is a guess (lone_slip). Junk the table knows
+    # as a piece, or as a piece and its file together (the Primer's "\x185"
+    # for Nf5), bears the move out.
+    fen = "3r1k1r/1R5p/4pp2/4q3/1P6/P5PB/7P/2Q3K1 w - - 0 30"
+    (d,) = decode(chess.Board(fen), [Token("move", "V%6t", 0, 4)], insert=False)
+    assert d.san == "Qh6+" and d.square_read == (None, "6") and d.lone_slip
+    g = GlyphModel()
+    g.learn([("V%", "Q")] * 10)
+    (d,) = decode(chess.Board(fen), [Token("move", "V%6t", 0, 4)], insert=False, glyphs=g)
+    assert d.san == "Qh6+" and not d.lone_slip
+    (d,) = decode(chess.Board(fen), [Token("move", "Qh6+", 0, 4)], insert=False)
+    assert d.san == "Qh6+" and not d.lone_slip
 
 
 def test_half_point_as_ocr_prints_it():

@@ -295,7 +295,9 @@ class Decoded:
     that gives check, no capture mark on a move that takes, no square that
     the piece leaves (long notation); or when it leaves a square the print
     shows unread (_square_unread), or reads a promotion's print as a move
-    that promotes nothing (_promotion_unread). Such a reading fits a line that went
+    that promotes nothing (_promotion_unread), or supplies the file of a
+    piece's move printed as junk the book's table hardly knows and a rank
+    (_file_unprinted). Such a reading fits a line that went
     wrong as well as OCR's slip in a line read right, so it is a guess
     wherever it stands.
     """
@@ -926,6 +928,17 @@ def _square_unread(m, prs) -> bool:
 
 # a pawn's square on the last rank, "=" and the new piece: a promotion's print
 _PROMOTION_PRINT_RE = re.compile(r"^(?:[a-h]\s?[xX×:]\s?)?[a-h£]\s?[18lIB]\s?=\s?[^\s=+#!?]")
+
+
+def _file_unprinted(prs, pt, glyph, scorer) -> bool:
+    """True when a piece's move is read from junk and a rank alone ("V%6+"
+    read as Qh6+), the file supplied by the search, and the book's table
+    does not know that junk well (Scorer.weak_glyph): neither as a piece
+    learnt from many moves nor as a piece and its file together. The file
+    may stand in the junk or be lost; which of the files the piece reaches
+    on that rank the print names, nothing bears out."""
+    return bool(prs is not None and prs.fch is None and prs.rch is not None and pt != PAWN
+                and glyph and scorer.weak_glyph(glyph))
 
 
 def _promotion_unread(m, raw) -> bool:
@@ -3195,6 +3208,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
         lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
+            or _file_unprinted(prs, pt, glyph, scorer) \
             or (_other_square(prs, parsed, m, b) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
