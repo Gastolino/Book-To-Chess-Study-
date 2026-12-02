@@ -2508,15 +2508,18 @@ def junk_prefix(raw: str, letters=None) -> Optional[str]:
     """The piece symbol of a move token that is neither a piece letter of the
     notation nor a figurine: the junk OCR made of a figurine ("tLl" in
     "tLlxf6"), normalised as GlyphModel keys it. None for a pawn move, a
-    castling, a clean letter or a token with no square."""
+    castling, a clean letter or a token with no square. In long notation
+    ("tLlg8-f7") the symbol stands before the square the piece leaves; a
+    lone file or rank before the square ("tLlgxf7") may be the junk's own
+    last character, so such a reading gives no symbol."""
     parsed = _parse_raw(raw)
     if parsed.castle:
         return None
     known = _resolve_letters(letters)
     best = None
     for p in parsed.parses:
-        if not p.prefix or p.fch is None or p.rch is None or p.dfile is not None \
-                or p.drank is not None or p.promo is not None:
+        if not p.prefix or p.fch is None or p.rch is None or p.promo is not None or \
+                (not p.long and (p.dfile is not None or p.drank is not None)):
             continue
         key = (p.cap is not True, len(p.prefix))
         if best is None or key < best[0]:

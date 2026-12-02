@@ -62,7 +62,19 @@ def write_moves(page, x, y, line, pics, size=10):
             page.insert_image(r, pixmap=pics[ch], keep_proportion=True)
 
 
-def game_lines(n_games=6, per_line=6):
+def long_move(b, m):
+    """A move in long notation ("Ng1-f3", "e7xd6+", "O-O")."""
+    san = b.san(m)
+    if san.startswith("O-O"):
+        return san
+    p = b.piece_at(m.from_square).symbol().upper()
+    promo = "=" + chess.piece_symbol(m.promotion).upper() if m.promotion else ""
+    check = san[-1] if san[-1] in "+#" else ""
+    return ("" if p == "P" else p) + chess.square_name(m.from_square) + \
+        ("x" if b.is_capture(m) else "-") + chess.square_name(m.to_square) + promo + check
+
+
+def game_lines(n_games=6, per_line=6, long=False):
     games = []
     with open(DATA / "known_games.pgn", encoding="utf-8") as f:
         while len(games) < n_games:
@@ -75,17 +87,17 @@ def game_lines(n_games=6, per_line=6):
         b = g.board()
         parts = []
         for k, m in enumerate(g.mainline_moves()):
-            san = b.san(m)
+            san = long_move(b, m) if long else b.san(m)
             parts.append((f"{b.fullmove_number}." if b.turn == chess.WHITE else "") + san)
             b.push(m)
         out.append([" ".join(parts[i:i + per_line]) for i in range(0, len(parts), per_line)])
     return out
 
 
-def make_figurine_book(path):
+def make_figurine_book(path, long=False):
     pics = figurine_pixmaps()
     doc = pymupdf.open()
-    for k, lines in enumerate(game_lines()):
+    for k, lines in enumerate(game_lines(long=long, per_line=4 if long else 6)):
         page = doc.new_page(width=420, height=600)
         page.insert_text((40, 50), f"Game {k + 1}", fontname="helv", fontsize=14)
         page.insert_text((40, 75), "The moves of the game were these:", fontname="helv", fontsize=10)
@@ -215,6 +227,17 @@ def test_build_reads_the_figurines(figurine_book, tmp_path):
     # a symbol whose figurine is named surely carries no eye
     marks = [m for pg in book["pages"] for m in pg["marks"] if m.get("symbol")]
     assert marks and sum(1 for m in marks if m.get("known")) >= 0.8 * len(marks)
+
+
+def test_build_reads_the_figurines_in_long_notation(tmp_path):
+    """A book in long notation ("Wg1-f3") prints its junk before the square
+    the piece leaves: the figurines are cut out and read there too."""
+    pdf = make_figurine_book(tmp_path / "long.pdf", long=True)
+    book = build_book(pdf, output_dir=tmp_path / "c", books_dir=tmp_path / "d")
+    sh = book["shapes"]
+    assert sh["symbols"] >= 100 and sh["named"] >= 0.9 * sh["symbols"]
+    marks = [m for pg in book["pages"] for m in pg["marks"] if m.get("symbol")]
+    assert marks and {m["symbol"] for m in marks} == {JUNK}
 
 
 # ------------------------------------------------------------------ the corpus
