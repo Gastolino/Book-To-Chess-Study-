@@ -2665,7 +2665,11 @@ function init(){
   });
   $("chips").addEventListener("click", (e) => {
     const b = e.target.closest("[data-line]");
-    if (b) selectNode(D.lines[b.dataset.line].root, {at: null, scrollPage: true});
+    if (!b) return;
+    selectNode(D.lines[b.dataset.line].root, {at: null, scrollPage: true});
+    // (the line names stand under the page, where the arrow keys turn it: the reader chose a
+    // line, so the next arrow steps through its moves, until the pointer comes back to the page)
+    overPage = false;
   });
   $("tree").addEventListener("click", (e) => {
     const t = e.target.closest(".mv");
