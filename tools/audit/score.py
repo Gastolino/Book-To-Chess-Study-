@@ -513,7 +513,8 @@ def named_piece(raw, san, glyphs):
     if not sq:
         return None
     pre = text[:sq[-1][0]].rstrip("x")
-    if pre in tuple("abcdefgh") and (san or "")[:2] == pre + "x":
+    if pre in tuple("abcdefgh"):
+        # a file letter may be a pawn's capture as well ("hxc4" prints bxc4)
         return None
     return glyphs.get(printed_junk(joined, len(pre))) if pre else None
 
@@ -524,9 +525,8 @@ PAWN_FORM = re.compile(r"[a-h](?:[x:][a-h])?[1-8]")
 def print_moves(raw, fen, glyphs=None, twins=False):
     """The legal moves in the position fen that the print raw may show: read
     literally (a pawn's form, "b4" or "exd5", shows a pawn's move; a piece
-    letter or a junk the glyph table names, that piece's), or, where no move
-    reads so and the book is scanned, read with OCR's twin slips as
-    agrees_here reads them."""
+    letter or a junk the glyph table names, that piece's) and, in a scanned
+    book, read with OCR's twin slips as agrees_here reads them."""
     import chess
     if not raw or not fen:
         return []
@@ -550,45 +550,47 @@ def print_moves(raw, fen, glyphs=None, twins=False):
     lm = long_move(text)
     if lm:
         lit = [m for m in lit if frm[m] in lm[0]]
-    if lit or not twins:
+    if not twins:
         return lit
+    # in a scanned book, the moves that OCR's slips may show as well
     cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m])]
     if shows_check(text):
         cands = [m for m in cands if m[-1:] in "+#"]
-    if cands:
-        return cands
-    return [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], wide=True) and borne_out(text, m)]
+    if not cands:
+        cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], wide=True)
+                 and borne_out(text, m)]
+    return lit + [m for m in cands if m not in lit]
 
 
 LEGIBLE = re.compile(r"(?:[KQRBN][a-h1-8]?|[a-h])?[x:]?[a-h][1-8](?:=?[QRBN])?|[0O]-[0O](?:-[0O])?")
+# OCR's print of a move: a figurine's junk (no number in it), a capture
+# mark, and a clean square at its end
+OCR_MOVE = re.compile(r"[^0-9]{0,5}?[x:]?[a-h][1-8]")
 
 
-def legible(raw, glyphs=None):
-    """The print is a move as a reader reads it: a piece letter or a junk
-    that the glyph table names, a square, and nothing else but the signs
-    after a move."""
+def legible(raw, typeset=True):
+    """The print shows its move plainly: in a typeset book, a piece letter, a
+    square and nothing else but the signs after a move; in a scanned one,
+    junk for a figurine and a square that ends it, OCR's slips of a square
+    ("cs", "fl") and long notation left out."""
     core = re.sub(r"[!?+#†‡ ]+$", "", _joined(_norm(raw)))
-    if LEGIBLE.fullmatch(core):
-        return True
-    sq = squares(core)
-    if not sq or sq[-1][0] + 2 != len(core) or not glyphs:
-        return False
-    pre = core[:sq[-1][0]].rstrip("x:")
-    return bool(pre) and glyphs.get(printed_junk(core, len(pre.replace("'", "")))) is not None \
-        and len(sq) == 1
+    if typeset:
+        return bool(LEGIBLE.fullmatch(core))
+    core = re.sub(r"t$", "", core)
+    return bool(OCR_MOVE.fullmatch(core)) and not long_move(core)
 
 
 def _placement(fen):
     return (fen or "").split(" ")[0]
 
 
-LABEL = re.compile(r"[a-z]?\d{0,3}")
+LABEL = re.compile(r"[A-Za-z]?\d{0,3}")
 
 
 def page_brackets(doc_page):
     """The lines of a page's text layer (their boxes, in the text's order) and
     its brackets: (line, x, char). A ")" after nothing but a label at the
-    head of its line ("b1)", "c31)", "a)") is a label's, no bracket."""
+    head of its line ("b1)", "c31)", "a)", "B)") is a label's, no bracket."""
     lines, marks = [], []
     d = doc_page.get_text("rawdict")
     for bl in d["blocks"]:
@@ -738,19 +740,23 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
 
     bad = {}        # node -> (reason, node where it begins), for the node alone
 
-    # moves after a doubtful move whose print shows another legal move: they
-    # stand on another board than the book's, until the boards meet again
+    # moves after a doubtful move whose legible print shows another legal
+    # move: they stand on another board than the book's, until the boards
+    # meet again. A failed move that the program passed over (no move made)
+    # leaves the board as it was, and may be no move of the line at all.
     for nid, n in nodes.items():
         st = n.get("status")
         if st not in ("guessed", "ambiguous", "failed") or not n.get("raw") or not n.get("children"):
             continue
         made = n.get("san") if st != "failed" else n.get("assumed")
-        if made and fits_san(nid, made):
+        if not made or fits_san(nid, made) or not legible(n["raw"], typeset):
             continue
         p = n.get("parent")
         fen = nodes[p].get("fen") if p in nodes else None
+        if not fen:
+            continue
         shown = print_moves(n["raw"], fen, glyphs, twins)
-        if not shown and legible(n["raw"], glyphs):
+        if not shown and typeset:
             # the book's move cannot be made on the program's board
             for g in n.get("children", []):
                 _mark_all(nodes, g, ("board", nid), bad)
@@ -857,6 +863,38 @@ def board_squares(fen):
             for sq in chess.SQUARES}
 
 
+def same_men(fen1, fen2):
+    """The two boards hold the same men: a diagram of the same game a move
+    on; another problem's diagram holds other men."""
+    def men(fen):
+        return sorted(c for c in (fen or "").split(" ")[0] if c.isalpha())
+    return men(fen1) == men(fen2)
+
+
+def reached(fen, apart, plies=2):
+    """A board that some legal moves from fen (up to plies of them) make has
+    no square apart from the diagram's (a diagram may show the position a
+    move or two on, after moves the text gives in words or the program
+    did not mark)."""
+    import chess
+    try:
+        start = chess.Board(fen)
+    except (ValueError, TypeError):
+        return False
+    level = [start]
+    for _ in range(plies):
+        nxt = []
+        for b in level:
+            for mv in b.legal_moves:
+                b2 = b.copy(stack=False)
+                b2.push(mv)
+                if apart(b2.fen()) == 0:
+                    return True
+                nxt.append(b2)
+        level = nxt
+    return False
+
+
 def diagram_contradictions(book, of_node, pos):
     """{node: (the diagram, the nodes of its run)} for the moves printed right
     before a diagram whose clear squares contradict their board (see
@@ -873,17 +911,19 @@ def diagram_contradictions(book, of_node, pos):
                 continue
             x0, y0, x1, y1 = d["rect"]
             above = [m for m in pg["marks"] if m["bbox"][3] <= y0 + 2]
-            # a column beside the diagram: the move must stand in the diagram's column
-            if any(m["bbox"][2] < x0 - 10 and m["bbox"][1] < y1 and m["bbox"][3] > y0 for m in pg["marks"]) \
-                    or any(m["bbox"][0] > x1 + 10 and m["bbox"][1] < y1 and m["bbox"][3] > y0
-                           for m in pg["marks"]):
-                above = [m for m in above if x0 - 10 <= (m["bbox"][0] + m["bbox"][2]) / 2 <= x1 + 10]
+            # a diagram in one half of the page stands in a column: the move
+            # must stand in that half
+            half = (pg.get("width") or 0) / 2
+            if half and (x1 < half or x0 > half):
+                left = x1 < half
+                above = [m for m in above if ((m["bbox"][0] + m["bbox"][2]) / 2 < half) == left]
             if not above:
                 continue
             m = above[-1]
             nid = m.get("node")
             n = nodes.get(nid)
-            if m["status"] != "ok" or not n or not n.get("fen"):
+            if m["status"] != "ok" or not n or not n.get("fen") or "#" in (n.get("san") or ""):
+                # (after a mate, a diagram shows another position)
                 continue
 
             def apart(fen):
@@ -891,7 +931,8 @@ def diagram_contradictions(book, of_node, pos):
                 return None if sq is None else sum(1 for s, p in clear.items() if sq[s] != p)
 
             diff = apart(n["fen"])
-            if diff is None or diff == 0 or diff > DIAGRAM_NEAR:
+            if diff is None or diff == 0 or diff > DIAGRAM_NEAR or not same_men(n["fen"], d["fen"]) \
+                    or reached(n["fen"], apart):
                 continue
             # (a diagram may show a position some moves on, as the next page gives it)
             near = {pg["page"] + k for k in (-1, 0, 1, 2)}
