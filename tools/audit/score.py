@@ -474,10 +474,471 @@ def agrees_here(raw, san, fen, glyphs=None):
             and borne_out(text, m)] == [san]
 
 
-def score(book, twins=False, counts=None):
+# ---------------------------------------------------------------------------
+# The path the print gives a move (MISPLACED)
+#
+# A move whose own print agrees can still stand where the book does not put
+# it: hung from a move of another note, after a move printed later, on a
+# board that the print contradicts. Such a move is MISPLACED: it is shown
+# green, it is not READ, and it is no move against its own print (WRONG).
+# The check reads the print only: the order of the printed moves, the
+# brackets around them, their capture marks and figurines, the moves the
+# prints of doubtful moves show, and the diagrams' squares that the board
+# reader saw clearly. Each reason below holds for the move and every move
+# after it in its line.
+
+REASONS = {
+    "order": "hung from a move the print does not put before it",
+    "bracket": "hung from a move inside brackets that close before it",
+    "capture": "shown as a capture where the print shows none",
+    "piece": "shown as another piece than the print's figurine",
+    "board": "after a doubtful move whose print shows another move",
+    "diagram": "on a board that the diagram printed after it contradicts",
+}
+
+
+def piece_of(san):
+    return san[:1] if san and san[:1] in "KQRBN" else "P"
+
+
+def named_piece(raw, san, glyphs):
+    """The piece that the figurine's junk before the print's square names in
+    the book's glyph table, where san is no pawn's capture from a file letter
+    that is that junk; None where the table names none."""
+    if not glyphs or not raw:
+        return None
+    joined = _joined(_norm(raw))
+    text = joined.replace("'", "")
+    sq = squares(text)
+    if not sq:
+        return None
+    pre = text[:sq[-1][0]].rstrip("x")
+    if pre in tuple("abcdefgh") and (san or "")[:2] == pre + "x":
+        return None
+    return glyphs.get(printed_junk(joined, len(pre))) if pre else None
+
+
+PAWN_FORM = re.compile(r"[a-h](?:[x:][a-h])?[1-8]")
+
+
+def print_moves(raw, fen, glyphs=None, twins=False):
+    """The legal moves in the position fen that the print raw may show: read
+    literally (a pawn's form, "b4" or "exd5", shows a pawn's move; a piece
+    letter or a junk the glyph table names, that piece's), or, where no move
+    reads so and the book is scanned, read with OCR's twin slips as
+    agrees_here reads them."""
+    import chess
+    if not raw or not fen:
+        return []
+    try:
+        board = chess.Board(fen if len(fen.split()) > 4 else fen + " - 0 1")
+        moves = list(board.legal_moves)
+        legal = [board.san(m) for m in moves]
+    except ValueError:
+        return []
+    frm = {m: chess.square_name(mv.from_square) for m, mv in zip(legal, moves)}
+    lig = ligature_move(raw, glyphs)
+    if lig is not None:
+        return [m for m in legal if "x" not in m and piece_of(m) == lig[0]
+                and SQ.findall(m.split("=")[0])[-1:] == [lig[1]]]
+    core = re.sub(r"[!?+#t†‡ ]+$", "", _joined(_norm(raw)))
+    lit = [m for m in legal if agrees(raw, m, glyphs)]
+    if PAWN_FORM.fullmatch(core):
+        lit = [m for m in lit if piece_of(m) == "P"]
+    lit = [m for m in lit if named_piece(raw, m, glyphs) in (None, piece_of(m))]
+    text = _joined(_norm(raw)).replace("'", "")
+    lm = long_move(text)
+    if lm:
+        lit = [m for m in lit if frm[m] in lm[0]]
+    if lit or not twins:
+        return lit
+    cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m])]
+    if shows_check(text):
+        cands = [m for m in cands if m[-1:] in "+#"]
+    if cands:
+        return cands
+    return [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], wide=True) and borne_out(text, m)]
+
+
+LEGIBLE = re.compile(r"(?:[KQRBN][a-h1-8]?|[a-h])?[x:]?[a-h][1-8](?:=?[QRBN])?|[0O]-[0O](?:-[0O])?")
+
+
+def legible(raw, glyphs=None):
+    """The print is a move as a reader reads it: a piece letter or a junk
+    that the glyph table names, a square, and nothing else but the signs
+    after a move."""
+    core = re.sub(r"[!?+#†‡ ]+$", "", _joined(_norm(raw)))
+    if LEGIBLE.fullmatch(core):
+        return True
+    sq = squares(core)
+    if not sq or sq[-1][0] + 2 != len(core) or not glyphs:
+        return False
+    pre = core[:sq[-1][0]].rstrip("x:")
+    return bool(pre) and glyphs.get(printed_junk(core, len(pre.replace("'", "")))) is not None \
+        and len(sq) == 1
+
+
+def _placement(fen):
+    return (fen or "").split(" ")[0]
+
+
+LABEL = re.compile(r"[a-z]?\d{0,3}")
+
+
+def page_brackets(doc_page):
+    """The lines of a page's text layer (their boxes, in the text's order) and
+    its brackets: (line, x, char). A ")" after nothing but a label at the
+    head of its line ("b1)", "c31)", "a)") is a label's, no bracket."""
+    lines, marks = [], []
+    d = doc_page.get_text("rawdict")
+    for bl in d["blocks"]:
+        for ln in bl.get("lines", []):
+            chars = [c for sp in ln["spans"] for c in sp["chars"]]
+            if not chars:
+                continue
+            i = len(lines)
+            lines.append([round(v, 1) for v in ln["bbox"]])
+            text = "".join(c["c"] for c in chars)
+            for j, c in enumerate(chars):
+                if c["c"] in "()[]":
+                    if c["c"] in ")]" and LABEL.fullmatch(text[:j].strip()) and text[:j].strip():
+                        continue
+                    x = (c["bbox"][0] + c["bbox"][2]) / 2
+                    marks.append((i, round(x, 1), c["c"]))
+    return {"lines": lines, "brackets": marks}
+
+
+def book_brackets(name):
+    """page_brackets of every page of the book, kept beside the readings
+    (output/audit/layout/<book>.json): the print does not change with the
+    code."""
+    import os
+    base = Path(os.environ.get("AUDIT_CACHE", books.MAIN / "output" / "audit")) / "layout"
+    base.mkdir(parents=True, exist_ok=True)
+    p = base / f"{name}.json"
+    src = books.laid_out(name)
+    stamp = f"{src.stat().st_size}:{int(src.stat().st_mtime)}"
+    if p.exists():
+        try:
+            d = json.loads(p.read_text())
+            if d.get("stamp") == stamp:
+                return {int(k): v for k, v in d["pages"].items()}
+        except Exception:
+            pass
+    import pymupdf
+    doc = pymupdf.open(src)
+    pages = {i + 1: page_brackets(pg) for i, pg in enumerate(doc)}
+    p.write_text(json.dumps({"stamp": stamp, "pages": pages}))
+    return pages
+
+
+def bracket_depths(book, brackets):
+    """{mark key: the brackets open around it on its page}, each bracket as
+    (page, its number on the page). A page's brackets are counted from its
+    head: a bracket open across a page break is not seen."""
+    out = {}
+    for pg in book["pages"]:
+        lay = (brackets or {}).get(pg["page"])
+        if not lay:
+            continue
+        lines = lay["lines"]
+        events = []
+        for li, x, ch in lay["brackets"]:
+            events.append(((li, x), 0, ch))
+        for m in pg["marks"]:
+            x0, y0, x1, y1 = m["bbox"]
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            li = next((i for i, (a, b, c, d) in enumerate(lines)
+                       if b - 1 <= cy <= d + 1 and a - 2 <= cx <= c + 2), None)
+            if li is not None:
+                events.append(((li, cx), 1, m["key"]))
+        events.sort(key=lambda e: e[0])
+        stack, n = [], 0
+        for _, kind, what in events:
+            if kind == 1:
+                out[what] = tuple(b for b, _ in stack)
+            elif what in "([":
+                n += 1
+                stack.append(((pg["page"], n), what))
+            else:
+                # a closing bracket closes the last one of its kind, and any
+                # left open inside it; one with none of its kind open is no bracket
+                want = "(" if what == ")" else "["
+                if any(ch == want for _, ch in stack):
+                    while stack and stack.pop()[1] != want:
+                        pass
+    return out
+
+
+def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets=None):
+    """The marks whose path the print contradicts: {mark key: (reason,
+    node where it begins)}. fits_san(node id, san) tells whether the print
+    of the node shows the move san (the score's own reading of a print)."""
+    import chess
+    nodes = book["nodes"]
+    pos, of_node = {}, {}
+    for pg in book["pages"]:
+        for i, m in enumerate(pg["marks"]):
+            pos[m["key"]] = (pg["page"], i)
+            if m.get("node") in nodes:
+                of_node.setdefault(m["node"], []).append(m["key"])
+    depth = bracket_depths(book, brackets) if brackets else {}
+
+    def printed_parent(nid):
+        p = nodes[nid].get("parent")
+        while p in nodes and not of_node.get(p):
+            p = nodes[p].get("parent")
+        return p if p in nodes else None
+
+    mark_why = {}
+
+    def mark_edge(key, nid):
+        """why the mark key of node nid stands where the print does not put
+        it, or None. Only a mark of the parent that stands where the print
+        puts it witnesses the parent's place."""
+        p = printed_parent(nid)
+        if p is None or key not in pos:
+            return None
+        here = pos[key]
+        before = [k for k in of_node[p] if pos[k] < here and mark_why.get(k) is None]
+        if not before:
+            return "order"
+        if any(pos[k][0] < here[0] for k in before):
+            return None
+        if key not in depth:
+            return None
+        known = [k for k in before if k in depth]
+        if not known or any(set(depth[k]) <= set(depth[key]) for k in known):
+            return None
+        return "bracket"
+
+    node_of = {k: nid for nid, keys in of_node.items() for k in keys}
+    for key in sorted(node_of, key=pos.get):
+        mark_why[key] = mark_edge(key, node_of[key])
+
+    def node_edge(nid):
+        n = nodes[nid]
+        keys = of_node.get(nid)
+        if not keys:
+            return None
+        whys = [mark_why[k] for k in keys]
+        why = None if any(w is None for w in whys) else whys[0]
+        if why is None and n.get("san") and n.get("raw"):
+            raw, san = n["raw"], n["san"]
+            core = re.sub(r"[!?+#t†‡ ]+$", "", _joined(_norm(raw)))
+            if typeset and "x" in san and not re.search(r"[x:×]", raw):
+                why = "capture"
+            elif typeset and PAWN_FORM.fullmatch(core) and piece_of(san) != "P":
+                why = "piece"
+            elif twins and fits_san(nid, san):
+                named = named_piece(raw, san, glyphs)
+                if named and named != piece_of(san):
+                    why = "piece"
+        return why
+
+    bad = {}        # node -> (reason, node where it begins), for the node alone
+
+    # moves after a doubtful move whose print shows another legal move: they
+    # stand on another board than the book's, until the boards meet again
+    for nid, n in nodes.items():
+        st = n.get("status")
+        if st not in ("guessed", "ambiguous", "failed") or not n.get("raw") or not n.get("children"):
+            continue
+        made = n.get("san") if st != "failed" else n.get("assumed")
+        if made and fits_san(nid, made):
+            continue
+        p = n.get("parent")
+        fen = nodes[p].get("fen") if p in nodes else None
+        shown = print_moves(n["raw"], fen, glyphs, twins)
+        if not shown and legible(n["raw"], glyphs):
+            # the book's move cannot be made on the program's board
+            for g in n.get("children", []):
+                _mark_all(nodes, g, ("board", nid), bad)
+            continue
+        if len(shown) != 1 or shown[0] == made:
+            continue
+        board = chess.Board(fen if len(fen.split()) > 4 else fen + " - 0 1")
+        board.push_san(shown[0])
+        todo = [(c, board) for c in n.get("children", [])]
+        while todo:
+            c, b0 = todo.pop()
+            cn = nodes.get(c)
+            if not cn:
+                continue
+            b1 = None
+            if cn.get("san"):
+                try:
+                    b1 = b0.copy()
+                    b1.push_san(cn["san"])
+                except ValueError:
+                    b1 = None
+            if b1 is not None and b1.board_fen() == _placement(cn.get("fen")):
+                continue
+            bad.setdefault(c, ("board", nid))
+            for g in cn.get("children", []):
+                if b1 is None:
+                    _mark_all(nodes, g, ("board", nid), bad)
+                else:
+                    todo.append((g, b1))
+
+    # a diagram printed right after a move shows the board after it: where
+    # the squares the board reader saw clearly contradict the move's board,
+    # and no move printed on the page or the one before has the diagram's
+    # board, the move stands on another board than the book's, and so do the
+    # moves of its run (back to where the line joins it) and all after it
+    for nid, why in diagram_contradictions(book, of_node, pos).items():
+        for x in why[1]:
+            bad.setdefault(x, ("diagram", nid))
+        for g in nodes[nid].get("children", []):
+            _mark_all(nodes, g, ("diagram", nid), bad)
+
+    memo = {}
+
+    def node_state(nid):
+        """(reason, node) where the path to nid leaves the print, or None"""
+        if nid in memo:
+            return memo[nid]
+        chain, cur = [], nid
+        while cur is not None and cur in nodes and cur not in memo:
+            chain.append(cur)
+            cur = nodes[cur].get("parent")
+        st = memo.get(cur)
+        for x in reversed(chain):
+            if st is None:
+                e = node_edge(x)
+                if e:
+                    st = (e, x)
+            memo[x] = st
+        return memo.get(nid)
+
+    out = {}
+    for pg in book["pages"]:
+        for m in pg["marks"]:
+            nid = m.get("node")
+            if m["status"] != "ok" or nid not in nodes:
+                continue
+            st = node_state(nid) or bad.get(nid)
+            if st is None and mark_why.get(m["key"]):
+                st = (mark_why[m["key"]], nid)
+            if st:
+                out[m["key"]] = st
+    return out
+
+
+DIAGRAM_NEAR = 6       # at most this many clear squares apart: the same game's board
+
+
+def clear_squares(d):
+    """{square: piece letter or ''} of the squares that the board reader of
+    the diagram d saw clearly."""
+    import chess
+    try:
+        board = chess.Board(d["fen"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    doubt = set((d.get("reading") or {}).get("doubtful") or [])
+    out = {}
+    for sq in chess.SQUARES:
+        name = chess.square_name(sq)
+        if name in doubt:
+            continue
+        p = board.piece_at(sq)
+        out[name] = p.symbol() if p else ""
+    return out
+
+
+def board_squares(fen):
+    import chess
+    try:
+        board = chess.Board(fen)
+    except (ValueError, TypeError):
+        return None
+    return {chess.square_name(sq): (board.piece_at(sq).symbol() if board.piece_at(sq) else "")
+            for sq in chess.SQUARES}
+
+
+def diagram_contradictions(book, of_node, pos):
+    """{node: (the diagram, the nodes of its run)} for the moves printed right
+    before a diagram whose clear squares contradict their board (see
+    path_check)."""
+    nodes = book["nodes"]
+    out = {}
+    by_page = {pg["page"]: pg for pg in book["pages"]}
+    for pg in book["pages"]:
+        for d in pg.get("diagrams") or []:
+            if d.get("kind") != "board" or not d.get("fen") or not d.get("selected", True):
+                continue
+            clear = clear_squares(d)
+            if not clear:
+                continue
+            x0, y0, x1, y1 = d["rect"]
+            above = [m for m in pg["marks"] if m["bbox"][3] <= y0 + 2]
+            # a column beside the diagram: the move must stand in the diagram's column
+            if any(m["bbox"][2] < x0 - 10 and m["bbox"][1] < y1 and m["bbox"][3] > y0 for m in pg["marks"]) \
+                    or any(m["bbox"][0] > x1 + 10 and m["bbox"][1] < y1 and m["bbox"][3] > y0
+                           for m in pg["marks"]):
+                above = [m for m in above if x0 - 10 <= (m["bbox"][0] + m["bbox"][2]) / 2 <= x1 + 10]
+            if not above:
+                continue
+            m = above[-1]
+            nid = m.get("node")
+            n = nodes.get(nid)
+            if m["status"] != "ok" or not n or not n.get("fen"):
+                continue
+
+            def apart(fen):
+                sq = board_squares(fen)
+                return None if sq is None else sum(1 for s, p in clear.items() if sq[s] != p)
+
+            diff = apart(n["fen"])
+            if diff is None or diff == 0 or diff > DIAGRAM_NEAR:
+                continue
+            # (a diagram may show a position some moves on, as the next page gives it)
+            near = {pg["page"] + k for k in (-1, 0, 1, 2)}
+            others = {x for p in near if p in by_page for mm in by_page[p]["marks"]
+                      if (x := mm.get("node")) in nodes and x != nid}
+            if any(apart(nodes[x].get("fen")) == 0 for x in others):
+                continue
+            # the run: back to where the line joins it, every move green
+            run, cur = [nid], nid
+            while True:
+                p = nodes[cur].get("parent")
+                keys, pkeys = of_node.get(cur, []), of_node.get(p, []) if p in nodes else []
+                if not pkeys or not keys:
+                    break
+                here = pos[keys[0]]
+                if not any(pos[k][0] == here[0] and pos[k][1] == here[1] - 1 for k in pkeys):
+                    break
+                run.append(p)
+                cur = p
+            if all(nodes[x].get("status") == "ok" for x in run):
+                out[nid] = (d["id"], run)
+    return out
+
+
+def _mark_all(nodes, nid, why, bad):
+    todo = [nid]
+    while todo:
+        x = todo.pop()
+        if x in nodes:
+            bad.setdefault(x, why)
+            todo.extend(nodes[x].get("children", []))
+
+
+def score(book, twins=False, counts=None, path=True, brackets=None, typeset=None, detail=None):
+    """The counts of a book's reading: TOKENS, READ, WRONG and, with the
+    path check (path=True), MISPLACED. brackets are the print's brackets
+    (book_brackets); typeset says that the text layer is the book's own, not
+    OCR's (its capture marks are legible), by default for the books that are
+    no scanned ones. detail, a dict, receives each mark's class: read, wrong,
+    misplaced (with its reason and the node where it begins), broken (a move
+    before it in its line is green against its print) or doubtful (a move
+    before it is doubtful and against its print)."""
     nodes = book["nodes"]
     good = {}
     glyphs = glyph_pieces(book, counts) if twins else {}
+    if typeset is None:
+        typeset = not twins
 
     def fen_before(nid):
         p = nodes[nid].get("parent")
@@ -488,6 +949,12 @@ def score(book, twins=False, counts=None):
         if not twins:
             return agrees(raw, n.get("san"))
         return agrees_here(raw, n.get("san"), fen_before(nid), glyphs)
+
+    def fits_san(nid, san):
+        raw = nodes[nid].get("raw")
+        if not twins:
+            return agrees(raw, san)
+        return agrees_here(raw, san, fen_before(nid), glyphs)
 
     def path_ok(nid):
         if nid in good:
@@ -504,7 +971,17 @@ def score(book, twins=False, counts=None):
             good[x] = ok
         return good[nid]
 
-    tokens = read = wrong = 0
+    def first_bad(nid):
+        cur, bad = nid, None
+        while cur is not None and cur in nodes:
+            n = nodes[cur]
+            if n.get("san") and n.get("raw") and not fits(cur, n["raw"]):
+                bad = cur
+            cur = n.get("parent")
+        return bad
+
+    placed = path_check(book, fits_san, glyphs, twins, typeset, brackets) if path else {}
+    tokens = read = wrong = misplaced = 0
     for pg in book["pages"]:
         for m in pg["marks"]:
             raw = m.get("raw") or ""
@@ -515,13 +992,33 @@ def score(book, twins=False, counts=None):
             n = nodes.get(m.get("node")) if m.get("node") else None
             if m["status"] != "ok" or not n:
                 continue
-            if fits(m["node"], raw):
-                if path_ok(m["node"]):
-                    read += 1
-            else:
+            if not fits(m["node"], raw):
                 wrong += 1
-    return {"tokens": tokens, "read": read, "wrong": wrong,
-            "rate": round(100.0 * read / tokens, 1) if tokens else 100.0}
+                cls = ("wrong",)
+            elif m["key"] in placed:
+                misplaced += 1
+                cls = ("misplaced",) + placed[m["key"]]
+            elif path_ok(m["node"]):
+                read += 1
+                cls = ("read",)
+            else:
+                fb = first_bad(m["node"])
+                cls = ("broken" if nodes[fb].get("status") == "ok" else "doubtful", fb)
+            if detail is not None:
+                detail[m["key"]] = cls
+    out = {"tokens": tokens, "read": read, "wrong": wrong,
+           "rate": round(100.0 * read / tokens, 1) if tokens else 100.0}
+    if path:
+        out["misplaced"] = misplaced
+    return out
+
+
+def score_book(name, code, path=True):
+    """score() of the cached reading of the book by the code."""
+    twins = name in TWIN_BOOKS
+    return score(books.load(name, code=code), twins=twins,
+                 counts=glyph_counts(name, code) if twins else None,
+                 path=path, brackets=book_brackets(name) if path else None)
 
 
 def main():
@@ -529,31 +1026,42 @@ def main():
     ap.add_argument("codes", nargs="*")
     ap.add_argument("--books", default=None)
     ap.add_argument("--json", type=Path, default=None)
+    ap.add_argument("--no-path", action="store_true",
+                    help="the counts without the path check (no MISPLACED), as before it")
     a = ap.parse_args()
+    path = not a.no_path
     codes = a.codes or [books.code_digest()]
     names = a.books.split(",") if a.books else list(books.BOOKS)
     out = {}
-    print(f"{'book':<11}" + "".join(f"{c:>26}" for c in codes))
-    tot = {c: [0, 0, 0] for c in codes}
+    w = 40 if path else 26
+    print(f"{'book':<11}" + "".join(f"{c:>{w}}" for c in codes))
+    tot = {c: [0, 0, 0, 0] for c in codes}
+
+    def cell(rate, r, t, wr, mis):
+        s = f"{rate:>9}% ({r}/{t}, {wr} wrong"
+        s += f", {mis} misplaced)" if path else ")"
+        return s.rjust(w)
+
     for name in names:
         row = f"{name:<11}"
         for c in codes:
             if not (books.cache_dir(c) / f"{name}.json").exists():
-                row += f"{'-':>26}"
+                row += f"{'-':>{w}}"
                 continue
-            twins = name in TWIN_BOOKS
-            s = score(books.load(name, code=c), twins=twins,
-                      counts=glyph_counts(name, c) if twins else None)
+            s = score_book(name, c, path)
             out.setdefault(c, {})[name] = s
             tot[c][0] += s["tokens"]; tot[c][1] += s["read"]; tot[c][2] += s["wrong"]
-            row += f"{s['rate']:>9}% ({s['read']}/{s['tokens']}, {s['wrong']} wrong)".rjust(26)
+            tot[c][3] += s.get("misplaced", 0)
+            row += cell(s["rate"], s["read"], s["tokens"], s["wrong"], s.get("misplaced"))
         print(row)
     row = f"{'ALL':<11}"
     for c in codes:
-        t, r, w = tot[c]
-        row += (f"{round(100.0 * r / t, 1) if t else 0:>9}% ({r}/{t}, {w} wrong)").rjust(26)
-        out.setdefault(c, {})["ALL"] = {"tokens": t, "read": r, "wrong": w,
-                                        "rate": round(100.0 * r / t, 1) if t else 0}
+        t, r, wr, mis = tot[c]
+        rate = round(100.0 * r / t, 1) if t else 0
+        row += cell(rate, r, t, wr, mis)
+        out.setdefault(c, {})["ALL"] = {"tokens": t, "read": r, "wrong": wr, "rate": rate}
+        if path:
+            out[c]["ALL"]["misplaced"] = mis
     print(row)
     if a.json:
         a.json.write_text(json.dumps(out, indent=1))
