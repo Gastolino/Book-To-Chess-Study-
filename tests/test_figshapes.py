@@ -140,6 +140,20 @@ def test_legal_play_overrules_a_wrong_shape():
     assert d.san == "Qd2"
 
 
+def test_a_move_its_sure_figurine_contradicts_is_a_guess():
+    # The picture names the knight surely, and only the queen reaches d2: the
+    # move legal play chose is not the move printed (a line gone wrong, kia
+    # p216 "25 Na3" read as Ba3), so it is a guess wherever it stands
+    # (Decoded.lone_slip). A doubtful picture leaves it as it was.
+    board = chess.Board("4k3/8/8/8/8/8/8/3Q1K2 w - - 0 1")
+    d = decode(board, [_move("Wd2", ("N", 0.99))])[0]
+    assert d.san == "Qd2" and d.lone_slip
+    d = decode(board, [_move("Wd2", ("N", 0.5))])[0]
+    assert d.san == "Qd2" and not d.lone_slip
+    d = decode(board, [_move("Wd2", ("Q", 0.99))])[0]
+    assert d.san == "Qd2" and not d.lone_slip
+
+
 # ------------------------------------------------------------------ cutting and naming
 
 @pytest.fixture(scope="module")
