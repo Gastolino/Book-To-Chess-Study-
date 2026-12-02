@@ -1131,3 +1131,21 @@ def test_a_move_the_comment_prevents_is_no_reply(tmp_path):
     assert not [n for n in nodes.values() if n["san"] == "Ne4"]
     assert not [m for p in book["pages"] for m in p["marks"]
                 if m["raw"] == "Ne4" and m["status"] == "ok"]
+
+
+def test_a_note_run_read_only_as_a_guess_is_not_hung_under_a_later_game_move(tmp_path):
+    """"A slow plan such as 8.Rc1 c6 9.Qc2 Qe7 10.h3", printed before the
+    game's 7...Nbd7: the run reads after that move only by taking OCR's
+    "Qe7" for Qc7 (the bishop stands on e7), a guess. A note printed before
+    a move of the game is no variation of that move unless it reads there as
+    printed, so the run stays unplaced, for the reader to place."""
+    b = _bare_book(["A slow plan such as 8.Rc1 c6 9.Qc2 Qe7 10.h3 is no threat.",
+                    "Black is fine."])
+    b.doc.set_metadata({"producer": "ABBYY FineReader 11"})
+    book = _build(tmp_path, b)
+    nodes = book["nodes"]
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+    nbd7 = _var(book, *QGD, "Bd3", "Nbd7")
+    assert [nodes[c]["san"] for c in nodes[nbd7]["children"]] == ["Qc2"]
+    assert [u["text"] for u in book["unattached"]] == ["8.Rc1 c6 9.Qc2 Qe7 10.h3"]
