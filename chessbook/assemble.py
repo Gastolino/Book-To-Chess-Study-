@@ -399,10 +399,13 @@ _CONNECT_WORDS = {"and", "then", "followed", "by", "or", "with", "of", "the", "a
                   "mate", "check", "mating"}
 # Words that make a move printed without a move number, after the prose that
 # follows a line's last move, an idea rather than the line's next move
-# ("Threat: Qxf7", "intending b5", "with Nd5 in mind"); see bare_move_before.
+# ("Threat: Qxf7", "intending b5", "with Nd5 in mind"), or a move that the
+# line keeps the other side from playing ("h6 to prevent Bh6", "stops
+# Ne5"); see bare_move_before.
 _BARE_CUE_RE = re.compile(
     r"\b(?:threat\w*|ideas?|plans?|planning|planned|intend\w*|intention\w*|in mind|"
-    r"prepar(?:es|ing|ed) to|wants? to|wanting to|aim\w*|hop(?:es|ing) for)\b", re.I)
+    r"prepar(?:es|ing|ed) to|wants? to|wanting to|aim\w*|hop(?:es|ing) for|"
+    r"prevent\w*|stop(?:s|ped|ping)?|halt(?:s|ed|ing)?|avoid\w*|against)\b", re.I)
 # Words that make a bare square after them the name of the square, not a
 # pawn's move ("a knight posted at e6", "the e5 pawn"); see bare_move_inside.
 _SQUARE_WORDS = {"at", "on", "to", "of", "from", "the", "a", "via", "onto", "into", "in", "over",
