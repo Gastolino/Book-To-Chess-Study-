@@ -1165,7 +1165,7 @@ def main():
     codes = a.codes or [books.code_digest()]
     names = a.books.split(",") if a.books else list(books.BOOKS)
     out = {}
-    w = 40 if path else 26
+    w = 48 if path else 26
     print(f"{'book':<11}" + "".join(f"{c:>{w}}" for c in codes))
     tot = {c: [0, 0, 0, 0] for c in codes}
 
