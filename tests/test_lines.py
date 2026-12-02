@@ -1099,3 +1099,21 @@ def test_a_move_read_as_printed_in_the_game_is_no_guess_after_an_older_variation
     assert len(marks) == 2 and all(m["status"] == "ok" and m["raw"] == "Qc2" for m in marks)
     assert not [n for n in nodes.values() if n["status"] in ("guessed", "ambiguous")]
     assert not book["unattached"]
+
+
+def test_a_note_run_that_fails_at_its_own_line_is_not_hung_under_a_later_game_move(tmp_path):
+    """"7.Nf3 c5 (the usual reply). 8.Rc1 c6 9.Qc2 Nbd7 10.h3 c5": the run
+    goes on with the note's variation, where two of its moves fail (a
+    misprint, or an older misreading of the note). After the game's
+    7...Nbd7, printed further on, only one fails; but a note printed before
+    a move of the game is no variation of that move unless it reads there
+    as printed, so the run is not hung under it."""
+    book = _build(tmp_path, _bare_book([
+        "Here 7.Nf3 c5 (the usual reply). 8.Rc1 c6 9.Qc2 Nbd7 10.h3 c5",
+        "with a tangle of pieces."]))
+    nodes = book["nodes"]
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+    nbd7 = _var(book, *QGD, "Bd3", "Nbd7")
+    assert [nodes[c]["san"] for c in nodes[nbd7]["children"]] == ["Qc2"]
+    assert not [n for n in nodes.values() if n["number"] == 8 and n["san"] == "Rc1"]

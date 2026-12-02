@@ -4623,6 +4623,12 @@ class _Builder:
                     if f[0] == 0 and all(d.status == "ok" for d in decs):
                         deep.append((f, parent, decs))
                     continue
+                if how == "main" and not all(d.status == "ok" for d in decs) and any(
+                        n == parent and s_ > run.start for s_, _, n in L.main_tok):
+                    # a move of the game printed further on than the note: the
+                    # run is a variation of it only where every move reads
+                    # there, not hung under it through a failed or guessed move
+                    continue
                 printed = all(d.status == "ok" and not d.cost for d in decs)
                 if f[0] == 0 and not printed and (older is not None or how == "resume"):
                     # an older variation that ends where the run begins, after
