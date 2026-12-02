@@ -571,6 +571,13 @@ def print_moves(raw, fen, glyphs=None, twins=False):
     if lm:
         lit = [m for m in lit if frm[m] in lm[0]]
     if not twins:
+        # a typeset print shows its capture mark and the file or rank that
+        # tells two pieces apart
+        if not re.search(r"[x:×]", core):
+            lit = [m for m in lit if "x" not in m]
+        dis = re.fullmatch(r"[KQRBN]([a-h1-8])[x:]?[a-h][1-8].*", core)
+        if dis:
+            lit = [m for m in lit if dis.group(1) in frm[m]]
         return lit
     # in a scanned book, the moves that OCR's slips may show as well
     cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m])]
@@ -726,7 +733,12 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         if p is None or key not in pos:
             return None
         here = pos[key]
-        before = [k for k in of_node[p] if pos[k] < here and mark_why.get(k) is None]
+        # (a mark of the parent printed right before the move witnesses it,
+        # though that mark comes before the parent's own parent: "b) 10 Qe2
+        # Qe7" printed before the game's own "9 e3 Bd6 10 Qe2")
+        before = [k for k in of_node[p] if pos[k] < here
+                  and (mark_why.get(k) is None
+                       or (mark_why.get(k) == "order" and pos[k] == (here[0], here[1] - 1)))]
         if not before:
             return "order"
         if any(pos[k][0] < here[0] for k in before):
@@ -739,8 +751,22 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         return "bracket"
 
     node_of = {k: nid for nid, keys in of_node.items() for k in keys}
-    for key in sorted(node_of, key=pos.get):
+    order = sorted(node_of, key=pos.get)
+    for key in order:
         mark_why[key] = mark_edge(key, node_of[key])
+    # a second print of a move that its line prints in its place as well,
+    # straight after a move of the same line that it follows by a move or
+    # two (prose that names one side's moves: "the moves 10 Nc4 and 11 Ne3")
+    by_place = {pos[k]: k for k in order}
+    for key in order:
+        nid = node_of[key]
+        if not mark_why[key] or not any(mark_why[k] is None for k in of_node[nid] if k != key):
+            continue
+        prev = by_place.get((pos[key][0], pos[key][1] - 1))
+        p = nodes[nid].get("parent")
+        up = {p, nodes[p].get("parent") if p in nodes else None} - {None}
+        if prev and node_of.get(prev) in up:
+            mark_why[key] = None
 
     def node_edge(nid):
         n = nodes[nid]
@@ -802,11 +828,13 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
             cn = nodes.get(c)
             if not cn:
                 continue
-            b1 = None
-            if cn.get("san"):
+            # the move the program made there (a failed move: the one it
+            # assumed, or none where it passed over the print)
+            made_here = cn.get("san") or cn.get("assumed")
+            b1 = b0.copy()
+            if made_here:
                 try:
-                    b1 = b0.copy()
-                    b1.push_san(cn["san"])
+                    b1.push_san(made_here)
                 except ValueError:
                     b1 = None
             if b1 is not None and b1.board_fen() == _placement(cn.get("fen")):
