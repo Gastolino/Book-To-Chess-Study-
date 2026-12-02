@@ -1117,3 +1117,17 @@ def test_a_note_run_that_fails_at_its_own_line_is_not_hung_under_a_later_game_mo
     nbd7 = _var(book, *QGD, "Bd3", "Nbd7")
     assert [nodes[c]["san"] for c in nodes[nbd7]["children"]] == ["Qc2"]
     assert not [n for n in nodes.values() if n["number"] == 8 and n["san"] == "Rc1"]
+
+
+def test_a_move_the_comment_prevents_is_no_reply(tmp_path):
+    """"7.Qc2 lets Black toss in h6 to prevent Ne4 and then 8.Bh4": Ne4 is
+    the move that Black's reply keeps White from playing, though a black
+    knight could go there and the run would read after it; the reply itself
+    ("in h6") reads as the name of a square, so the run finds no reply."""
+    book = _build(tmp_path, _bare_book([
+        "Instead 7.Qc2 lets Black toss in h6 to prevent Ne4 and then",
+        "8.Bh4 Nbd7 9.Bd3 c5 with a fine game."]))
+    nodes = book["nodes"]
+    assert not [n for n in nodes.values() if n["san"] == "Ne4"]
+    assert not [m for p in book["pages"] for m in p["marks"]
+                if m["raw"] == "Ne4" and m["status"] == "ok"]
