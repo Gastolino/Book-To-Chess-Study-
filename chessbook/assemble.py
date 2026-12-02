@@ -4631,13 +4631,14 @@ class _Builder:
                         deep.append((f, parent, decs))
                     continue
                 if how == "main" and not self.learning and any(
-                        d.status == "failed" for d in decs) and any(
+                        d.status in ("failed", "guessed", "ambiguous") or d.lone_slip
+                        for d in decs) and any(
                         n == parent and s_ > run.start for s_, _, n in L.main_tok):
                     # a move of the game printed further on than the note: the
                     # run is no variation of it where a move of it fails there
-                    # (once the glyphs are learnt: in a pass that learns them, a
-                    # move may fail for want of the table, and the run teaches
-                    # what it reads)
+                    # or reads only as a guess (once the glyphs are learnt: in a
+                    # pass that learns them, a move may fail for want of the
+                    # table, and the run teaches what it reads)
                     continue
                 printed = all(d.status == "ok" and not d.cost for d in decs)
                 if f[0] == 0 and not printed and (older is not None or how == "resume"):
