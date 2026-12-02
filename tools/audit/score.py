@@ -501,6 +501,26 @@ def piece_of(san):
     return san[:1] if san and san[:1] in "KQRBN" else "P"
 
 
+def printed_figurine(raw):
+    """The figurine's junk before the print's last square, as the book prints
+    it; None where the print shows no square or a file letter stands there (a
+    file letter may be a pawn's capture as well: "hxc4" prints bxc4)."""
+    if not raw:
+        return None
+    joined = _joined(_norm(raw))
+    text = joined.replace("'", "")
+    sq = squares(text)
+    if not sq:
+        return None
+    pre = text[:sq[-1][0]].rstrip("x")
+    if not pre or pre in tuple("abcdefgh"):
+        return None
+    return printed_junk(joined, len(pre))
+
+
+SURE_JUNK = 50     # uses of a junk, none of them for the piece read, that make it sure
+
+
 def named_piece(raw, san, glyphs):
     """The piece that the figurine's junk before the print's square names in
     the book's glyph table, where san is no pawn's capture from a file letter
@@ -645,8 +665,7 @@ def bracket_depths(book, brackets):
             continue
         lines = lay["lines"]
         events = []
-        for li, x, ch in lay["brackets"]:
-            events.append(((li, x), 0, ch))
+        inside = {}
         for m in pg["marks"]:
             x0, y0, x1, y1 = m["bbox"]
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -654,6 +673,11 @@ def bracket_depths(book, brackets):
                        if b - 1 <= cy <= d + 1 and a - 2 <= cx <= c + 2), None)
             if li is not None:
                 events.append(((li, cx), 1, m["key"]))
+                inside.setdefault(li, []).append((x0, x1))
+        for li, x, ch in lay["brackets"]:
+            # a bracket inside a move's print is OCR's junk for a figurine ("lt)b4")
+            if not any(a - 0.5 <= x <= b + 0.5 for a, b in inside.get(li, ())):
+                events.append(((li, x), 0, ch))
         events.sort(key=lambda e: e[0])
         stack, n = [], 0
         for _, kind, what in events:
@@ -672,7 +696,7 @@ def bracket_depths(book, brackets):
     return out
 
 
-def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets=None):
+def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets=None, counts=None):
     """The marks whose path the print contradicts: {mark key: (reason,
     node where it begins)}. fits_san(node id, san) tells whether the print
     of the node shows the move san (the score's own reading of a print)."""
@@ -732,9 +756,13 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
                 why = "capture"
             elif typeset and PAWN_FORM.fullmatch(core) and piece_of(san) != "P":
                 why = "piece"
-            elif twins and fits_san(nid, san):
-                named = named_piece(raw, san, glyphs)
-                if named and named != piece_of(san):
+            elif twins and counts and fits_san(nid, san):
+                # a junk that the book prints for one piece only, many times
+                # over and never for this one (a junk may stand for several
+                # pieces in several fonts: Planning's "lb" prints a knight
+                # and, in bold, a rook)
+                c = counts.get(printed_figurine(raw)) or {}
+                if sum(c.values()) >= SURE_JUNK and not c.get(piece_of(san)):
                     why = "piece"
         return why
 
@@ -750,6 +778,9 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
             continue
         made = n.get("san") if st != "failed" else n.get("assumed")
         if not made or fits_san(nid, made) or not legible(n["raw"], typeset):
+            continue
+        if twins and twin_agrees(n["raw"], made, glyphs, wide=True):
+            # a slip of OCR may show the program's move ("b4" prints h4)
             continue
         p = n.get("parent")
         fen = nodes[p].get("fen") if p in nodes else None
@@ -1021,7 +1052,7 @@ def score(book, twins=False, counts=None, path=True, brackets=None, typeset=None
             cur = n.get("parent")
         return bad
 
-    placed = path_check(book, fits_san, glyphs, twins, typeset, brackets) if path else {}
+    placed = path_check(book, fits_san, glyphs, twins, typeset, brackets, counts) if path else {}
     tokens = read = wrong = misplaced = 0
     for pg in book["pages"]:
         for m in pg["marks"]:
