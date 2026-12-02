@@ -1428,6 +1428,9 @@ class _Builder:
         self.diagram_fens = diagram_fens or {}
         self.readings = readings or {}      # Stage 3's readings (doubtful squares, captions)
         self.checked = {}                   # diagram id -> node whose position it shows
+        # a pass that reads the book to learn its glyphs, with a pass after it
+        # (build_steps): a run that fails there may fail for want of the table
+        self.learning = False
         self.ids = sel.diagram_ids(diagrams)
         self.kinds = sel.picture_kinds(diagrams, chapters[1]["start"] if len(chapters) > 1 else 1)
         self.diag_info = {}
@@ -4623,11 +4626,14 @@ class _Builder:
                     if f[0] == 0 and all(d.status == "ok" for d in decs):
                         deep.append((f, parent, decs))
                     continue
-                if how == "main" and not all(d.status == "ok" for d in decs) and any(
+                if how == "main" and not self.learning and any(
+                        d.status == "failed" for d in decs) and any(
                         n == parent and s_ > run.start for s_, _, n in L.main_tok):
                     # a move of the game printed further on than the note: the
-                    # run is a variation of it only where every move reads
-                    # there, not hung under it through a failed or guessed move
+                    # run is no variation of it where a move of it fails there
+                    # (once the glyphs are learnt: in a pass that learns them, a
+                    # move may fail for want of the table, and the run teaches
+                    # what it reads)
                     continue
                 printed = all(d.status == "ok" and not d.cost for d in decs)
                 if f[0] == 0 and not printed and (older is not None or how == "resume"):
@@ -7846,16 +7852,19 @@ CHAPTER_SLICE = 0.5     # seconds of a chapter's assembly per step of build_step
 
 
 def _assemble_steps(doc, fonts, chapters, diagrams, selection, glyphs, letters, diagram_fens,
-                    only=None, dotless=False, readings=None, ctx=None, pass_no=None, shapes=None):
+                    only=None, dotless=False, readings=None, ctx=None, pass_no=None, shapes=None,
+                    learning=False):
     """_assemble in steps: yields ("chapter", (pass_no, chapter index)) after
     each chapter, with ctx["builder"] the builder at work, and when ctx is
     given, ("part", (pass_no, chapter index)) inside a chapter about every
     CHAPTER_SLICE seconds. shapes gives the pieces read from the figurines'
     pictures (figshapes.py). Returns (builder, decoder, seconds spent in the
-    pass)."""
+    pass). learning: a pass that reads the book to learn its glyphs, with a
+    pass after it."""
     dec = _Decoder(glyphs, letters)
     b = _Builder(doc, fonts, chapters, diagrams, selection, dec, diagram_fens, dotless, readings,
                  shapes=shapes)
+    b.learning = learning
     if ctx is not None:
         ctx["builder"] = b
     seconds = 0.0
@@ -8183,7 +8192,7 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
         builder, dec, secs = yield from _assemble_steps(
             doc, fonts, chapters, diagrams, selection, glyphs, letters, diagram_fens,
             dotless=numbering["dotless"], readings=readings, ctx=ctx, pass_no=len(timings) + 1,
-            shapes=shapes)
+            shapes=shapes, learning=k + 1 < passes)
         timings.append(round(secs, 1))
         say(f"pass {len(timings)}: {len(builder.lines)} lines, {len(builder.nodes)} nodes, "
             f"{dec.calls} decodes in {timings[-1]} s")
