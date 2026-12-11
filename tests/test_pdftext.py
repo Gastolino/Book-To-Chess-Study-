@@ -451,3 +451,30 @@ def test_move_numbers_beside_a_board_are_no_label(tmp_path):
         _, diagrams, numbers, _ = s1.inspect_page(doc, i)
         assert [d["label"] for d in diagrams] == (["12"] if i % 2 == 0 else [None])
         assert [n["label"] for n in numbers] == (["12"] if i % 2 == 0 else [])
+
+
+def test_superscript_digits_at_the_margin_are_no_folio(tmp_path):
+    """A figurine font may set an evaluation sign as a superscript digit
+    ("²" for a slight advantage, Think Like a Super-GM p6 prints a column of
+    them at the head of a page), which Python counts as a digit but no int()
+    reads. It is no page number: the book's fonts and running heads are read
+    all the same, and its folios at the foot still give the offset."""
+    doc = pymupdf.open()
+    W, H = 420, 600
+    word = 0
+    for pno in range(1, 9):
+        page = doc.new_page(width=W, height=H)
+        page.insert_text((32, 30), "²" if pno % 2 else "² ³", fontname="tiro", fontsize=9)
+        for k in range(36):
+            out = []
+            while len(" ".join(out)) < 60:
+                out.append(PROSE[word % len(PROSE)])
+                word += 1
+            page.insert_text((40, 60 + 13 * k), " ".join(out), fontname="tiro", fontsize=10)
+        page.insert_text((W / 2 - 5, H - 25), str(pno + 10), fontname="tiro", fontsize=9)
+    path = tmp_path / "superscript.pdf"
+    doc.save(path)
+    doc = pymupdf.open(path)
+    assert pt._page_number("²") is None and pt._page_number("Contents ³") is None
+    fonts = pt.book_fonts(doc)
+    assert fonts["layout"]["folio_offset"] == -10
