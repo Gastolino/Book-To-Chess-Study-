@@ -17,3 +17,8 @@ link "tangborn_eric_a_chess_opening_for_white_the_kings_indian_att.pdf" corpus/a
 link "dokumen.pub_garry-kasparov-on-my-great-predecessors-part-1-9781857447439.epub" corpus/kasparov.epub
 link "The Soviet Chess Primer ( PDFDrive ).pdf" primer.pdf
 link "ivanchuk-kasparov-linares-1991.pdf" corpus/ivanchuk.pdf
+# Books the audit has not tuned on, kept to measure how the reader does on a new book.
+link "Dvoretsky-s-endgame-manual-3rd-edition.pdf" corpus/dvoretsky.pdf
+link "Jeremy-Silman-How-to-Reassess-Your-Chess-Fourth.pdf" corpus/silman.pdf
+link "Life and Games of Mikhail Tal.pdf" corpus/tal.pdf
+link "_OceanofPDF.com_Think_Like_a_Super-GM_-_Michael_Adams_Philip_Hurtado.pdf" corpus/supergm.pdf
