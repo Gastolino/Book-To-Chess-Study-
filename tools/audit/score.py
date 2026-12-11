@@ -21,7 +21,12 @@ WRONG. The path check reads the print only (path_check):
   - order: a move hangs from a move that the book prints after it (a mark of
     the parent printed right before it witnesses the parent, and so does a
     second print of a line's move in prose that follows a move of the same
-    line: "the moves 10 Nc4 and 11 Ne3");
+    line: "the moves 10 Nc4 and 11 Ne3"; a move printed in one phrase right
+    after the move before its parent: "16...Nxg2 and 17...Nxe4"; the board
+    of the move's parent reached by a move printed before it on the page or
+    the one before: "3 d4" after an earlier "1 e4 c5 2 Nf3 e6"; and a
+    diagram right above the move that shows its board, the move being its
+    caption: "Position after 6 exd5");
   - bracket: a move hangs from a move printed inside brackets that close
     before it, on the same page (the text layer's "(", ")", "[", "]"; a ")"
     after a label at a line's head, "b1)", and one inside a move's print,
@@ -38,9 +43,12 @@ WRONG. The path check reads the print only (path_check):
     there (a failed move that the program passed over is no such move);
   - diagram: a diagram printed right after a move (in its column) whose
     clearly read squares contradict the move's board, with the same men,
-    at most six squares apart, not a move or two on, and matching no move
-    printed from the page before to two pages on: that move, its run back to
-    where its line joins it, and all after it.
+    at most six squares apart, not a move or two on, not one move on from
+    the move's parent (another answer to it, the game's own), not followed
+    by moves the print numbers from before the next move (another study's
+    board), and matching no move printed from the page before to two pages
+    on: that move, its run back to where its line joins it, and all after
+    it.
 Each reason holds for the move and every move after it in its line (board:
 the move alone; the replay decides the moves after it). With --no-path the
 counts are those of the score without the path check.
