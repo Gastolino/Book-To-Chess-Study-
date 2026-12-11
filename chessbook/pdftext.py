@@ -166,16 +166,23 @@ def _coord_token(tok):
     return len(tok) == 1 and tok in COORD_CHARS
 
 
+def _number_word(w):
+    """w is a number in ASCII digits: a superscript ("²", which a figurine
+    font may print for an evaluation sign) counts as a digit for
+    str.isdigit, but no int() reads it."""
+    return w.isascii() and w.isdigit()
+
+
 def _page_number(text):
     """The page number a running head carries, or None."""
     t = text.strip(SPACES)
     whole = t.replace(" ", "").translate(DIGIT_FIX)
-    if whole.isdigit() and len(whole) <= 4 and any(c.isdigit() for c in t):
+    if _number_word(whole) and len(whole) <= 4 and any(c.isdigit() for c in t):
         return int(whole)
     words = t.split(" ")
     for w in (words[0], words[-1]) if len(words) > 1 else ():
         f = w.translate(DIGIT_FIX)
-        if f.isdigit() and len(f) <= 4 and any(c.isdigit() for c in w):
+        if _number_word(f) and len(f) <= 4 and any(c.isdigit() for c in w):
             return int(f)
     return None
 
@@ -723,7 +730,7 @@ def _bands(raws, body_size):
         if num is not None and folio is not None and o[0] - num == folio and len(words) > 1:
             # the word _page_number took the number from: the first, else the last
             first = words[0].translate(DIGIT_FIX)
-            lead = first.isdigit() and int(first) == num and any(c.isdigit() for c in words[0])
+            lead = _number_word(first) and int(first) == num and any(c.isdigit() for c in words[0])
             words = words[1:] if lead else words[:-1]
         nt = "".join(ch for ch in " ".join(words).lower() if ch.isalnum())
         if sum(ch.isalpha() for ch in nt) >= 4:
