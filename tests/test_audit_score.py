@@ -266,6 +266,25 @@ def test_a_move_hung_from_a_move_inside_closed_brackets_is_misplaced():
     assert score.LABEL.fullmatch("b1") and score.LABEL.fullmatch("B") and score.LABEL.fullmatch("c31")
 
 
+def test_a_mark_stands_on_the_text_line_nearest_its_middle():
+    # kia p33: the text layer's line "ample, 3...c5 ... 8 c3 0-0 (after 8...b6 9 e5
+    # Qc7 10" has a box as tall as two lines, over the next line's "Re1 h6 11 h4
+    # ... Chapter Two)": 10 Re1 is on the second line, inside the bracket
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("v", "a", "c5", "c5", "ok", 1, 160, 0),        # (1...c5 2.Nf3
+        ("w", "v", "Nf3", "Nf3", "ok", 1, 190, 0),
+        ("x", "w", "d6", "d6", "ok", 1, 10, 1),         # 2...d6) on the next line
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 330, 1),
+    ])
+    brackets = {1: {"lines": [[0, 95, 600, 135], [0, 115, 600, 135]],
+                    "brackets": [[0, 150, "("], [1, 300, ")"]]}}
+    _, cls = classes(book, brackets=brackets)
+    assert cls["d6@10,120"] == ("read",)
+    assert cls["Nf3@330,120"] == ("read",)
+
+
 def test_a_typeset_print_without_capture_mark_is_no_capture():
     # Tangborn p20 prints the threat "16.Ra5", read 16.Rxa5 after 15...a5
     fen = "4k3/8/8/8/8/5p2/8/4K1N1 w - - 0 1"

@@ -730,8 +730,11 @@ def bracket_depths(book, brackets):
         for m in pg["marks"]:
             x0, y0, x1, y1 = m["bbox"]
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-            li = next((i for i, (a, b, c, d) in enumerate(lines)
-                       if b - 1 <= cy <= d + 1 and a - 2 <= cx <= c + 2), None)
+            # the line whose middle is nearest the mark's: a text line's box
+            # may reach over the next line (a tall glyph in it)
+            near = [(abs((b + d) / 2 - cy), d - b, i) for i, (a, b, c, d) in enumerate(lines)
+                    if b - 1 <= cy <= d + 1 and a - 2 <= cx <= c + 2]
+            li = min(near)[2] if near else None
             if li is not None:
                 events.append(((li, cx), 1, m["key"]))
                 inside.setdefault(li, []).append((x0, x1, m.get("raw") or ""))
