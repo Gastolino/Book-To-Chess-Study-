@@ -741,13 +741,22 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
     of the node shows the move san (the score's own reading of a print)."""
     import chess
     nodes = book["nodes"]
-    pos, of_node = {}, {}
+    pos, of_node, box = {}, {}, {}
     for pg in book["pages"]:
         for i, m in enumerate(pg["marks"]):
             pos[m["key"]] = (pg["page"], i)
+            box[m["key"]] = m["bbox"]
             if m.get("node") in nodes:
                 of_node.setdefault(m["node"], []).append(m["key"])
     depth = bracket_depths(book, brackets) if brackets else {}
+    captions = caption_diagrams(book)
+    # the marks of each board (placement and side to move), for a move whose
+    # parent the print gives before it by another line that reaches its board
+    on_board = {}
+    for nid, keys in of_node.items():
+        b = board_key(nodes[nid].get("fen"))
+        if b:
+            on_board.setdefault(b, []).extend(keys)
 
     def printed_parent(nid):
         p = nodes[nid].get("parent")
@@ -757,6 +766,16 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
 
     mark_why = {}
 
+    def board_printed_before(nid, here):
+        """the board the move nid is made on is the board after a move that
+        the print gives on this page or the page before, before the move and
+        in its place ("1 e4 c5 2 Nf3 e6 3 d3 ... after 3 d4", where the game's
+        own 1 e4 c5 2 Nf3 e6 comes later)"""
+        p = nodes[nid].get("parent")
+        b = board_key(nodes[p].get("fen")) if p in nodes else None
+        return bool(b) and any(here[0] - 1 <= pos[k][0] and pos[k] < here and node_of[k] != p
+                               and mark_why.get(k) is None for k in on_board.get(b, ()))
+
     def mark_edge(key, nid):
         """why the mark key of node nid stands where the print does not put
         it, or None. Only a mark of the parent that stands where the print
@@ -765,6 +784,10 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         if p is None or key not in pos:
             return None
         here = pos[key]
+        if key in captions and shows_board(captions[key], nodes[nid].get("fen")):
+            # the caption of a diagram that shows the move's board ("Position
+            # after 6 exd5" under the board after the game's 6 exd5)
+            return None
         # (a mark of the parent printed right before the move witnesses it,
         # though that mark comes before the parent's own parent: "b) 10 Qe2
         # Qe7" printed before the game's own "9 e3 Bd6 10 Qe2")
@@ -772,7 +795,7 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
                   and (mark_why.get(k) is None
                        or (mark_why.get(k) == "order" and pos[k] == (here[0], here[1] - 1)))]
         if not before:
-            return "order"
+            return None if board_printed_before(nid, here) else "order"
         if any(pos[k][0] < here[0] for k in before):
             return None
         if key not in depth:
@@ -788,16 +811,24 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         mark_why[key] = mark_edge(key, node_of[key])
     # a second print of a move that its line prints in its place as well,
     # straight after a move of the same line that it follows by a move or
-    # two (prose that names one side's moves: "the moves 10 Nc4 and 11 Ne3")
+    # two (prose that names one side's moves: "the moves 10 Nc4 and 11 Ne3");
+    # and a move printed straight after a move of its line that it follows by
+    # two, the move between left out ("so that 16...Nxg2 and 17...Nxe4 no
+    # longer wins a pawn", the game's 17 Kxg2 printed after it)
     by_place = {pos[k]: k for k in order}
     for key in order:
         nid = node_of[key]
-        if not mark_why[key] or not any(mark_why[k] is None for k in of_node[nid] if k != key):
+        if not mark_why[key]:
             continue
         prev = by_place.get((pos[key][0], pos[key][1] - 1))
         p = nodes[nid].get("parent")
-        up = {p, nodes[p].get("parent") if p in nodes else None} - {None}
-        if prev and node_of.get(prev) in up:
+        gp = nodes[p].get("parent") if p in nodes else None
+        if any(mark_why[k] is None for k in of_node[nid] if k != key):
+            if prev and node_of.get(prev) in {p, gp} - {None}:
+                mark_why[key] = None
+        elif mark_why[key] == "order" and prev and gp is not None and node_of.get(prev) == gp \
+                and mark_why.get(prev) is None and same_phrase(box[prev], box[key]) \
+                and depth.get(prev) == depth.get(key):
             mark_why[key] = None
 
     def node_edge(nid):
@@ -923,6 +954,49 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
 
 
 DIAGRAM_NEAR = 6       # at most this many clear squares apart: the same game's board
+CAPTION_GAP = 50       # a caption's move stands at most this far under its diagram (points)
+CAPTION_CLEAR = 48     # and the diagram shows at least this many squares clearly
+
+
+PHRASE_GAP = 80      # two moves named in one phrase ("16...Nxg2 and 17...Nxe4") stand this close
+
+
+def same_phrase(a, b):
+    """The boxes a and b stand on one text line, b after a and close to it."""
+    return abs(a[1] - b[1]) < 3 and 0 <= b[0] - a[2] <= PHRASE_GAP
+
+
+def board_key(fen):
+    """The board of a FEN and the side to move: the same board reached by
+    other moves."""
+    parts = (fen or "").split(" ")
+    return (parts[0], parts[1]) if len(parts) > 1 else None
+
+
+def caption_diagrams(book):
+    """{mark key: the clear squares of the diagram right above it}: the moves
+    of a diagram's caption ("Diagram 4 (B) / Position after 6 exd5"), printed
+    under the board, inside its width."""
+    out = {}
+    for pg in book["pages"]:
+        for d in pg.get("diagrams") or []:
+            if d.get("kind") != "board" or not d.get("fen") or not d.get("selected", True):
+                continue
+            clear = clear_squares(d)
+            if not clear or len(clear) < CAPTION_CLEAR:
+                continue
+            x0, y0, x1, y1 = d["rect"]
+            for m in pg["marks"]:
+                cx = (m["bbox"][0] + m["bbox"][2]) / 2
+                if x0 <= cx <= x1 and y1 <= m["bbox"][1] <= y1 + CAPTION_GAP:
+                    out[m["key"]] = clear
+    return out
+
+
+def shows_board(clear, fen):
+    """Every square the diagram shows clearly holds what the board fen holds."""
+    sq = board_squares(fen)
+    return sq is not None and all(sq[s] == p for s, p in clear.items())
 
 
 def clear_squares(d):
@@ -1024,6 +1098,13 @@ def diagram_contradictions(book, of_node, pos):
             diff = apart(n["fen"])
             if diff is None or diff == 0 or diff > DIAGRAM_NEAR or not same_men(n["fen"], d["fen"]) \
                     or reached(n["fen"], apart):
+                continue
+            # (a diagram after a note's move may show the board after another
+            # answer to the move before it: the game's own move, printed or
+            # not, "18 Rd1 Nd5 ... the only alternative is 18...Qb8" above the
+            # board after 18...Nd5)
+            par = nodes.get(n.get("parent"))
+            if par and par.get("fen") and reached(par["fen"], apart, plies=1):
                 continue
             # (a diagram may show a position some moves on, as the next page gives it)
             near = {pg["page"] + k for k in (-1, 0, 1, 2)}

@@ -200,13 +200,13 @@ def test_a_move_hung_from_a_move_printed_after_it_is_misplaced():
     book = reading([
         ("a", None, "e4", "e4", "ok", 1, 10, 0),
         ("b", "a", "e5", "e5", "ok", 1, 40, 0),
-        ("v", "c", "Nc6", "Nc6", "ok", 1, 70, 0),       # printed before its parent
-        ("w", "v", "Bb5", "Bb5", "ok", 1, 100, 0),
+        ("v", "c", "Nc6", "Nc6", "ok", 1, 70, 1),       # printed before its parent
+        ("w", "v", "Bb5", "Bb5", "ok", 1, 100, 1),
         ("c", "b", "Nf3", "Nf3", "ok", 2, 10, 0),
     ])
     out, cls = classes(book)
-    assert cls["Nc6@70,100"] == ("misplaced", "order")
-    assert cls["Bb5@100,100"] == ("misplaced", "order")    # and the moves after it
+    assert cls["Nc6@70,120"] == ("misplaced", "order")
+    assert cls["Bb5@100,120"] == ("misplaced", "order")    # and the moves after it
     assert cls["Nf3@10,100"] == ("read",)
     assert out["read"] == 3 and out["misplaced"] == 2 and out["wrong"] == 0
     # without the path check, the counts as before it
@@ -383,3 +383,93 @@ def test_a_diagram_after_a_move_that_contradicts_its_board():
     shown["fen"] = "3k4/p7/8/8/P7/8/3K4/7R w - - 0 1"
     _, cls = classes(book)
     assert cls["Kd2@10,100"] == ("read",)
+
+
+def test_prose_that_names_one_sides_moves_leaves_the_move_between_out():
+    # kia p265: "so that 16...Nxg2 and 17...Nxe4 no longer wins a pawn", the
+    # game's "16...Nxg2 17 Kxg2" printed on the next line
+    rows = [
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),         # prose: "1...e5 and 2...Nc6"
+        ("v", "c", "Nc6", "Nc6", "ok", 1, 90, 0),
+        ("again", "b", 1, 10, 1),                       # the game: "1...e5 2 Nf3"
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 40, 1),
+    ]
+    _, cls = classes(reading(rows))
+    assert cls["Nc6@90,100"] == ("read",)
+    # but a move on another line than the move it follows by two, or in a
+    # bracket of its own ("2.Qd3-g3 (threatening 3.Qg3-b8+)"), is no such phrase
+    rows[2] = ("v", "c", "Nc6", "Nc6", "ok", 1, 300, 0)
+    _, cls = classes(reading(rows))
+    assert cls["Nc6@300,100"] == ("misplaced", "order")
+    rows[2] = ("v", "c", "Nc6", "Nc6", "ok", 1, 90, 0)
+    brackets = {1: {"lines": [[0, 95, 600, 115], [0, 115, 600, 135]],
+                    "brackets": [[0, 80, "("], [0, 120, ")"]]}}
+    _, cls = classes(reading(rows), brackets=brackets)
+    assert cls["Nc6@90,100"] == ("misplaced", "order")
+
+
+def test_a_caption_under_a_diagram_of_the_moves_board_is_in_place():
+    # Grand Prix p116: "Diagram 2 (B) / Position after 4 g3", printed under the
+    # board before the game's own "4 g3! (Diagram 2)"
+    rows = [
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("d", "a", "c5", "c5", "ok", 1, 30, 12),        # "Black plays 1...c5", another caption
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 250, 12),     # the caption, under the board
+        ("b", "a", "e5", "e5", "ok", 1, 40, 14),
+        ("again", "c", 1, 10, 15),
+    ]
+    after = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+    board = {"id": "p1-1", "kind": "board", "selected": True, "rect": [200, 100, 400, 300],
+             "fen": after, "reading": {"doubtful": []}}
+    book = reading(rows)
+    book["pages"][0]["diagrams"] = [board]
+    _, cls = classes(book)
+    assert cls["Nf3@250,340"] == ("read",)
+    # a board that shows another position, or a move that stands away from
+    # under the board, witnesses nothing
+    board["fen"] = "rnbqkbnr/pppp1ppp/8/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR b KQkq - 1 2"
+    _, cls = classes(book)
+    assert cls["Nf3@250,340"] == ("misplaced", "order")
+    board["fen"] = after
+    board["rect"] = [200, 100, 400, 250]
+    _, cls = classes(book)
+    assert cls["Nf3@250,340"] == ("misplaced", "order")
+
+
+def test_a_move_on_a_board_the_print_gives_before_it_is_in_place():
+    # kia p8: "1 e4 c5 2 Nf3 e6 3 d3 ... after 3 d4", read on the board of the
+    # game's own 1 e4 c5 2 Nf3 e6, printed further down the page
+    rows = [
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),        # the first line: 1 e4 e5 2 Nf3
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 70, 0),
+        ("v", "z", "Nc6", "Nc6", "ok", 1, 10, 2),       # "... after 2...Nc6"
+        ("x", None, "Nf3", "Nf3", "ok", 1, 10, 4),      # the game: 1 Nf3 e5 2 e4
+        ("y", "x", "e5", "e5", "ok", 1, 40, 4),
+        ("z", "y", "e4", "e4", "ok", 1, 70, 4),
+    ]
+    _, cls = classes(reading(rows))
+    assert cls["Nc6@10,140"] == ("read",)
+    # the same board printed two pages before witnesses nothing
+    rows = [r[:5] + (r[5] + 2,) + r[6:] if r[0] in "vxyz" else r for r in rows]
+    _, cls = classes(reading(rows))
+    assert cls["Nc6@10,140"] == ("misplaced", "order")
+
+
+def test_a_diagram_of_another_answer_to_the_move_before_contradicts_nothing():
+    # kia p265: "18 Rd1 Nd5 ... the only reasonable alternative is 18...Qb8",
+    # and under it the board after 18...Nd5
+    book = reading([
+        ("a", None, "Kd2", "Kd2", "ok", 1, 10, 0),
+        ("b", "a", "Kd8", "Kd8", "ok", 1, 40, 0),
+    ], start="4k3/p7/8/8/P7/8/8/4K3 w - - 0 1")
+    shown = {"id": "p1-1", "kind": "board", "selected": True, "rect": [200, 130, 400, 330],
+             "fen": "8/p3k3/8/8/P7/8/3K4/8 w - - 0 1", "reading": {"doubtful": []}}
+    book["pages"][0]["diagrams"] = [shown]
+    _, cls = classes(book)
+    assert cls["Kd8@40,100"] == ("read",) and cls["Kd2@10,100"] == ("read",)
+    # a board that no answer to Kd2 reaches is a contradiction
+    shown["fen"] = "8/p1k5/8/8/P7/8/3K4/8 w - - 0 1"
+    _, cls = classes(book)
+    assert cls["Kd8@40,100"] == ("misplaced", "diagram")
