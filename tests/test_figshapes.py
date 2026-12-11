@@ -95,7 +95,10 @@ def game_lines(n_games=6, per_line=6, long=False):
     return out
 
 
-def make_figurine_book(path, long=False):
+def make_figurine_book(path, long=False, misprint=None):
+    """The generated book: six games, one to a page. misprint (game index,
+    text, printed text) prints that text of the game's moves otherwise: a
+    figurine of another piece than the move's ("3.d4 Kg4" for 3.d4 Bg4)."""
     pics = figurine_pixmaps()
     doc = pymupdf.open()
     for k, lines in enumerate(game_lines(long=long, per_line=4 if long else 6)):
@@ -104,6 +107,8 @@ def make_figurine_book(path, long=False):
         page.insert_text((40, 75), "The moves of the game were these:", fontname="helv", fontsize=10)
         y = 100
         for line in lines:
+            if misprint and misprint[0] == k and misprint[1] in line:
+                line = line.replace(misprint[1], misprint[2], 1)
             write_moves(page, 40, y, line, pics)
             y += 16
     doc.save(path)
@@ -254,6 +259,24 @@ def test_build_reads_the_figurines_in_long_notation(tmp_path):
     assert sh["symbols"] >= 100 and sh["named"] >= 0.9 * sh["symbols"]
     marks = [m for pg in book["pages"] for m in pg["marks"] if m.get("symbol")]
     assert marks and {m["symbol"] for m in marks} == {JUNK}
+
+
+def test_a_move_of_another_piece_than_its_figurine_shows_is_a_guess(tmp_path):
+    """The picture of 3.Bc4's figurine shows a king (the book's misprint, or
+    a line gone wrong before it, as KIA p154 "51 Kd2" read as Nd2 on a board
+    where the king stood elsewhere): no king reaches c4, the bishop does, and
+    legal play reads the move as the bishop's, but the print names another
+    move, so the move is a guess, not green."""
+    pdf = make_figurine_book(tmp_path / "mis.pdf", misprint=(1, "3.Bc4", "3.Kc4"))
+    book = build_book(pdf, output_dir=tmp_path / "c", books_dir=tmp_path / "d")
+    marks = book["pages"][1]["marks"]
+    mark = next(m for m in marks if m["raw"] == JUNK + "c4")
+    assert book["shapes"]["tokens"][mark["key"]][0] == "K"
+    assert book["nodes"][mark["node"]]["san"] == "Bc4"
+    assert mark["status"] == "guessed"
+    # the moves after it read on as printed
+    nxt = marks[marks.index(mark) + 1]
+    assert (book["nodes"][nxt["node"]]["san"], nxt["status"]) == ("Qh4+", "ok")
 
 
 # ------------------------------------------------------------------ the corpus

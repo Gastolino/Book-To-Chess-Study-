@@ -293,7 +293,7 @@ from .movetext import GlyphModel, Token, clean_run, decode, find_sequences, numb
 from .movetext import DOTLESS_MIN, DOTLESS_SHARE, tokenize
 from .movetext import LETTER_SETS, FIGURINES, _strip_suffix, _number_values, _relabel, _shape
 from .movetext import CAPTURE_CHARS, _ocr_digit_slip, junk_prefix, letter_symbol, symbol_span
-from .movetext import _resolve_letters, SHAPE_KNOWN, _RESULT_RE, _CASTLE_RE
+from .movetext import _resolve_letters, SHAPE_KNOWN, SHAPE_SURE, _RESULT_RE, _CASTLE_RE
 from .movetext import FILE_READ, RANK_READ, _Scorer, _parse_raw, C_FAIL
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -3970,9 +3970,11 @@ class _Builder:
                 # unseen (kia p308 "19 Nc6" read as Ne5, planning p104
                 # "12 Qdl" as Qd7)
                 self.nodes[nid]["status"] = "guessed"
-            elif d.status == "ok" and not said and not tok.forced and self.letter_lost(tok, d):
-                # a piece letter of the notation read as another piece: the
-                # print names another move, which the line may have lost
+            elif d.status == "ok" and not said and not tok.forced and (
+                    self.letter_lost(tok, d) or self.shape_lost(tok, d, board)):
+                # a piece letter of the notation, or a figurine whose picture
+                # was read surely, read as another piece: the print names
+                # another move, which the line may have lost
                 self.nodes[nid]["status"] = "guessed"
             if said:
                 # a diagram after it chose the move: a guess against the text
@@ -4048,6 +4050,18 @@ class _Builder:
             return False
         raw = (tok.raw or "").replace(" ", "")
         return not any(d.uci[:2] + s in raw for s in "-x:–")
+
+    def shape_lost(self, tok, d, board):
+        """True when the move d, played on board, is another piece's than the
+        one the picture of the figurine that token tok prints was read surely
+        as (Token.shape): legal play chose the move, the print names another
+        (KIA p154 "51 Kd2" read as Nd2 where the line had lost the king's
+        place), unless the reader named the piece."""
+        shape = tok.shape
+        if not shape or shape[1] < SHAPE_SURE or not d.uci or self.named_piece(tok, d):
+            return False
+        pt = board.piece_type_at(chess.parse_square(d.uci[:2]))
+        return pt is not None and chess.piece_symbol(pt).upper() != shape[0]
 
     def child_with(self, parent, san):
         for c in self.nodes[parent]["children"]:
