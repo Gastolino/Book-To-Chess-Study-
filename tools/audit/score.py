@@ -29,8 +29,9 @@ WRONG. The path check reads the print only (path_check):
     caption: "Position after 6 exd5");
   - bracket: a move hangs from a move printed inside brackets that close
     before it, on the same page (the text layer's "(", ")", "[", "]"; a ")"
-    after a label at a line's head, "b1)", and one inside a move's print,
-    "lt)b4", are none), and the board it is made on is no board the print
+    after a label at a line's head, "b1)", and one inside a move's print
+    before its square, "lt)b4", are none; one after it, "Wff6#).", closes),
+    and the board it is made on is no board the print
     gives before the brackets ("50.Kb4 Kc6 (or the other way round, 49...Kc6
     50.Kb4 b5) 51.Ka5");
   - capture: in a typeset book, a capture whose print shows no capture mark;
@@ -703,6 +704,17 @@ def book_brackets(name):
     return pages
 
 
+def text_bracket(raw, ch):
+    """The bracket ch that the print raw holds is the text's own: a closing
+    one after the print's last square, where the print opens no bracket of
+    its kind ("Wff6#).", not "d2(d3)!!")."""
+    if ch not in ")]":
+        return False
+    sq = list(SQ.finditer(raw))
+    opening = "(" if ch == ")" else "["
+    return bool(sq) and ch in raw[sq[-1].end():] and opening not in raw
+
+
 def bracket_depths(book, brackets):
     """{mark key: the brackets open around it on its page}, each bracket as
     (page, its number on the page). A page's brackets are counted from its
@@ -722,10 +734,13 @@ def bracket_depths(book, brackets):
                        if b - 1 <= cy <= d + 1 and a - 2 <= cx <= c + 2), None)
             if li is not None:
                 events.append(((li, cx), 1, m["key"]))
-                inside.setdefault(li, []).append((x0, x1))
+                inside.setdefault(li, []).append((x0, x1, m.get("raw") or ""))
         for li, x, ch in lay["brackets"]:
-            # a bracket inside a move's print is OCR's junk for a figurine ("lt)b4")
-            if not any(a - 0.5 <= x <= b + 0.5 for a, b in inside.get(li, ())):
+            # a bracket inside a move's print is OCR's junk for a figurine
+            # ("lt)b4"), but for one that closes after the print's square, the
+            # text's own ("12.Wff6#)." ends a note)
+            if not any(a - 0.5 <= x <= b + 0.5 and not text_bracket(raw, ch)
+                       for a, b, raw in inside.get(li, ())):
                 events.append(((li, x), 0, ch))
         events.sort(key=lambda e: e[0])
         stack, n = [], 0

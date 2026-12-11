@@ -519,3 +519,21 @@ def test_a_move_after_a_bracket_on_the_board_printed_before_it():
     rows[3] = ("d", "c", "Nf6", "Nf6", "ok", 1, 100, 0)
     _, cls = classes(reading(rows), brackets=brackets)
     assert cls["Bb5@280,100"] == ("misplaced", "bracket")
+
+
+def test_a_bracket_that_closes_in_a_moves_print_closes():
+    # the Primer p400: "(or 2...Kc5 3.Bf2+! Qxf2 4.Nd7+! Kd5 5.Nf6+! and wins)",
+    # then "3.Nc4+"; and p286 "(... then 2.g6!).", the ")" in the move's print
+    book = reading([
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("v", "a", "c5", "c5", "ok", 1, 100, 0),        # (1...c5 2.Nf3).
+        ("w", "v", "Nf3", "Nf3).", "ok", 1, 130, 0),
+        ("x", "w", "d6", "d6", "ok", 1, 200, 0),        # after the bracket, hung inside it
+    ])
+    brackets = {1: {"lines": [[0, 95, 600, 115]], "brackets": [[0, 90, "("], [0, 148, ")"]]}}
+    _, cls = classes(book, brackets=brackets)
+    assert cls["d6@200,100"] == ("misplaced", "bracket")
+    # a bracket inside a figurine's junk before the square is none ("lt)b4")
+    assert not score.text_bracket("lt)b4", ")") and not score.text_bracket("d2(d3)!!", ")")
+    assert score.text_bracket("Wff6#).", ")")
