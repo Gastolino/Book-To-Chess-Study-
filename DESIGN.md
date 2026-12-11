@@ -182,9 +182,10 @@ other than 400 and 500. The reader in its frame keeps the rest of the guide.
   book". It is embedded in the start page only (`style.library_css()`), with
   its licence in `chessbook/assets/fonts/`; the reader's pages do not carry it.
 - **The blocks.** Each book is a block the width of the page on a phone, in two
-  columns from 720px wide, 12px apart (16px in two columns). The colours go in
+  columns from 720px wide, 10px apart (16px in two columns). The colours go in
   turn: terracotta orange, sage green, warm stone and a mid blue; the blue is
-  lighter than the picture's (`#4b61ad`), so that the text on it keeps 4.5:1.
+  lighter than the picture's (`#4b61ad`, 3.0:1 with the text), so that the
+  text on it keeps 4.5:1.
   In the dark scheme the blocks are four greys in the same order, under the
   light text colour.
 
@@ -197,9 +198,11 @@ other than 400 and 500. The reader in its frame keeps the rest of the guide.
 
   Every word on a block is in the text colour (`--fg`). Its contrast with the
   block, light: orange 5.2:1, sage 5.0:1, stone 9.1:1, blue 4.9:1; dark:
-  6.9:1, 8.2:1, 5.6:1 and 9.6:1, so the small type meets 4.5:1 everywhere.
+  6.9:1, 8.2:1, 5.6:1 and 9.6:1, so the small type meets 4.5:1 everywhere,
+  and the 25px title (3:1 would do for it) more than that.
 - **The cut corners.** A block's top right and bottom left corners are cut on
-  the diagonal, 22px along each side (28px from 720px wide), by a clip-path.
+  the diagonal, 26px along each side (32px from 720px wide), by a clip-path,
+  about a twelfth of the block's width on a phone, as in the picture.
 - **On a block.** Top left, a line icon of the book's kind (a book set in type,
   the corners of a viewfinder round a page for a scan, a reader's tablet for
   an EPUB) and the title in Source Serif 4 at 25px (28px wide), on up to three
@@ -208,16 +211,21 @@ other than 400 and 500. The reader in its frame keeps the rest of the guide.
   type into the PDF) or "EPUB"; a book kept before its reading said shows its
   format ("PDF"). The note of an EPUB and "Not read yet" follow in 13px. In the
   bottom right corner, where the picture has its arrow, the page the reader is
-  at ("p. 57"), or "Start" for a book with no place yet, then a thin arrow; on
-  hover the arrow moves 4px right (with reduced motion it stays) and the title
-  is underlined. The whole block opens the book.
+  at ("p. 57"), or "Start" for a book with no place yet, then a thin arrow,
+  on the line of the small actions. Under a pointer that hovers (not on a
+  touch screen, where the hover would stay after the tap) the arrow moves 4px
+  right (with reduced motion it stays) and the title is underlined. The whole
+  block opens the book.
 - **The small actions** (the bookmarks with their pages, Save a copy, Remove)
   stand in 13px in the block's lower left, clear of the corner, each a
   finger's height (44px); the question of Remove shows in the block, above
   them, with "Remove the book" underlined.
 - **Focus.** A clip-path cuts an outline off with the corners, so keyboard
   focus on a block shows as a 2px ring in the text colour 3px outside the
-  block, following its cut corners.
+  block, following its cut corners (with forced colours, in the system's text
+  colour). A small action in focus has a 2px ring round its words, 5px to
+  either side, not round the whole finger's height, which the cut corner
+  would clip.
 - **Adding a book.** After the books, a block of the same shape, unfilled and
   drawn in a 1px hairline in the secondary text colour (2px in the accent
   colour while a file is dragged over it), holds a plus, "Add a book" in the

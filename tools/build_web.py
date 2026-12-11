@@ -129,13 +129,13 @@ iframe.view{flex:1;border:0;width:100%}
 #top #another,#top #backbtn,#top #again{padding:5px 0;margin:-5px 0}
 /* the library (web/library.js): the Cloudflare site's, or the one in this browser */
 body.library #start{max-width:1040px}
-#books{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#books{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 /* a block: the colour of its turn (orange, sage, stone, blue; four greys in the dark scheme) and
    its corners cut at the top right and the bottom left (--cut) */
-.book,#drop{--cut:22px;position:relative}
+.book,#drop{--cut:26px;position:relative}
 .book{display:flex}
 .book .face{flex:1;min-width:0;position:relative;display:flex;flex-direction:column;min-height:172px;
-  padding:18px 20px 6px;
+  padding:18px 20px 8px;
   box-sizing:border-box;background:var(--block-1);color:var(--fg);
   clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%,0 calc(100% - var(--cut)))}
 .book:nth-child(4n+2) .face{background:var(--block-2)}
@@ -156,19 +156,27 @@ body.library #start{max-width:1040px}
 .book .kind,.book .epub,.book .state{display:block;margin:4px 0 0 34px;font-size:13px;line-height:1.4}
 .book .kind{margin-top:6px;font-size:14px;font-weight:500}
 /* the corner: the page the reader is at (Start for a book with no place yet) and the arrow */
-.book .place{position:absolute;right:18px;bottom:6px;height:44px;display:flex;align-items:center;gap:8px;
+.book .place{position:absolute;right:18px;bottom:8px;height:44px;display:flex;align-items:center;gap:8px;
   font-size:15px;font-variant-numeric:tabular-nums}
 .book .place svg{width:28px;height:20px;transition:transform .2s ease-out}
-.book .open:hover .place svg{transform:translateX(4px)}
-.book .open:hover .title{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px}
+/* (only where a pointer hovers: a tap on a phone would leave the underline behind) */
+@media (hover:hover){
+  .book .open:hover .place svg{transform:translateX(4px)}
+  .book .open:hover .title{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px}
+}
 @media (prefers-reduced-motion:reduce){.book .place svg{transition:none}}
 /* the bookmarks, the small actions and a question about the book (Remove), in small type in the
    block's lower left, each button a finger's height, clear of the corner */
 .book .bms,.book .acts,.book .confirm{position:relative;z-index:1}
 .book .face .tb{color:inherit;font-size:13px}
-.book .face .tb:hover{color:inherit;text-decoration:underline}
+.book .face .tb:hover{color:inherit}
 .book .open:focus-visible{outline:none}
-.book .face .tb:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+/* keyboard focus on a small action: a ring round its words, not round the finger's height it takes
+   (that would be a heavy box, and the block's cut corner would clip it) */
+.book .face .tb{position:relative}
+.book .face .tb:focus-visible{outline:none}
+.book .face .tb:focus-visible::after{content:"";position:absolute;inset:9px -5px;border:2px solid currentColor;
+  pointer-events:none}
 .book .bms{display:block;margin-bottom:4px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
 .book .bms .tb{padding:13px 2px;margin:-13px -2px}
 .book .acts{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;min-height:44px;margin-right:104px}
@@ -192,9 +200,14 @@ body.library #start{max-width:1040px}
 .book:has(.open:focus-visible)::before,#drop:focus-visible::after{display:block}
 #drop::before{--o:0px;--t:1px;--ring:var(--muted)}
 #drop.over::before{--t:2px;--ring:var(--accent)}
+/* with forced colours the browser drops backgrounds, and with them the ring and the edge: they keep
+   the text's colour */
+@media (forced-colors:active){
+  .book::before,#drop::before,#drop::after{forced-color-adjust:none;--ring:CanvasText}
+}
 /* the place to add a book (or, before the library shows, to choose one) */
 #drop{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:12px;align-content:start;
-  margin-top:12px;min-height:128px;padding:18px 20px 16px;box-sizing:border-box;cursor:pointer}
+  margin-top:10px;min-height:128px;padding:18px 20px 16px;box-sizing:border-box;cursor:pointer}
 #drop:focus-visible{outline:none}
 #drop svg{width:22px;height:22px;margin-top:4px;fill:none;stroke:currentColor;stroke-width:1.25;
   stroke-linecap:round}
@@ -209,7 +222,7 @@ body.resuming #libspace{display:none}
   #start{padding:16px 32px 48px}
   #start h1{font-size:64px;margin:44px 0 36px}
   #books{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  .book,#drop{--cut:28px}
+  .book,#drop{--cut:32px}
   .book .face{min-height:212px;padding:24px 26px 8px}
   .book .title{font-size:28px}
   #drop{margin-top:16px;padding:24px 26px 20px}

@@ -561,6 +561,11 @@ def test_the_library_page_is_a_stack_of_coloured_blocks(tmp_path):
     assert ".book:nth-child(4n+2) .face{background:var(--block-2)}" in page
     assert "clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%," in page
     assert ".book:has(.open:focus-visible)::before" in page and "clip-path:polygon(evenodd," in page
+    # a small action's ring round its words, clear of the cut corner; the ring kept with forced colours;
+    # the hover underline only where a pointer hovers (a tap on a phone would leave it behind)
+    assert ".book .face .tb:focus-visible::after{" in page and "forced-color-adjust:none;--ring:CanvasText" in page
+    hover = page[page.index("@media (hover:hover){"):]
+    assert ".book .open:hover .title" in hover[:hover.index("\n}\n")]
     assert "min-height:44px" in page and "env(safe-area-inset-top)" in page
 
 
