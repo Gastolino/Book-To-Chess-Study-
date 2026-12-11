@@ -838,8 +838,11 @@ def _enumerate_parses(core: str) -> list:
         heads.append((core, None))
         # a promotion's piece after the last rank, printed without "=": a
         # letter or a figurine's junk, which OCR may make five characters
-        # long (Brunthaler's queen "'l!i'" in "h7-h8'l!i'+")
+        # long (Brunthaler's queen "'l!i'" in "h7-h8'l!i'+"); five letters
+        # there end a word ("Carlsen-Malakhov"), not a promotion
         for t in (1, 2, 3, 4, 5):
+            if t == 5 and core[n - t:].isalpha():
+                continue
             if n - t >= 2 and core[n - t - 1] in RANK_READ:
                 rr = RANK_READ[core[n - t - 1]]
                 if 0 in rr or 7 in rr:

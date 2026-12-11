@@ -847,6 +847,10 @@ def test_a_promotion_piece_printed_as_five_characters_of_junk():
     for text in ("1.h7-h8'l!i'+ Kxh8", "1.h8'l!i'+ Kxh8"):
         decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
         assert [(d.san, d.status) for d in decs] == [("h8=Q+", "ok"), ("Kxh8", "ok")], text
+    # five letters after a letter that reads as a last rank end a word: the
+    # players of a game in a list (planning p246) are no move
+    assert [t.raw for t in tokenize("8 Carlsen-Malakhov 18 Avrukh-Kasparov", dotless=True)
+            if t.kind == "move"] == []
 
 
 def test_a_file_letter_taken_into_the_junk_is_a_lone_slip():
