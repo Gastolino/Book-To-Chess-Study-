@@ -282,25 +282,100 @@ def test_lone_slip_of_a_square():
     assert one("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "1.Rel") == ("Re1", False)
 
 
-def test_square_left_over_is_no_certain_reading():
+def test_square_left_over_is_no_reading():
     # ".if3" prints Bf3. Where no bishop reaches f3 (the line went wrong before
-    # it: kia p133, the Primer p265), the token still reads as a bishop's move
-    # to f1, the "i" of the figurine's junk taken for the rank and "f3" left
-    # over as a promotion's piece: such a reading is a lone slip, never
-    # certain. Text after a promotion's square still reads as the piece
-    # ("e8Q").
+    # it: kia p133, the Primer p265), the token is no bishop's move to f1, the
+    # "i" of the figurine's junk taken for the rank and "f3" left over as a
+    # promotion's piece: a promotion's piece holds no square. The move fails,
+    # and the move assumed in its place goes to no first-rank square. Text
+    # after a promotion's square still reads as the piece ("e8Q").
     g = GlyphModel()
     g.learn([(".i", "B")] * 10)
     toks = find_sequences("12 .if3 Qd7", dotless=True)[0].tokens
     b = chess.Board("rn3rk1/p1q1npbp/2p3p1/1p2p3/P1NpP1b1/2PP1NP1/1P3PBP/R1BQR1K1 w - - 1 12")
     d = decode(b, toks, glyphs=g)[0]
-    assert d.raw == ".if3" and d.san in ("Bf1", "Bh1") and d.lone_slip
+    assert d.raw == ".if3" and d.san is None and d.status == "failed"
+    assert not [a for a in d.alternatives if a[-1] == "1"]
     b = chess.Board("rn3rk1/p1q1npbp/2p3p1/1p2p3/P1NpP1b1/2PP2P1/1P3PBP/R1BQR1K1 w - - 1 12")
     d = decode(b, toks, glyphs=g)[0]
     assert (d.san, d.status, d.lone_slip) == ("Bf3", "ok", False)
     b = chess.Board("6k1/4P3/8/8/8/8/8/4K3 w - - 0 1")
     (d,) = decode(b, find_sequences("1.e8Q")[0].tokens, glyphs=g)
     assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
+
+
+def test_a_printed_capture_mark_and_square_bind_the_reading():
+    # "1i'xb7" prints Qxb7, the queen's junk "1i'" before the capture (planning
+    # p215). Where the queen cannot take on b7 (the line went wrong before it:
+    # the queen stands on e8), the "i" of the junk is no 7th rank with "'xb7"
+    # left over as a promotion's piece: a promotion's piece holds no capture
+    # mark, and the move printed with "x" and a b-file square is never read as
+    # a quiet queen's move to d7, however cheaply the book's learnt habits (a
+    # file letter lost before a d-file square) would make it; nor is that move
+    # assumed in its place, to teach the lost letter again.
+    g = GlyphModel()
+    g.learn([("1i'", "Q")] * 10 + [("1", "Q")] * 10)
+    g.learn_squares([(None, "7", chess.D7)] * 6)
+    toks = find_sequences("40...1i'xb7 41.Rxe6", dotless=True)[0].tokens
+    wrong = chess.Board("4q1k1/1R3p1p/R3b1p1/2b1p3/4P2P/6P1/2Q2P2/6K1 b - - 0 40")
+    d = decode(wrong, toks, glyphs=g)[0]
+    assert d.raw == "1i'xb7" and d.san is None and d.status == "failed"
+    assert not [a for a in d.alternatives if a.endswith("d7")]
+    # where the queen takes on b7, the print reads as that capture
+    right = chess.Board("2q3k1/1R3p1p/R3b1p1/2b1p3/4P2P/6P1/2Q2P2/6K1 b - - 0 40")
+    d = decode(right, toks, glyphs=g)[0]
+    assert (d.san, d.status) == ("Qxb7", "ok")
+    # nor does a square printed after the junk ("'iia7", Qa7, planning p174,
+    # where the queen already stands on a7) read as a queen's move to d7, the
+    # "i" of the junk the 7th rank and "a7" left over
+    g = GlyphModel()
+    g.learn([("'ii", "Q")] * 10)
+    g.learn_squares([(None, "7", chess.D7)] * 6)
+    toks = find_sequences("24...'iia7 25.Bxf8", dotless=True)[0].tokens
+    wrong = chess.Board("2r1rnkb/q3pp1p/p1p3pB/1pNnP2P/3P4/5N2/PP1Q1PP1/2RR2K1 b - - 0 24")
+    d = decode(wrong, toks, glyphs=g)[0]
+    assert d.san is None and d.status == "failed"
+    assert not [a for a in d.alternatives if a.endswith("d7")]
+    right = chess.Board("1qr1rnkb/4pp1p/p1p3pB/1pNnP2P/3P4/5N2/PP1Q1PP1/2RR2K1 b - - 0 24")
+    assert decode(right, toks, glyphs=g)[0].san == "Qa7"
+    # a promotion's piece printed after its square still reads ("bxa8Q")
+    b = chess.Board("r5k1/1P6/8/8/8/8/8/6K1 w - - 0 1")
+    (d,) = decode(b, find_sequences("1.bxa8Q")[0].tokens, glyphs=g)
+    assert (d.san, d.status) == ("bxa8=Q+", "ok")
+
+
+def test_a_lost_file_letter_is_read_only_as_the_file_the_book_loses():
+    """Planning's OCR loses the f-file's letter before a rank ("lbS" for
+    Nf5): a rank printed with no file before it reads as the f-file's square
+    with certainty. Read as a square on another file ("lLJ5", printed for
+    15 Nf5 in a line gone wrong before it, read as Na5; ".15" for 44 Qf5 read
+    as Qg5), nothing in the print bears the file out: a guess, never green."""
+    g = GlyphModel()
+    g.learn([("lLJ", "N")] * 10)
+    g.learn_squares([(None, "5", chess.F5)] * 9 + [(None, "5", chess.A5)] * 2)
+    assert g.lost_file() == 5
+    toks = find_sequences("15 lLJ5 a6", dotless=True)[0].tokens
+    # no knight reaches f5: the knight's move to a5 is no certain reading
+    b = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/1N6/PPPP1PPP/RNBQKB1R w KQkq - 0 15")
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.san == "Na5" and d.lone_slip
+    # where one does, the move to f5 is read as printed
+    b = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/4N3/PPPP1PPP/RNBQKB1R w KQkq - 0 15")
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.san == "Nf5" and not d.lone_slip
+    # a book that has shown no such habit loses no file it can be trusted with
+    d = decode(b, toks, glyphs=GlyphModel())[0]
+    assert d.san == "Nf5" and d.lone_slip
+    # a book that loses the letter of one file more than half the time loses
+    # that file's (KIA's king to f5, "'iWs", where its other no-file moves
+    # went to d and h)
+    g = GlyphModel()
+    g.learn([("lLJ", "N")] * 10)
+    g.learn_squares([(None, "5", chess.F5)] * 7 + [(None, "5", chess.D5)] * 3
+                    + [(None, "5", chess.H5)] * 2)
+    assert g.lost_file() == 5
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.san == "Nf5" and not d.lone_slip
 
 
 def test_half_point_as_ocr_prints_it():

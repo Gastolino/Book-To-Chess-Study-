@@ -176,6 +176,7 @@ C_UNREAD = 2.5          # a file or rank character read as a value no table allo
 WILD_WEIGHT = 0.3       # how much a failed token's resemblance to a move counts
 SQUARE_KAPPA = 4.0      # weight of the default square readings against the book's counts
 SQUARE_MIN_N = 5        # observations of a character before its learnt readings count
+LOST_FILE_SHARE = 0.5   # share of a book's moves printed with no file letter that name one file
 GLYPH_STRONG_N = 2      # whole-junk observations before a learnt glyph is trusted ...
 GLYPH_STRONG_SHARE = 0.75   # ... when this share of them name one piece
 LIGATURE_MIN_N = 3      # moves read from junk and a rank alone before the junk is taken
@@ -295,7 +296,9 @@ class Decoded:
     that gives check, no capture mark on a move that takes, no square that
     the piece leaves (long notation); or when it leaves a square the print
     shows unread (_square_unread), or reads a promotion's print as a move
-    that promotes nothing (_promotion_unread). Such a reading fits a line that went
+    that promotes nothing (_promotion_unread), or reads a rank printed with no
+    file letter before it as a square on another file than the one whose
+    letter the book is known to lose (_file_lost_elsewhere). Such a reading fits a line that went
     wrong as well as OCR's slip in a line read right, so it is a guess
     wherever it stands.
     """
@@ -502,6 +505,19 @@ class GlyphModel:
                 or n < LIGATURE_SHARE * self.use_counts[_strip_spaces(prefix)]:
             return None
         return best
+
+    def lost_file(self) -> Optional[int]:
+        """The file whose letter the book's OCR loses before a rank (the
+        Primer's and Planning's f: "\\x185" for Nf5, "5!" for f5), where its
+        moves have shown one: SQUARE_MIN_N or more moves read from a rank
+        with no file before it, LOST_FILE_SHARE of them or more to that file.
+        None otherwise (and in a text set in type, which loses no letter)."""
+        c = getattr(self, "file_counts", {}).get((False, ""))
+        n = sum(c.values()) if c else 0
+        if self.exact or n < SQUARE_MIN_N:
+            return None
+        f, k = c.most_common(1)[0]
+        return f if k >= LOST_FILE_SHARE * n else None
 
     def implies_capture(self, prefix: str) -> bool:
         """True when the book prints this junk for a piece and its capture
@@ -914,6 +930,18 @@ _BANG_RE = re.compile(r"[a-h£][1-8sSB][1lI]$")
 _TAIL_SQUARE_RE = re.compile(r"[a-h£][1-8sS]")
 
 
+def _move_in_promotion(p) -> bool:
+    """True when the text a parse keeps for a promotion's piece holds a
+    capture mark or a square. A promotion's piece holds neither: they are the
+    move's own, printed before its square and as its square ("1i'xb7" is
+    Qxb7, "'iia7" Qa7, never a queen's move to the 7th rank on another file
+    with "'xb7" or "a7" left over, nor such a move assumed for them where the
+    queen cannot take on b7 or go to a7): the capture mark and the file the
+    print shows bind the reading."""
+    return bool(p.promo) and (any(c in "xX×" for c in p.promo)
+                              or bool(_TAIL_SQUARE_RE.search(p.promo)))
+
+
 def _square_unread(m, prs) -> bool:
     """True when the reading prs of move m leaves a square the print shows
     unread: the text after a first- or eighth-rank square, kept for a
@@ -1112,6 +1140,8 @@ class _Scorer:
         mask = 0
         g = self.glyphs
         for p in parsed.parses:
+            if _move_in_promotion(p):
+                continue
             if p.whole:
                 if not g.exact:
                     for sq, a in p.dest.items():
@@ -1262,9 +1292,9 @@ class _Scorer:
             if parsed.castle and board.is_castling(m):
                 best = 0.5
             for p in parsed.parses:
-                if p.fch in self.letters or (p.whole and g.exact):
+                if p.fch in self.letters or (p.whole and g.exact) or _move_in_promotion(p):
                     continue
-                sq_c = (p.dest.get(m.to_square, 2 * C_UNREAD) if p.whole else
+                sq_c =(p.dest.get(m.to_square, 2 * C_UNREAD) if p.whole else
                         g.file_costs(p.fch, p.rch is None).get(f, C_UNREAD)
                         + g.rank_costs(p.rch, p.fch is None).get(r, C_UNREAD))
                 c = sq_c + min(self.piece_costs(p.prefix)[pt], 4.0) + (C_BANG if p.bang else 0.0)
@@ -2934,6 +2964,20 @@ def _other_square(prs, parsed, m, board) -> bool:
     return prs.rch in ("l", "I", "|") and prs.fch in "abcdefgh" and rank != 0
 
 
+def _file_lost_elsewhere(prs, m, scorer) -> bool:
+    """True when the reading prs of move m takes a rank printed with no file
+    letter before it for a square on another file than the one whose letter
+    the book's OCR is known to lose (GlyphModel.lost_file): the print, which
+    names no file, bears out no file but that one ("lLJ5", printed for Nf5
+    in a line gone wrong, read as Na5). Junk that the book prints for a piece
+    and its file together (a ligature) loses no file."""
+    if prs is None or prs.whole or prs.long or prs.fch is not None or prs.rch is None:
+        return False
+    if scorer.ligature(prs) is not None:
+        return False
+    return chess.square_file(m.to_square) != scorer.glyphs.lost_file()
+
+
 def _has_failure(node) -> bool:
     while node is not None:
         node, entry = node
@@ -3161,7 +3205,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
         lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
-            or (_other_square(prs, parsed, m, b) and not (
+            or ((_other_square(prs, parsed, m, b) or _file_lost_elsewhere(prs, m, scorer)) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
         san = b.san(m)
