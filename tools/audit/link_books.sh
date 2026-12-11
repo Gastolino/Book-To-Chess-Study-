@@ -16,4 +16,4 @@ link "Brunthaler, Heinz - My daily exercise 365 tactical tests.pdf" corpus/archi
 link "tangborn_eric_a_chess_opening_for_white_the_kings_indian_att.pdf" corpus/archive3/tangborn.pdf
 link "dokumen.pub_garry-kasparov-on-my-great-predecessors-part-1-9781857447439.epub" corpus/kasparov.epub
 link "The Soviet Chess Primer ( PDFDrive ).pdf" primer.pdf
-link "ivanchuk.pdf" corpus/ivanchuk.pdf
+link "ivanchuk-kasparov-linares-1991.pdf" corpus/ivanchuk.pdf
