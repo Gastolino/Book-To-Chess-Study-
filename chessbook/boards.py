@@ -697,6 +697,21 @@ def group_drawings(X, T=GROUP_DIST):
 
 # ---------------------------------------------------------------- naming
 
+CLEAR = (0.83, 0.06)    # an outline this like one piece's, this far ahead of every other
+
+
+def clear_piece(shape):
+    """The piece whose reference outline the drawing's matches clearly, or
+    None: in the books read, the rook's (an overlap near 0.9, 0.2 ahead of
+    any other piece), mostly the knight's, the king's and the pawn's too,
+    never the queen's or the bishop's, which the references draw unlike
+    most books (their nearest outline is often the rook's, at 0.8)."""
+    v = sorted(shape.items(), key=lambda kv: -kv[1]) if shape else []
+    if len(v) > 1 and v[0][1] >= CLEAR[0] and v[0][1] - v[1][1] >= CLEAR[1]:
+        return v[0][0]
+    return None
+
+
 def _otsu_split(values, weights):
     """The threshold that best splits weighted values in two."""
     order = np.argsort(values)
@@ -724,30 +739,66 @@ class Namer:
     W_SHAPE = 25.0      # per unit of outline overlap
     W_HEIGHT = 8.0
     W_KNOWN = 4.0       # per square of a known position
+    CLEAR_MEMBERS = 5   # a clear outline's squares count as those of this many drawings
     KING = 6.0          # per board without exactly one king of a colour
     EXTRA = 2.0         # per queen beyond one, or rook, bishop or knight beyond two
     PAWNS = 6.0         # per pawn beyond eight
 
-    def __init__(self, groups):
+    ENDGAME_MEN = 10    # a book whose boards hold this many men or fewer, half of them
+
+    def __init__(self, groups, men=None):
         # groups: dicts {"kind", "colours": "w", "b" or "wb", "members":
-        # [(board, square)], "shape": {type: iou}, "height", "known": Counter(symbol)}
+        # [(board, square)], "shape": {type: iou}, "height", "known": Counter(symbol)};
+        # men: the median number of men on the book's boards
         self.groups = groups
+        self.endgames = men is not None and men <= self.ENDGAME_MEN
         _, self.ref_heights, self.prior = references()
 
     def unary(self, g, flip):
         """Score of each allowed symbol for group g given the orientations."""
         out = {}
         H = self.tall
-        best_shape = max(g["shape"].values()) if g["shape"] else 0.0
+        shapes = sorted(g["shape"].values(), reverse=True) if g["shape"] else [0.0]
+        best_shape = shapes[0]
+        # A drawing whose outline is clearly one piece's (clear_piece) is
+        # not outvoted by its squares. The table of squares comes from games,
+        # and a book's boards are no fair draw from them: an endgame manual's
+        # rooks stand in the middle of the board, where the games put
+        # queens, and the squares of hundreds of drawings would outweigh any
+        # outline. Where the squares favour another piece of its colour than
+        # its outline, they count as those of CLEAR_MEMBERS drawings; where
+        # they agree with it, and between the colours, as all of them. Its
+        # height (measured to the square's ring, which the drawings of most
+        # books reach whatever their piece) counts not at all. In a book of
+        # endgames, whose boards the games' squares fit worst, the squares of
+        # every drawing count as those of CLEAR_MEMBERS drawings between the
+        # pieces of a colour.
+        mine = clear_piece(g["shape"])
+        clear = mine is not None
+        sq = [_square(r, c, flip.get(b, False)) for b, (r, c) in g["members"]]
+        full = {}
+        for colour in g["colours"]:
+            for t in TYPES:
+                sym = t if colour == "w" else t.lower()
+                full[sym] = float(np.log(self.prior[sym][sq]).sum()) if sq else 0.0
+        if (clear or self.endgames) and len(sq) > self.CLEAR_MEMBERS:
+            weight = self.CLEAR_MEMBERS / len(sq)
+            for colour in g["colours"]:
+                syms = [t if colour == "w" else t.lower() for t in TYPES]
+                if self.endgames:
+                    ref = max(full[x] for x in syms)
+                else:
+                    ref = full[mine if colour == "w" else mine.lower()]
+                for x in syms:
+                    if full[x] > ref or self.endgames:
+                        full[x] = ref + weight * (full[x] - ref)
         for t in TYPES:
             base = self.W_SHAPE * (g["shape"].get(t, 0) - best_shape)
-            if H:
+            if H and not clear:
                 base -= self.W_HEIGHT * ((g["height"] / H - self.ref_heights[t]) / 0.08) ** 2 / 2
             for colour in g["colours"]:
                 sym = t if colour == "w" else t.lower()
-                pr = self.prior[sym]
-                sq = [_square(r, c, flip.get(b, False)) for b, (r, c) in g["members"]]
-                s = base + (float(np.log(pr[sq]).sum()) if sq else 0.0)
+                s = base + full[sym]
                 s += self.W_KNOWN * g["known"].get(sym, 0)
                 out[sym] = s
         return out
@@ -1069,6 +1120,23 @@ def read_book_boards(pdf, diagrams, known=None, ids=None, progress=None, cells=N
     for g in groups:
         w = g["white_share"]
         g["colours"] = "w" if w > thr + COLOUR_DOUBT else "b" if w < thr - COLOUR_DOUBT else "wb"
+    # a drawing of doubtful colour whose outline is clearly one piece's is
+    # the other colour than the drawings of that piece whose colour is clear,
+    # where these are all of one colour and their paper differs from its own
+    # by twice the doubt (Dvoretsky's black rook, whose inside is lined with
+    # white, beside the white rook)
+    for g in groups:
+        t = clear_piece(g["shape"]) if g["kind"] == "piece" else None
+        if g["colours"] != "wb" or t is None:
+            continue
+        sure = [h for h in groups if h is not g and h["kind"] == "piece" and h["colours"] != "wb"
+                and len(h["members"]) >= 8 and clear_piece(h["shape"]) == t]
+        if not sure or len({h["colours"] for h in sure}) > 1:
+            continue
+        gap = min(abs(h["white_share"] - g["white_share"]) for h in sure)
+        if gap > 2 * COLOUR_DOUBT and (sure[0]["colours"] == "w") == (
+                sure[0]["white_share"] > g["white_share"]):
+            g["colours"] = "b" if sure[0]["colours"] == "w" else "w"
     # orientation from printed coordinates
     flip = {}
     texts = {}
@@ -1119,7 +1187,8 @@ def read_book_boards(pdf, diagrams, known=None, ids=None, progress=None, cells=N
                 g["kind"], g["follow"] = "follow", big[j]
                 continue
         g["kind"], g["unlike"] = "mark", True
-    namer = Namer(groups)
+    men = float(np.median([len(r["cells"]) for r in boards])) if boards else None
+    namer = Namer(groups, men)
     names, margins = namer.solve(flip)
     for k, g in enumerate(groups):
         if g["kind"] == "follow":
