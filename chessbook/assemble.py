@@ -387,6 +387,9 @@ _PAST_THREAT_RE = re.compile(
     r"(?<!the )\b(?:threatened|intended|planned|wanted)\b|"
     r"\b(?:meet|met|deal|dealt|parr[iy]|prevent|stop|avoid|defend|answer|counter|neutrali[sz]|"
     r"ward|guard|cop|fac)\w*\b(?:\s+\w+){0,4}?\s+(?:threat|plan|idea)", re.I)
+# Words that say a move was kept from being played ("preventing 23...Ng5"):
+# what the text plans after it does not go on from it.
+_PREVENTED_RE = re.compile(r"\b(?:prevent|stop|avoid|forestall|preclud|rul(?:es?|ing) out)\w*", re.I)
 # A move that ends its sentence ("Threat: ...Bg4. 14.h3"): a cue before it
 # does not reach the moves after it.
 _MOVE_STOP_RE = re.compile(r"(?:[a-h][1-8]|[+#])[!?]*\.(?:\s|$)")
@@ -2563,6 +2566,19 @@ class _Builder:
                 return False
         return True
 
+    def plan_goes_on(self, run):
+        """True when the cue before the run gives its moves as a plan or an
+        intention ("One plan is to play 27.Qf4", "the plan of 6 h3 Bh5 7 g4"),
+        not as a threat, and its sentence says of no move before it that it
+        was prevented ("preventing 23...Ng5 and intending ..."): numbered as
+        the next move of the variation that ends right before them, the
+        moves are what the side plays next there (see do_threat)."""
+        lead = self.lead_text(run.start)
+        hits = list(_THREAT_RE.finditer(lead))
+        if not hits or hits[-1].group().lower().startswith("threat"):
+            return False
+        return not _PREVENTED_RE.search(lead[:hits[-1].start()])
+
     def prev_run(self, run):
         """The run printed right before run in its chapter, or None."""
         if run.ci != self.ci or not self.all_runs:
@@ -2621,7 +2637,7 @@ class _Builder:
         if a is None or run.ply is None:
             return False
         kids = self.nodes[A]["children"]
-        if not kids:
+        if not kids and not (anchor[0] == "last" and run.ply == a + 1 and self.plan_goes_on(run)):
             return False
         if run.ply == a + 1:
             parent = A

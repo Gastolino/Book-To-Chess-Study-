@@ -998,6 +998,32 @@ def test_moves_that_meet_a_plan_are_play(tmp_path):
         [(u["text"], u["reason"]) for u in book["unattached"]]
 
 
+
+@pytest.mark.parametrize("note5, placed", [
+    # tangborn p17 "Better is 26...Nf8. ... One plan is to play 27.Qf4"
+    ("Safer is 5...Na5. One plan is to play 6.Bb5+ c6", True),
+    # kia p295 "If Black plays 5...e6 ..., I'm happy with the plan of 6 h3 Bh5 7 g4"
+    ("Safer is 5...Na5, with the plan of 6.Bb5+ c6", True),
+    # tangborn p106 "Better is 23.h4, preventing 23...Ng5 and threatening 24.Rxf7":
+    # a threat after a move the text prevents goes on from no move
+    ("Safer is 5...Na5, threatening 6.Bb5+ c6", False),
+    ("Safer is 5...Na5, preventing 6.Bb5+ and intending 6...c6", False),
+])
+def test_a_plan_goes_on_with_the_variation_it_is_printed_after(tmp_path, note5, placed):
+    """Moves the text gives as a plan or an intention ("One plan is to play
+    6.Bb5+"), numbered as the next move of the variation printed right before
+    them, which ends there, go on with that variation: the plan is what the
+    side plays next. A threat ("threatening 6.Bb5+") is a move made after a
+    pause of the other side, and stays in no line there; so does a plan
+    after a move the text says was prevented."""
+    pdf = make_book(tmp_path / "little.pdf", note5=note5)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    got = _variation_after(book, ids[8], ["Na5", "Bb5+", "c6"])
+    assert bool(got) == placed, [(u["text"], u["reason"]) for u in book["unattached"]]
+
+
 CHAPTER_GAMES = [GAME_EN,
                  ["1.d4 d5 2.c4 e6 3.Nc3 Nf6", "4.Bg5 Be7 5.e3 O-O", "6.Nf3 Nbd7 7.Rc1 c6",
                   "8.Bd3"],
