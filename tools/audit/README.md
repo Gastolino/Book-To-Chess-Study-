@@ -52,8 +52,17 @@ python3 tools/audit/score.py [CODE ...]          the success rate of each book (
 The success rate of a book is the share of its printed moves that the
 program shows green and reads as printed, with every move before them in
 their line read as printed too (OCR's slips of shape, such as "cs" for c5,
-count as printed). It is the audit's measure of progress, round after
-round; `score.py` gives it for each book and for all of them.
+count as printed), and with the print putting each of them where the line
+has it. It is the audit's measure of progress, round after round;
+`score.py` gives it for each book and for all of them. Beside the moves
+shown green against their print ("wrong"), `score.py` counts the green
+moves that agree with their print but stand where the print does not put
+them ("misplaced": hung from a move printed after them or inside a
+bracket closed before them, a pawn's print shown as a piece's move or a
+capture, a board that a doubtful move or a diagram contradicts; its
+docstring lists the reasons). `why.py` and `compare.py` name each
+misplaced move's reason. `score.py --no-path` gives the counts without
+this check, as before it.
 
 A git worktree holds no books (they are not in git), and the tests that
 read them are skipped without a word. Link them first:
