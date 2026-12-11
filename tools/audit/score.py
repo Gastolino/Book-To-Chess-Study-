@@ -30,7 +30,9 @@ WRONG. The path check reads the print only (path_check):
   - bracket: a move hangs from a move printed inside brackets that close
     before it, on the same page (the text layer's "(", ")", "[", "]"; a ")"
     after a label at a line's head, "b1)", and one inside a move's print,
-    "lt)b4", are none);
+    "lt)b4", are none), and the board it is made on is no board the print
+    gives before the brackets ("50.Kb4 Kc6 (or the other way round, 49...Kc6
+    50.Kb4 b5) 51.Ka5");
   - capture: in a typeset book, a capture whose print shows no capture mark;
   - piece: in a typeset book, a piece's move whose print is a pawn's ("f6"
     read Qf6); in a scanned one, a move of another piece than a figurine's
@@ -774,15 +776,19 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
 
     mark_why = {}
 
-    def board_printed_before(nid, here):
+    def board_printed_before(key, nid, here):
         """the board the move nid is made on is the board after a move that
         the print gives on this page or the page before, before the move and
-        in its place ("1 e4 c5 2 Nf3 e6 3 d3 ... after 3 d4", where the game's
-        own 1 e4 c5 2 Nf3 e6 comes later)"""
+        in its place, in no bracket closed before the move ("1 e4 c5 2 Nf3 e6
+        3 d3 ... after 3 d4", where the game's own 1 e4 c5 2 Nf3 e6 comes
+        later; "49...b5 50.Kb4 Kc6 (or the other way round, 49...Kc6 50.Kb4
+        b5) 51.Ka5", read after the bracket's 50...b5)"""
         p = nodes[nid].get("parent")
         b = board_key(nodes[p].get("fen")) if p in nodes else None
         return bool(b) and any(here[0] - 1 <= pos[k][0] and pos[k] < here and node_of[k] != p
-                               and mark_why.get(k) is None for k in on_board.get(b, ()))
+                               and mark_why.get(k) is None
+                               and set(depth.get(k, ())) <= set(depth.get(key, ()))
+                               for k in on_board.get(b, ()))
 
     def mark_edge(key, nid):
         """why the mark key of node nid stands where the print does not put
@@ -803,7 +809,7 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
                   and (mark_why.get(k) is None
                        or (mark_why.get(k) == "order" and pos[k] == (here[0], here[1] - 1)))]
         if not before:
-            return None if board_printed_before(nid, here) else "order"
+            return None if board_printed_before(key, nid, here) else "order"
         if any(pos[k][0] < here[0] for k in before):
             return None
         if key not in depth:
@@ -811,7 +817,7 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         known = [k for k in before if k in depth]
         if not known or any(set(depth[k]) <= set(depth[key]) for k in known):
             return None
-        return "bracket"
+        return None if board_printed_before(key, nid, here) else "bracket"
 
     node_of = {k: nid for nid, keys in of_node.items() for k in keys}
     order = sorted(node_of, key=pos.get)

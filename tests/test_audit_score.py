@@ -496,3 +496,26 @@ def test_a_diagram_whose_moves_begin_again_is_another_position():
     book["nodes"]["c"].update(number=2, black=False)
     _, cls = classes(book)
     assert cls["Kd8@40,100"] == ("misplaced", "diagram")
+
+
+def test_a_move_after_a_bracket_on_the_board_printed_before_it():
+    # the Primer p307: "If 49...b5 50.Kb4 Kc6 (or the other way round, 49...Kc6
+    # 50.Kb4 b5) 51.Ka5", read after the bracket's 50...b5: the same board
+    rows = [
+        ("a", None, "e4", "e4", "ok", 1, 10, 0),
+        ("b", "a", "e5", "e5", "ok", 1, 40, 0),
+        ("c", "b", "Nf3", "Nf3", "ok", 1, 70, 0),
+        ("d", "c", "Nc6", "Nc6", "ok", 1, 100, 0),
+        ("v", "a", "Nc6", "Nc6", "ok", 1, 160, 0),      # (1...Nc6 2.Nf3 e5)
+        ("w", "v", "Nf3", "Nf3", "ok", 1, 190, 0),
+        ("x", "w", "e5", "e5", "ok", 1, 220, 0),
+        ("y", "x", "Bb5", "Bb5", "ok", 1, 280, 0),      # 3.Bb5, after the bracket
+    ]
+    brackets = {1: {"lines": [[0, 95, 600, 115]], "brackets": [[0, 150, "("], [0, 250, ")"]]}}
+    _, cls = classes(reading(rows), brackets=brackets)
+    assert cls["Bb5@280,100"] == ("read",)
+    # where the line before the bracket reaches another board, the move hangs
+    # from the bracket's line
+    rows[3] = ("d", "c", "Nf6", "Nf6", "ok", 1, 100, 0)
+    _, cls = classes(reading(rows), brackets=brackets)
+    assert cls["Bb5@280,100"] == ("misplaced", "bracket")
