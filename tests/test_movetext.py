@@ -303,6 +303,31 @@ def test_square_left_over_is_no_certain_reading():
     assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
 
 
+
+def test_a_lost_file_letter_is_read_only_as_the_file_the_book_loses():
+    """Planning's OCR loses the f-file's letter before a rank ("lbS" for
+    Nf5): a rank printed with no file before it reads as the f-file's square
+    with certainty. Read as a square on another file ("lLJ5", printed for
+    15 Nf5 in a line gone wrong before it, read as Na5; ".15" for 44 Qf5 read
+    as Qg5), nothing in the print bears the file out: a guess, never green."""
+    g = GlyphModel()
+    g.learn([("lLJ", "N")] * 10)
+    g.learn_squares([(None, "5", chess.F5)] * 9 + [(None, "5", chess.A5)] * 2)
+    assert g.lost_file() == 5
+    toks = find_sequences("15 lLJ5 a6", dotless=True)[0].tokens
+    # no knight reaches f5: the knight's move to a5 is no certain reading
+    b = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/1N6/PPPP1PPP/RNBQKB1R w KQkq - 0 15")
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.san == "Na5" and d.lone_slip
+    # where one does, the move to f5 is read as printed
+    b = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/4N3/PPPP1PPP/RNBQKB1R w KQkq - 0 15")
+    d = decode(b, toks, glyphs=g)[0]
+    assert d.san == "Nf5" and not d.lone_slip
+    # a book that has shown no such habit loses no file it can be trusted with
+    d = decode(b, toks, glyphs=GlyphModel())[0]
+    assert d.san == "Nf5" and d.lone_slip
+
+
 def test_half_point_as_ocr_prints_it():
     # "Yz-Yz" is OCR's "½-½" (kia pp. 23, 99, 154; gpa p58): the result, which
     # ends the game, and no move of it
