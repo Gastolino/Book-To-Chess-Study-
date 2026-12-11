@@ -834,3 +834,16 @@ def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
     board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
     d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
     assert d.san == "Rd8+" and not d.lone_slip
+
+
+def test_a_promotion_piece_printed_as_five_characters_of_junk():
+    """Brunthaler p155 prints "3.h7-h8Q+" with its queen's figurine, which
+    the text layer holds as five characters ("h7-h8'l!i'+", the junk its
+    queen's moves show too): the junk after the pawn's last-rank square is
+    the new piece, however long the book's junk for it is."""
+    g = GlyphModel()
+    g.learn([("'l!i'", "Q")] * 5)
+    board = chess.Board("8/6kP/8/8/8/8/8/K7 w - - 0 1")
+    for text in ("1.h7-h8'l!i'+ Kxh8", "1.h8'l!i'+ Kxh8"):
+        decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+        assert [(d.san, d.status) for d in decs] == [("h8=Q+", "ok"), ("Kxh8", "ok")], text

@@ -836,7 +836,10 @@ def _enumerate_parses(core: str) -> list:
         heads.append((core[:eq], core[eq + 1:]))
     else:
         heads.append((core, None))
-        for t in (1, 2, 3, 4):
+        # a promotion's piece after the last rank, printed without "=": a
+        # letter or a figurine's junk, which OCR may make five characters
+        # long (Brunthaler's queen "'l!i'" in "h7-h8'l!i'+")
+        for t in (1, 2, 3, 4, 5):
             if n - t >= 2 and core[n - t - 1] in RANK_READ:
                 rr = RANK_READ[core[n - t - 1]]
                 if 0 in rr or 7 in rr:
