@@ -205,6 +205,57 @@ def test_rooks_of_an_endgame_book(tmp_path):
     assert sq >= 0.995 and whole >= 0.9, (sq, whole)
 
 
+def test_white_queen_drawn_nearly_as_dark_as_the_black_one(tmp_path):
+    """The Life and Games of Mikhail Tal draws its white queen nearly as
+    dark as the black one, with paper only in thin strokes across the crown:
+    the drawings of both queens fall into one group, and every white queen
+    read as a second black one (304 boards with two black queens, three
+    white queens in 364 boards). On each board one of the two is White's:
+    the difference the pairs share tells which, and the white queens read
+    white."""
+    q = cv2.resize(_pieces()["q"], (SQ, SQ), interpolation=cv2.INTER_AREA) < 128
+    dark = q.copy()
+    ys, _ = np.nonzero(q)
+    for frac in (0.5, 0.75):
+        y = int(ys.min() + frac * (ys.max() - ys.min()))
+        row = np.nonzero(q[y])[0]
+        a, b = row.min(), row.max()
+        dark[y:y + 2, int(a + 0.25 * (b - a)):int(b - 0.25 * (b - a)) + 1] = False
+    fens, queens = [], []
+    for fen in positions(400, seed=5):
+        b = chess.Board(fen + " w - - 0 1")
+        if len(b.pieces(chess.QUEEN, chess.WHITE)) == len(b.pieces(chess.QUEEN, chess.BLACK)) == 1:
+            fens.append(fen)
+            queens.append(next(iter(b.pieces(chess.QUEEN, chess.WHITE))))
+        if len(fens) == 40:
+            break
+    doc = pymupdf.open()
+    recs = []
+    for k, (fen, wq) in enumerate(zip(fens, queens)):
+        if k % 4 == 0:
+            page = doc.new_page(width=420, height=640)
+        img = draw_board(fen)
+        r, c = 7 - chess.square_rank(wq), chess.square_file(wq)
+        cell = img[6 + r * SQ:6 + (r + 1) * SQ, 6 + c * SQ:6 + (c + 1) * SQ]
+        cell[:] = 255 if (r + c) % 2 == 0 else 150
+        cell[cv2.dilate(boards._fill(dark).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0] = 255
+        cell[dark] = 0
+        ok, png = cv2.imencode(".png", img)
+        col, row = k % 2, (k % 4) // 2
+        rect = pymupdf.Rect(30 + 190 * col, 40 + 290 * row, 200 + 190 * col, 210 + 290 * row)
+        page.insert_image(rect, stream=png.tobytes())
+        recs.append({"page": doc.page_count, "rect": [round(v, 1) for v in rect],
+                     "pixels": [img.shape[1], img.shape[0]]})
+    pdf = tmp_path / "dark_queen.pdf"
+    doc.save(pdf)
+    res = boards.read_book_boards(pdf, recs)
+    read = [chess.Board(res[f"p{k // 4 + 1}-{k % 4 + 1}"]["fen"]).piece_at(s)
+            for k, s in enumerate(queens)]
+    assert sum(p == chess.Piece(chess.QUEEN, chess.WHITE) for p in read) >= 38, read
+    sq, whole = score(res, fens)
+    assert sq >= 0.995 and whole >= 0.9, (sq, whole)
+
+
 def test_one_drawing_is_one_group():
     """The first pass seeds a group with whichever drawing comes first: two
     drawings of one piece a little more than GROUP_DIST apart start two
