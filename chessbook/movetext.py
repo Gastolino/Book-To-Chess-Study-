@@ -1112,10 +1112,10 @@ class _Scorer:
         mask = 0
         g = self.glyphs
         for p in parsed.parses:
-            if p.promo and any(c in "xX×" for c in p.promo):
-                # a promotion's piece holds no capture mark: the "x" is the
-                # move's own, before its square ("1i'xb7" is Qxb7, never a
-                # queen's move to the 7th rank with "'xb7" left over)
+            if p.promo and (any(c in "xX×" for c in p.promo) or _TAIL_SQUARE_RE.search(p.promo)):
+                # a promotion's piece holds no capture mark and no square:
+                # they are the move's own ("1i'xb7" is Qxb7, ".if3" Bf3, never
+                # a move to the 7th or 1st rank with "'xb7" or "f3" left over)
                 continue
             if p.whole:
                 if not g.exact:
