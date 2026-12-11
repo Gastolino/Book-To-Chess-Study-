@@ -712,6 +712,53 @@ def clear_piece(shape):
     return None
 
 
+ONE_A_SIDE = "QK"       # pieces of which a side has one, in all but a few positions
+BOTH_SIDES = 8          # boards with two drawings of a group, at least, to split it
+PAIRED = 0.25           # and this share of its boards at least (one side's queen
+                        # stands twice on a board after a promotion only)
+
+
+def both_sides(groups, types, feature):
+    """{group: the members that are White's} for every group that holds
+    both sides' drawings of a piece of which a side has one (ONE_A_SIDE: its
+    outline and squares, types[k], are those of a queen or a king): one that
+    stands twice on BOTH_SIDES of its boards at least, and on half of them at
+    least. A book may draw its two queens so much alike that their drawings
+    fall into one group (The Life and Games of Mikhail Tal draws the white
+    queen nearly as dark as the black one, with paper only in thin strokes
+    across the crown; Dvoretsky's Endgame Manual groups the outlined and the
+    solid queen): the white queen then reads as a second black one, or the
+    pair, two queens of a side on many boards, as some other piece. On every
+    board with two of the group's drawings one is White's and one Black's:
+    the difference between them that the boards share (the main axis of the
+    differences of the pairs, whatever their order) is the difference
+    between the sides, and its end with more paper is White's (as between
+    the groups). feature(member) is the drawing's grouping feature; a
+    drawing alone on its board is White's when it lies nearer to White's
+    drawings of the pairs along that axis."""
+    out = {}
+    for k, g in enumerate(groups):
+        if g["kind"] != "piece" or types[k] not in ONE_A_SIDE:
+            continue
+        per_board = defaultdict(list)
+        for m in g["members"]:
+            per_board[m[0]].append(m)
+        pairs = [v for v in per_board.values() if len(v) == 2]
+        if len(pairs) < BOTH_SIDES or len(pairs) < len(per_board) * PAIRED:
+            continue
+        D = np.array([feature(a) - feature(b) for a, b in pairs], np.float64)
+        axis = np.linalg.svd(D, full_matrices=False)[2][0]
+        if axis.sum() < 0:
+            axis = -axis                    # towards paper: White's end
+        at = {m: float(feature(m) @ axis) for m in g["members"]}
+        hi = [max(v, key=at.get) for v in pairs]
+        lo = [min(v, key=at.get) for v in pairs]
+        cut = (np.mean([at[m] for m in hi]) + np.mean([at[m] for m in lo])) / 2
+        out[k] = set(hi) | {m for v in per_board.values() if len(v) != 2 for m in v
+                            if at[m] > cut}
+    return out
+
+
 def _otsu_split(values, weights):
     """The threshold that best splits weighted values in two."""
     order = np.argsort(values)
@@ -813,11 +860,9 @@ class Namer:
             c += self.PAWNS * max(0, cnt[case("P")] - 8)
         return c
 
-    def solve(self, flip):
-        """(names, margins): a symbol (or None for marks) for every group,
-        and how far its name's score is ahead of the next best."""
-        gs = self.groups
-        hs = sorted((g["height"], len(g["members"])) for g in gs if g["kind"] == "piece")
+    def _measure(self):
+        """The height of the book's tall pieces (self.tall)."""
+        hs = sorted((g["height"], len(g["members"])) for g in self.groups if g["kind"] == "piece")
         self.tall = None
         if hs:
             tot = sum(n for _, n in hs)
@@ -827,6 +872,23 @@ class Namer:
                 if acc >= 0.9 * tot:
                     self.tall = h
                     break
+
+    def types(self, flip):
+        """The piece (an upper-case letter) that each group's outline,
+        height, squares and known positions favour, whatever its colour and
+        the other groups; None for marks."""
+        self._measure()
+        out = []
+        for g in self.groups:
+            u = self.unary(g, flip) if g["kind"] == "piece" else None
+            out.append(max(u, key=u.get).upper() if u else None)
+        return out
+
+    def solve(self, flip):
+        """(names, margins): a symbol (or None for marks) for every group,
+        and how far its name's score is ahead of the next best."""
+        gs = self.groups
+        self._measure()
         U = [self.unary(g, flip) if g["kind"] == "piece" else None for g in gs]
         lab = [max(u, key=u.get) if u else None for u in U]
         per_board = [Counter(b for b, _ in g["members"]) for g in gs]
@@ -1150,6 +1212,7 @@ def read_book_boards(pdf, diagrams, known=None, ids=None, progress=None, cells=N
             flip[bi] = True
     # positions known beforehand: given FENs, and printed initial positions
     group_of = {key: lab[k] for k, key in enumerate(keys)}
+    known_sym = {}
     for bi, r in enumerate(boards):
         fen = known.get(r["id"])
         occ = set(r["cells"])
@@ -1167,6 +1230,7 @@ def read_book_boards(pdf, diagrams, known=None, ids=None, progress=None, cells=N
                 for sq in occ & want:
                     p = bd.piece_at(_square(sq[0], sq[1], fl))
                     groups[group_of[(bi, sq)]]["known"][p.symbol()] += 1
+                    known_sym[(bi, sq)] = p.symbol()
                 if fl != flip.get(bi, False):
                     flip[bi] = fl
                 break
@@ -1214,6 +1278,34 @@ def read_book_boards(pdf, diagrams, known=None, ids=None, progress=None, cells=N
             changed = True
     if changed:
         names, margins = namer.solve(flip)
+    # a group of one side's queen or king that holds both sides' drawings is
+    # split in two, one group for each side, and the groups are named again
+    # (once the boards' orientation is known: the squares tell the pieces)
+    pos = {key: k for k, key in enumerate(keys)}
+    split = both_sides(groups, namer.types(flip), lambda m: X[pos[m]])
+    for k, whites in split.items():
+        g = groups[k]
+        blacks = [m for m in g["members"] if m not in whites]
+        new = dict(g)
+        groups.append(new)
+        j = len(groups) - 1
+        for grp, mem, colour in ((g, blacks, "b"), (new, [m for m in g["members"] if m in whites], "w")):
+            cells = [boards[b]["cells"][sq] for b, sq in mem]
+            mask = np.mean([c["mask"] for c in cells], 0) > 0.5
+            grp.update(members=mem, colours=colour, mask=mask, shape=shape_scores(mask),
+                       white_share=float(np.mean([c["white"] for c in cells])),
+                       known=Counter(known_sym[m] for m in mem if m in known_sym))
+        idx = [pos[m] for m in new["members"]]
+        lab[idx] = j
+        for m in new["members"]:
+            group_of[m] = j
+        C = np.vstack([C, X[idx].mean(0, keepdims=True)])
+        C[k] = X[[pos[m] for m in blacks]].mean(0)
+    if split:
+        names, margins = namer.solve(flip)
+        for k, g in enumerate(groups):
+            if g["kind"] == "follow":
+                names[k], margins[k] = names[g["follow"]], margins[g["follow"]]
     # how close each drawing is to its group, against the nearest group
     # that carries another name
     tag = [(g["kind"] != "mark", names[k]) for k, g in enumerate(groups)]
