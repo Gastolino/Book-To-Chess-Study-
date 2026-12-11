@@ -346,7 +346,34 @@ def test_wide_picture_of_a_whole_board_is_a_board(tmp_path):
     _, diagrams, _, _ = stage1_inspect.inspect_page(pymupdf.open(pdf), 0)
     assert list(selection.picture_kinds(diagrams).values()) == [
         "board", "board_plus", "partial", "partial"]
-    assert [d.get("whole") for d in diagrams] == [False, True, False, False]
+    assert [d.get("whole") for d in diagrams] == [True, True, False, False]
+
+
+def test_small_square_picture_of_a_whole_board_is_a_board(tmp_path):
+    """A book may print some of its boards smaller than the rest (Silman's
+    answers to the tests: 86 pt against 128 pt, p457 "Diagram 66"). A square
+    picture well below the book's board size is a board where the grid
+    inside it is a whole board; a corner of a board (the Primer's 4 x 4
+    "Mate with queen" boards, p38) is not."""
+    import stage1_inspect
+    from chessbook import selection
+    img = draw_board("r1qn1k2/2p2pp1/p2p3p/1p1P2b1/3P2N1/P6P/1P3PP1/R1B1Q1K1")
+    corner = img[:4 * SQ + 6, -4 * SQ - 6:]
+    doc = pymupdf.open()
+    sizes = [(img, 130)] * 5 + [(img, 86), (corner, 86)]
+    for k, (pic, w) in enumerate(sizes):
+        if k % 3 == 0:
+            page = doc.new_page(width=420, height=640)
+        ok, png = cv2.imencode(".png", pic)
+        y = 20 + 200 * (k % 3)
+        page.insert_image(pymupdf.Rect(60, y, 60 + w, y + w * pic.shape[0] / pic.shape[1]),
+                          stream=png.tobytes())
+    pdf = tmp_path / "small.pdf"
+    doc.save(pdf)
+    d = pymupdf.open(pdf)
+    diagrams = [x for i in range(d.page_count) for x in stage1_inspect.inspect_page(d, i)[1]]
+    kinds = list(selection.picture_kinds(diagrams).values())
+    assert kinds == ["board"] * 6 + ["partial"], kinds
 
 
 def test_grid_located_inside_a_margin():

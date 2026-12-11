@@ -144,12 +144,12 @@ def stacked_boards(doc, xref, rect):
 
 
 def whole_inside(doc, xref, rect):
-    """True when a picture that is no square holds a whole board all the
-    same (boards.whole_board): ClearScan keeps a board with its margin and
-    rank digits as one picture wider than tall. A part of a board, or two
-    of them side by side, is not whole; a square picture is not looked at."""
-    if abs(rect.width / rect.height - 1) <= 0.12:
-        return False
+    """True when the picture holds a whole board (boards.whole_board): a
+    picture that is no square all the same (ClearScan keeps a board with its
+    margin and rank digits as one picture wider than tall), and a square one
+    smaller than the book's boards (Silman prints the boards of his answers
+    at two thirds of the size of the others). A part of a board, or two of
+    them side by side, is not whole."""
     from chessbook import boards
     try:
         return boards.whole_board(boards.picture_gray(doc, xref))
