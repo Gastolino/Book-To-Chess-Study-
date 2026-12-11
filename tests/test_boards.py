@@ -165,6 +165,46 @@ def test_white_queen_on_a_dark_square(tmp_path):
     assert sq >= 0.995 and whole >= 0.9, (sq, whole)
 
 
+def endgames(n, seed=11):
+    """n positions of rook endings: the kings near their first ranks, a
+    rook of each colour anywhere, one to three pawns each."""
+    rng = random.Random(seed)
+    out = []
+    while len(out) < n:
+        b = chess.Board(None)
+
+        def put(sym, ranks):
+            while True:
+                s = chess.square(rng.randrange(8), rng.choice(list(ranks)))
+                if not b.piece_at(s):
+                    b.set_piece_at(s, chess.Piece.from_symbol(sym))
+                    return
+        put("K", range(0, 2))
+        put("k", range(6, 8))
+        put("R", range(8))
+        put("r", range(8))
+        for _ in range(rng.randrange(1, 4)):
+            put("P", range(1, 5))
+        for _ in range(rng.randrange(1, 4)):
+            put("p", range(3, 7))
+        out.append(b.board_fen())
+    return out
+
+
+def test_rooks_of_an_endgame_book(tmp_path):
+    """An endgame manual's rooks stand anywhere on the board, where the
+    games that the table of squares comes from put queens and knights
+    rather than rooks (Dvoretsky's Endgame Manual: 800 rooks read as queens,
+    no rook in 996 boards). A drawing whose outline is clearly a rook's is a
+    rook all the same: its squares break no clear outline."""
+    fens = endgames(40)
+    pdf = tmp_path / "endings.pdf"
+    recs = make_pdf(pdf, fens)
+    res = boards.read_book_boards(pdf, recs)
+    sq, whole = score(res, fens)
+    assert sq >= 0.995 and whole >= 0.9, (sq, whole)
+
+
 def test_one_drawing_is_one_group():
     """The first pass seeds a group with whichever drawing comes first: two
     drawings of one piece a little more than GROUP_DIST apart start two
