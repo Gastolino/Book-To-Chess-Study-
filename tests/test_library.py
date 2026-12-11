@@ -102,6 +102,72 @@ def test_a_reading_from_before_the_puzzles_gets_its_puzzles(tmp_path, monkeypatc
     assert driver.STATE["book"]["puzzles"] == want
 
 
+def test_a_scan_is_told_from_a_book_set_in_type(tmp_path):
+    """pdftext.scanned, which the library shows under a book's title: a book set
+    in type is no scan; a book whose text OCR made (an OCR program produced it,
+    or its text is invisible over the pictures of its pages) is one, and so is a
+    book of pictures of its pages with no text at all; a book set in type over
+    a picture of each whole page (a paper texture) stays a book set in type."""
+    import pymupdf
+    from chessbook import pdftext as pt
+    from test_assemble import make_book
+    typeset = pymupdf.open(make_book(tmp_path / "typeset.pdf"))
+    assert pt.exact_text(typeset) and pt.picture_pages(typeset) == 0 and pt.scanned(typeset) is False
+    ocr = pymupdf.open(make_book(tmp_path / "ocr.pdf", ocr=True))
+    assert pt.scanned(ocr) is True
+    # pictures of the pages, with no text
+    out = pymupdf.open()
+    for page in typeset:
+        p = out.new_page(width=page.rect.width, height=page.rect.height)
+        p.insert_image(p.rect, pixmap=page.get_pixmap(dpi=72))
+    out.save(tmp_path / "pictures.pdf")
+    pictures = pymupdf.open(tmp_path / "pictures.pdf")
+    assert not pt.exact_text(pictures) and pt.picture_pages(pictures) == 1 and pt.scanned(pictures) is True
+    # the same pictures under OCR's invisible text, in a font that names no OCR program
+    hidden = pymupdf.open(tmp_path / "pictures.pdf")
+    for page in hidden:
+        page.insert_text((40, 100), "1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 " * 4, fontname="tiro", fontsize=9,
+                         render_mode=3)
+    hidden.save(tmp_path / "hidden.pdf")
+    hidden = pymupdf.open(tmp_path / "hidden.pdf")
+    assert pt.picture_pages(hidden) == 1 and pt.scanned(hidden) is True
+    # set in type over a grey picture of each whole page
+    textured = pymupdf.open(make_book(tmp_path / "textured.pdf"))
+    paper = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 8, 8), False)
+    paper.clear_with(235)
+    for page in textured:
+        page.insert_image(page.rect, pixmap=paper, overlay=False)
+    textured.save(tmp_path / "textured-paper.pdf")
+    textured = pymupdf.open(tmp_path / "textured-paper.pdf")
+    assert 0 < pt.picture_pages(textured) < 0.5 and pt.scanned(textured) is False
+
+
+def test_the_reading_says_whether_the_book_is_a_scan(tmp_path, monkeypatch, garbled):
+    """The reading tells the library whether the book is a scan, with the title
+    and the pages it reports already (the "index" message), keeps it in the
+    stored reading, and a stored reading says it again; a reading stored
+    before the library knew says nothing (the library shows the format)."""
+    from test_assemble import make_book
+    driver = _driver(tmp_path, monkeypatch)
+    plain = make_book(tmp_path / "plain.pdf")
+    for pdf, scanned in ((garbled, True), (plain, False)):
+        driver.start(str(pdf))
+        index = next(e for e in _drain(driver) if e["type"] == "index")
+        assert index["scanned"] is scanned and index["title"] and index["pages"] == driver.STATE["book"]["page_count"]
+        assert driver.STATE["book"]["scanned"] is scanned
+        saved = tmp_path / f"reading-{scanned}.bin"
+        saved.write_bytes(driver.save_reading())
+        driver.STATE.clear()
+        assert json.loads(driver.restore(str(pdf), str(saved)))[0]["scanned"] is scanned
+    driver.process(str(plain), lambda *_: None)
+    del driver.STATE["book"]["scanned"]
+    old = tmp_path / "old.bin"
+    old.write_bytes(driver.save_reading())
+    driver.STATE.clear()
+    first = json.loads(driver.restore(str(plain), str(old)))[0]
+    assert first["type"] == "index" and first["scanned"] is None
+
+
 def test_a_reading_without_thumbnails_is_saved_again_with_them(tmp_path, monkeypatch, garbled):
     """A reading stored before the thumbnails went into it draws them once,
     asks to be saved again, and keeps the version of the code that made it
@@ -588,8 +654,21 @@ def test_the_server_under_wrangler(tmp_path):
                                  {"x-reading-version": "abc123", "x-reading-size": "99"})
         assert json.loads(body)["book"]["reading"]["version"] == "abc123"
         assert site.call("GET", f"books/{bid}/reading") == (200, gz)
+        # whether the book is a scan: not known until the app says, then kept and listed
+        assert book["scanned"] is None
+        patch = lambda fields: json.loads(site.call(  # noqa: E731
+            "PATCH", f"books/{bid}", json.dumps(fields).encode())[1])["book"]
+        assert patch({"title": "A Little Book", "pages": 12, "scanned": True})["scanned"] is True
+        listed = json.loads(site.call("GET", "books")[1])["books"][0]
+        assert listed["scanned"] is True and listed["title"] == "A Little Book" and listed["pages"] == 12
+        assert patch({"scanned": False})["scanned"] is False
+        assert patch({"scanned": "yes"})["scanned"] is False
         assert site.call("DELETE", f"books/{bid}")[0] == 200
         assert json.loads(site.call("GET", "books")[1])["books"] == []
+        # the flag goes with the book
+        assert site.call("PUT", "books/" + bid, pdf, {"x-file-name": "little%20book.pdf"})[0] == 201
+        assert json.loads(site.call("GET", "books")[1])["books"][0]["scanned"] is None
+        assert site.call("DELETE", f"books/{bid}")[0] == 200
         assert site.call("GET", f"books/{bid}/reading")[0] == 404
         assert site.call("GET", f"books/{bid}/bookmarks")[0] == 404
     finally:
@@ -656,6 +735,8 @@ def test_library_end_to_end(tmp_path):
             "the second device holds the correction",
             "the place reaches the server at once when the page is hidden",
             "the page loaded again comes back to the book at the move, from the server's library",
-            "removed books are gone from the library"} <= names
+            "removed books are gone from the library",
+            "the library lists the book with its place",
+            "the server keeps whether the book was scanned, and the block says it"} <= names
     print(json.dumps(res["timings"], indent=1))
     print("\n".join(res["notes"]))

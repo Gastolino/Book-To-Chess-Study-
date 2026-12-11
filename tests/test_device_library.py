@@ -3,8 +3,9 @@ the static site that GitHub Pages serves, with no server: a book added once
 opens again without being read, with its corrections and at its place, after
 the browser is started again; a book saved as a book file (.chessbook) opens
 in another browser profile the same way; removing a book leaves nothing
-behind; an EPUB is laid out into a PDF and kept as one, and known again
-(tests/device_library_e2e.js).
+behind; an EPUB is laid out into a PDF and kept as one, and known again;
+each book shows as a block with its title, whether it was scanned under the
+title, and the page last read in its corner (tests/device_library_e2e.js).
 
 The test needs a local Pyodide distribution and the PyMuPDF and python-chess
 wheels for Pyodide (CHESSBOOK_PYODIDE, CHESSBOOK_WHEELS, as
@@ -93,7 +94,8 @@ def test_device_library_end_to_end(tmp_path):
                     "--local", str(PYODIDE), "--pymupdf", str(_wheel("pymupdf-*.whl")),
                     "--chess", str(_wheel("chess-*.whl"))], check=True)
     books = [b for b in os.environ.get("CHESSBOOK_DEVICE_BOOKS", "").split(",") if b]
-    if len(books) < 2:
+    generated = len(books) < 2
+    if generated:
         import pymupdf
         from test_assemble import make_book
         from test_corrections import GARBLED, NOTE
@@ -148,7 +150,14 @@ def test_device_library_end_to_end(tmp_path):
             "offline, the app opens and the book shows its page",
             "an EPUB is kept as the PDF it is laid out into",
             "the library lists the EPUB by its title, marked as laid out from an EPUB",
-            "adding the same EPUB again says the library holds it and opens it"} <= names
+            "adding the same EPUB again says the library holds it and opens it",
+            "the reading's word on whether the book was scanned is kept in its record",
+            "each block names its book and says under its title whether it was scanned",
+            "the library lists the book with its place, in the block's corner with the arrow",
+            "the blocks' corners are cut, and the title stands at the top"} <= names
+    if generated:
+        # the book with OCR's text (its producer an OCR program) is a scan; the other is set in type
+        assert res["kinds"] == ["Scanned", "Digital"], res["kinds"]
     print(json.dumps(res["timings"], indent=1))
     print(json.dumps(res["storage"], indent=1))
     print("\n".join(res["notes"]))

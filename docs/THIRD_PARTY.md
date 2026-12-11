@@ -23,9 +23,10 @@ The files are not kept in this repository.
 
 ## Fonts
 
-DM Sans and Geist Mono, embedded in every page, are under the SIL Open
-Font License, version 1.1 (`chessbook/assets/fonts/LICENSE-DMSans.txt` and
-`LICENSE-GeistMono.txt`).
+DM Sans and Geist Mono, embedded in every page, and Source Serif 4, embedded
+in the app's start page (the library), are under the SIL Open Font License,
+version 1.1 (`chessbook/assets/fonts/LICENSE-DMSans.txt`,
+`LICENSE-GeistMono.txt` and `LICENSE-SourceSerif4.txt`).
 
 ## Piece drawings
 

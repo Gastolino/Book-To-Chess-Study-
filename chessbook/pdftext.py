@@ -1024,6 +1024,52 @@ def exact_text(doc):
     return c["exact"]
 
 
+PICTURE_SAMPLE = 24       # the pages looked at for pictures of pages, spread over the book
+PICTURE_COVER = 0.85      # one picture over this share of a page: a picture of the page
+PICTURE_TEXT = 200        # fewer visible characters than this on such a page: little or no text
+
+
+def picture_pages(doc):
+    """The share of the book's pages that are a picture of the page with
+    little or no visible text (a scan without OCR, or one whose OCR text the
+    reader does not see), from PICTURE_SAMPLE pages spread evenly over the
+    book. A cover is such a page too, so a book needs most of its pages so
+    for a scan."""
+    doc = _as_doc(doc)
+    n = doc.page_count
+    if not n:
+        return 0.0
+    k = min(n, PICTURE_SAMPLE)
+    picks = sorted({round(i * (n - 1) / (k - 1)) for i in range(k)} if k > 1 else {0})
+    found = 0
+    for i in picks:
+        page = doc[i]
+        area = abs(page.rect) or 1
+        cover = 0.0
+        for info in page.get_image_info():
+            cover = max(cover, abs(pymupdf.Rect(info["bbox"]) & page.rect) / area)
+        if cover < PICTURE_COVER:
+            continue
+        seen = sum(len(s["chars"]) for s in page.get_texttrace() if s["type"] not in (3, 7))
+        if seen < PICTURE_TEXT:
+            found += 1
+    return found / len(picks)
+
+
+def scanned(doc):
+    """True when the book is a scan: its text is OCR's (exact_text is False:
+    an OCR program made the PDF, or OCR's fonts or invisible text hold its
+    characters, or it has no text at all), or most of its pages are pictures
+    of pages with little or no visible text (picture_pages). False for a book
+    set in type into the PDF, and so for an EPUB that the program lays out.
+    The library says which of the two a book is."""
+    doc = _as_doc(doc)
+    c = _cache(doc)
+    if "scanned" not in c:
+        c["scanned"] = (not exact_text(doc)) or picture_pages(doc) > 0.5
+    return c["scanned"]
+
+
 class _Ctx:
     """Fast lookups built once from a fonts dict."""
 

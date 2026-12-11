@@ -4,7 +4,9 @@ Every HTML page this project produces (the reader, the contents and selection
 page, and the stage reports) follows this guide. The owner of the project set
 the direction: a simple, minimal interface in a modern style, with elegant
 use of type, fine lines as dividers, and a clear distinction between text and
-chess notation.
+chess notation. The app's start page, the library, follows a look of its own
+that the owner chose later; "The library page" below sets it, and the rest of
+the guide holds there wherever that section says nothing.
 
 ## Type
 
@@ -158,6 +160,68 @@ next page's top left after a turn forward and at the previous page's bottom
 right after a turn back, above the board and the bar at the foot of the
 window. With reduced motion nothing slides or fades: the page changes at
 once.
+
+## The library page
+
+The owner asked for the look of a picture of a phone page for the library (the
+app's start page, `tools/build_web.py` and `web/library.js`): a small bold
+wordmark over a hairline, a large serif heading, then a stack of blocks of
+colour, one for each item, with two corners cut on the diagonal, a line icon
+and a serif title at the top, empty colour below, and an arrow in the bottom
+right corner. On this page alone, and in place of the rules above that forbid
+them, there are filled blocks, a serif, a wordmark in capitals and weights
+other than 400 and 500. The reader in its frame keeps the rest of the guide.
+
+- **The head.** The wordmark "Chess Books" with the small still book before
+  it, in DM Sans 15px at weight 800, in capitals with 0.04em of letter
+  spacing, over a 1px hairline in the secondary text colour. Under it the
+  heading "Your library" in Source Serif 4 at weight 400, 46px on a phone and
+  64px from 720px wide.
+- **Source Serif 4** (variable in weight and optical size, so that large
+  sizes take its display cut) sets the heading, the books' titles and "Add a
+  book". It is embedded in the start page only (`style.library_css()`), with
+  its licence in `chessbook/assets/fonts/`; the reader's pages do not carry it.
+- **The blocks.** Each book is a block the width of the page on a phone, in two
+  columns from 720px wide, 12px apart (16px in two columns). The colours go in
+  turn: terracotta orange, sage green, warm stone and a mid blue; the blue is
+  lighter than the picture's (`#4b61ad`), so that the text on it keeps 4.5:1.
+  In the dark scheme the blocks are four greys in the same order, under the
+  light text colour.
+
+  | Token | Light | Dark |
+  |---|---|---|
+  | `--block-1` | `#df6c40` orange | `#4d4d4b` |
+  | `--block-2` | `#8a8c74` sage | `#424240` |
+  | `--block-3` | `#c6baae` stone | `#5a5a57` |
+  | `--block-4` | `#6d84d5` blue | `#383836` |
+
+  Every word on a block is in the text colour (`--fg`). Its contrast with the
+  block, light: orange 5.2:1, sage 5.0:1, stone 9.1:1, blue 4.9:1; dark:
+  6.9:1, 8.2:1, 5.6:1 and 9.6:1, so the small type meets 4.5:1 everywhere.
+- **The cut corners.** A block's top right and bottom left corners are cut on
+  the diagonal, 22px along each side (28px from 720px wide), by a clip-path.
+- **On a block.** Top left, a line icon of the book's kind (a book set in type,
+  the corners of a viewfinder round a page for a scan, a reader's tablet for
+  an EPUB) and the title in Source Serif 4 at 25px (28px wide), on up to three
+  lines. Under the title, in 14px at weight 500, whether the book was scanned:
+  "Scanned" (its text is OCR's, or its pages are pictures), "Digital" (set in
+  type into the PDF) or "EPUB"; a book kept before its reading said shows its
+  format ("PDF"). The note of an EPUB and "Not read yet" follow in 13px. In the
+  bottom right corner, where the picture has its arrow, the page the reader is
+  at ("p. 57"), or "Start" for a book with no place yet, then a thin arrow; on
+  hover the arrow moves 4px right (with reduced motion it stays) and the title
+  is underlined. The whole block opens the book.
+- **The small actions** (the bookmarks with their pages, Save a copy, Remove)
+  stand in 13px in the block's lower left, clear of the corner, each a
+  finger's height (44px); the question of Remove shows in the block, above
+  them, with "Remove the book" underlined.
+- **Focus.** A clip-path cuts an outline off with the corners, so keyboard
+  focus on a block shows as a 2px ring in the text colour 3px outside the
+  block, following its cut corners.
+- **Adding a book.** After the books, a block of the same shape, unfilled and
+  drawn in a 1px hairline in the secondary text colour (2px in the accent
+  colour while a file is dragged over it), holds a plus, "Add a book" in the
+  serif and the words of the library in 13px.
 
 ## Writing on the pages
 

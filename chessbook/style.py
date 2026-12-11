@@ -8,6 +8,8 @@ base_css()       body, type scale, hairlines, links, text buttons, check
                  boxes drawn in hairlines, focus, notation (.n), the stand-in
                  box for an unnamed sign (.ph) and tabular figures (.num)
 page_css()       all three together, for a page's <style> element
+library_css()    for the app's start page only (the library): the Source Serif 4
+                 font and the colours of the library's blocks (LIBRARY_TOKENS)
 
 Every page imports this module, so the reader, the contents page and the
 stage reports share one set of fonts, colours and rules.
@@ -69,8 +71,42 @@ def font_face_css():
         for fam, f, w, s in faces)
 
 
-def _vars(i):
-    return ";".join(f"--{k}:{v[i]}" for k, v in TOKENS.items())
+# The library page's own colours (DESIGN.md, "The library page"): each book is a block in one of
+# four colours in turn, after the picture the owner chose (terracotta orange, sage green, warm stone
+# and a mid blue, the blue lightened so that the near-black text on it keeps 4.5:1), and in the dark
+# scheme four greys in the same order, under light text. token: (light, dark)
+LIBRARY_TOKENS = {
+    "block-1": ("#df6c40", "#4d4d4b"),
+    "block-2": ("#8a8c74", "#424240"),
+    "block-3": ("#c6baae", "#5a5a57"),
+    "block-4": ("#6d84d5", "#383836"),
+}
+SERIF = '"Source Serif 4",Georgia,"Times New Roman",serif'
+
+
+def _vars(i, tokens=None):
+    return ";".join(f"--{k}:{v[i]}" for k, v in (tokens or TOKENS).items())
+
+
+@lru_cache(maxsize=None)
+def serif_face_css():
+    """The @font-face rule of Source Serif 4 (variable in weight and optical
+    size, Latin), embedded as a base64 woff2 file: the serif of the library
+    page's heading and book titles, which uses its display cut at large sizes
+    (font-optical-sizing is auto). The reader's pages do not carry it."""
+    return (f'@font-face{{font-family:"Source Serif 4";src:url(data:font/woff2;base64,'
+            f'{_font("source-serif-4-latin-opsz-normal.woff2")}) format("woff2");font-weight:200 900;'
+            f'font-style:normal;font-display:swap}}\n')
+
+
+@lru_cache(maxsize=None)
+def library_css():
+    """The library page's serif (--serif) and its block colours, light and
+    dark, as tokens_css() writes the page's own."""
+    light, dark = _vars(0, LIBRARY_TOKENS), _vars(1, LIBRARY_TOKENS)
+    return (serif_face_css() + f":root{{--serif:{SERIF};{light}}}\n"
+            f'@media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{{dark}}}}}\n'
+            f':root[data-theme="dark"]{{{dark}}}\n')
 
 
 # In the dark scheme the pictures from the book (page images, thumbnails,

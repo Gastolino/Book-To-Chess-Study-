@@ -8342,6 +8342,8 @@ def _book_dict(pdf_path, doc, chapters, diagrams, selection, b, glyphs, structur
         "title": _book_title(doc, structure, pdf_path),
         "pdf": pdf_path.name,
         "page_count": doc.page_count,
+        # a scan (its text OCR's, or pictures of its pages) or a book set in type: the library says
+        "scanned": pt.scanned(doc),
         "folio_offset": b.folio_offset,
         "selection": b.selection.to_dict(),
         "selection_file": str(b.selection.path) if b.selection.path else None,

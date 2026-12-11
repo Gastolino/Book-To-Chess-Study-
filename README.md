@@ -191,10 +191,13 @@ the manifest and the browser tab).
 
 ### Your library on each device
 
-The start page is your library on this device: each book with a picture of
-its first page, its title, the page last read ("Page 47 of 402") and the day
-it was last opened. The browser keeps the books itself (in its IndexedDB
-storage), so nothing leaves the device:
+The start page is your library on this device: each book a block of colour
+(orange, sage, stone and blue in turn; four greys in the dark scheme) with
+its title, under it whether the book was scanned ("Scanned", "Digital" or
+"EPUB"), and in its bottom right corner the page last read ("p. 47"), or
+"Start" for a book not opened yet. A tap anywhere on the block opens the
+book. The browser keeps the books itself (in its IndexedDB storage), so
+nothing leaves the device:
 
 - **Add a book** reads a PDF once, as described below, and then keeps the
   PDF, the program's finished reading (compressed), the cover picture, the
@@ -317,10 +320,10 @@ their placeholder, and a kept reading made by other reading code.
 
 The library on each device, above, needs no account anywhere. The same app,
 published on Cloudflare (`.github/workflows/cloudflare.yml`),
-keeps a library for one person behind Cloudflare Access. Its start page lists
-the books with a picture of the first page, the title, the page last read
-("Page 47 of 402") and the day the book was last opened; "Add a book" adds
-one, and "Remove" deletes one after a question. A book is still read in the
+keeps a library for one person behind Cloudflare Access. Its start page shows
+the books as blocks, each with its title, whether it was scanned and the page
+last read; "Add a book" adds one, and "Remove" deletes one after a
+question. A book is still read in the
 browser, once; the site stores the PDF, the program's finished reading (for
 the Primer about 4 MB, compressed from 19 MB), the cover picture, the
 corrections, the selection and the place last read. Another device then

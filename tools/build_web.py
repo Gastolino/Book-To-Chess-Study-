@@ -55,14 +55,17 @@ html,body{height:100%}
 body{margin:0;display:flex;flex-direction:column;box-sizing:border-box;
   padding:env(safe-area-inset-top) env(safe-area-inset-right)
     max(0px, calc(env(safe-area-inset-bottom) - 14px)) env(safe-area-inset-left)}
-#start{max-width:620px;margin:0 auto;padding:72px 16px 32px;width:100%;box-sizing:border-box}
-#start h1{font-size:26px;margin-bottom:10px}
+/* The start page: the library, in the look the owner chose for it (DESIGN.md, "The library page"):
+   the wordmark over a hairline, a large serif heading, each book a block of colour with two corners
+   cut on the diagonal, and the place to add a book a block of the same shape drawn in a hairline.
+   The serif is Source Serif 4, which this page alone carries (chessbook/style.py). */
+#start{max-width:620px;margin:0 auto;padding:8px 16px 32px;width:100%;box-sizing:border-box}
+#mast{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--muted);
+  font-size:15px;font-weight:800;line-height:1.25;letter-spacing:.04em;text-transform:uppercase}
+#mast .bookicon{width:20px;height:auto}
+#start h1{font-family:var(--serif);font-size:46px;font-weight:400;line-height:1.08;letter-spacing:-0.02em;
+  margin:28px 0 24px;max-width:5.6em}
 #start p{margin:0 0 10px;color:var(--muted)}
-#drop{margin-top:28px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
-  padding:40px 0;text-align:center;cursor:pointer}
-#drop.over{border-color:var(--accent)}
-#drop .big{font-size:17px;font-weight:500;color:var(--fg)}
-#drop .small{font-size:13px;color:var(--muted);margin-top:6px}
 #file{position:absolute;left:-9999px}
 #status{margin-top:12px;font-size:13px;color:var(--muted);min-height:1.5em;
   font-variant-numeric:tabular-nums}
@@ -125,44 +128,92 @@ iframe.view{flex:1;border:0;width:100%}
 /* the bar's words to tap take a finger's height, 28 px, in the room of their line */
 #top #another,#top #backbtn,#top #again{padding:5px 0;margin:-5px 0}
 /* the library (web/library.js): the Cloudflare site's, or the one in this browser */
-body.library #start{max-width:760px;padding-top:40px}
-#lib{margin-top:24px}
-#books{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
-.book{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;padding:12px 0;
-  border-bottom:1px solid var(--line)}
-.book .open{flex:1;min-width:0;display:flex;align-items:center;gap:14px;background:none;border:0;
-  border-radius:0;padding:0;margin:0;text-align:left;cursor:pointer;color:var(--fg);font:inherit}
-.book .cover{flex:none;width:44px;height:62px;border:1px solid var(--line);overflow:hidden}
-.book .cover img{display:block;width:100%;height:100%;object-fit:cover}
-.book .words{min-width:0;display:flex;flex-direction:column;gap:2px}
-.book .title{font-size:17px;font-weight:500;line-height:1.35;letter-spacing:-0.01em;
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.book .meta{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
-.book .open:hover .title{color:var(--accent)}
-.book .acts{display:flex;gap:4px 20px;align-items:baseline}
-.book .acts .tb{font-size:13px;color:var(--muted)}
-.book .acts .tb:hover{color:var(--accent)}
-.book .bms{flex-basis:100%;padding-left:58px;margin-top:4px;font-size:13px;color:var(--muted);
-  font-variant-numeric:tabular-nums}
-.book .bms .tb{font-size:13px;padding:6px 2px;margin:-6px 0}
-.book .confirm{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 20px;
-  margin-top:10px;font-size:13px}
-.book .confirm span{flex-basis:100%}
-.book .confirm .yes{color:var(--fail)}
-#libempty{color:var(--muted);padding:16px 0;border-bottom:1px solid var(--line)}
-#libhint{font-size:13px;color:var(--muted);margin:0 0 16px}
-#libhint button{margin-left:8px;font-size:13px;color:var(--fg);white-space:nowrap}
-#libspace{font-size:13px;color:var(--muted);margin:12px 0 0;font-variant-numeric:tabular-nums}
-@media (max-width:560px){
-  .book .acts{flex-basis:100%;padding-left:58px;margin-top:6px}
-}
-body.library #drop{margin-top:0;border-top:0;padding:28px 0;text-align:left}
-body.library #drop .small{max-width:46em}
-@media (min-width:900px){
-  .book{padding:16px 0}
-  .book .cover{width:56px;height:78px}
-  .book .open{gap:20px}
-  .book .bms{padding-left:76px}
+body.library #start{max-width:1040px}
+#books{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+/* a block: the colour of its turn (orange, sage, stone, blue; four greys in the dark scheme) and
+   its corners cut at the top right and the bottom left (--cut) */
+.book,#drop{--cut:22px;position:relative}
+.book{display:flex}
+.book .face{flex:1;min-width:0;position:relative;display:flex;flex-direction:column;min-height:172px;
+  padding:18px 20px 6px;
+  box-sizing:border-box;background:var(--block-1);color:var(--fg);
+  clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%,0 calc(100% - var(--cut)))}
+.book:nth-child(4n+2) .face{background:var(--block-2)}
+.book:nth-child(4n+3) .face{background:var(--block-3)}
+.book:nth-child(4n) .face{background:var(--block-4)}
+/* the book's button reaches over the whole block; the bookmarks and the small actions stand above it,
+   at the block's foot */
+.book .open{flex:1 0 auto;display:flex;flex-direction:column;justify-content:flex-start;width:100%;
+  background:none;border:0;border-radius:0;margin:0;padding:0 0 14px;text-align:left;color:inherit;font:inherit;
+  cursor:pointer}
+.book .open::after{content:"";position:absolute;inset:0}
+.book svg{flex:none;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.book .head{display:flex;align-items:flex-start;gap:12px}
+.book .head svg{width:22px;height:22px;margin-top:4px}
+.book .title{font-family:var(--serif);font-size:25px;font-weight:400;line-height:1.2;letter-spacing:-0.01em;
+  min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;
+  overflow:hidden}
+.book .kind,.book .epub,.book .state{display:block;margin:4px 0 0 34px;font-size:13px;line-height:1.4}
+.book .kind{margin-top:6px;font-size:14px;font-weight:500}
+/* the corner: the page the reader is at (Start for a book with no place yet) and the arrow */
+.book .place{position:absolute;right:18px;bottom:6px;height:44px;display:flex;align-items:center;gap:8px;
+  font-size:15px;font-variant-numeric:tabular-nums}
+.book .place svg{width:28px;height:20px;transition:transform .2s ease-out}
+.book .open:hover .place svg{transform:translateX(4px)}
+.book .open:hover .title{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px}
+@media (prefers-reduced-motion:reduce){.book .place svg{transition:none}}
+/* the bookmarks, the small actions and a question about the book (Remove), in small type in the
+   block's lower left, each button a finger's height, clear of the corner */
+.book .bms,.book .acts,.book .confirm{position:relative;z-index:1}
+.book .face .tb{color:inherit;font-size:13px}
+.book .face .tb:hover{color:inherit;text-decoration:underline}
+.book .open:focus-visible{outline:none}
+.book .face .tb:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.book .bms{display:block;margin-bottom:4px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
+.book .bms .tb{padding:13px 2px;margin:-13px -2px}
+.book .acts{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;min-height:44px;margin-right:104px}
+.book .acts .tb,.book .confirm .tb{min-height:44px;padding:0 2px;margin:0 -2px}
+.book .confirm{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin-top:6px;font-size:13px}
+.book .confirm span{flex-basis:100%;line-height:1.4}
+.book .confirm .yes{font-weight:600;text-decoration:underline;text-underline-offset:3px}
+/* keyboard focus on a block: a ring round its cut shape, 3 px outside it (an outline would be cut
+   off with the block's corners); the place to add a book draws its edge the same way, a hairline.
+   A ring is the shape grown by --o less the shape grown by --o - --t: a diagonal moves out by
+   (2 - sqrt 2) of what the sides move */
+.book::before,#drop::before,#drop::after{content:"";position:absolute;inset:calc(-1 * var(--o));
+  pointer-events:none;background:var(--ring);
+  --c1:calc(var(--cut) + var(--o) * .5858);--c2:calc(var(--cut) + (var(--o) - var(--t)) * .5858);
+  clip-path:polygon(evenodd,0 0,calc(100% - var(--c1)) 0,100% var(--c1),100% 100%,var(--c1) 100%,
+    0 calc(100% - var(--c1)),0 0,var(--t) var(--t),var(--t) calc(100% - var(--t) - var(--c2)),
+    calc(var(--t) + var(--c2)) calc(100% - var(--t)),calc(100% - var(--t)) calc(100% - var(--t)),
+    calc(100% - var(--t)) calc(var(--t) + var(--c2)),calc(100% - var(--t) - var(--c2)) var(--t),
+    var(--t) var(--t))}
+.book::before,#drop::after{--o:5px;--t:2px;--ring:var(--fg);display:none}
+.book:has(.open:focus-visible)::before,#drop:focus-visible::after{display:block}
+#drop::before{--o:0px;--t:1px;--ring:var(--muted)}
+#drop.over::before{--t:2px;--ring:var(--accent)}
+/* the place to add a book (or, before the library shows, to choose one) */
+#drop{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:12px;align-content:start;
+  margin-top:12px;min-height:128px;padding:18px 20px 16px;box-sizing:border-box;cursor:pointer}
+#drop:focus-visible{outline:none}
+#drop svg{width:22px;height:22px;margin-top:4px;fill:none;stroke:currentColor;stroke-width:1.25;
+  stroke-linecap:round}
+#drop .big{font-family:var(--serif);font-size:25px;line-height:1.2;letter-spacing:-0.01em;color:var(--fg)}
+#drop .small{grid-column:2;font-size:13px;color:var(--muted);margin-top:6px;max-width:46em}
+#libempty{color:var(--muted);padding:4px 0 8px}
+#libhint{font-size:13px;color:var(--muted);margin:0 0 12px}
+#libhint button{display:block;min-height:44px;font-size:13px;color:var(--fg);padding:0}
+#start #libspace{font-size:13px;color:var(--muted);margin:20px 0 0;font-variant-numeric:tabular-nums}
+body.resuming #libspace{display:none}
+@media (min-width:720px){
+  #start{padding:16px 32px 48px}
+  #start h1{font-size:64px;margin:44px 0 36px}
+  #books{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .book,#drop{--cut:28px}
+  .book .face{min-height:212px;padding:24px 26px 8px}
+  .book .title{font-size:28px}
+  #drop{margin-top:16px;padding:24px 26px 20px}
+  #drop .big{font-size:28px}
 }
 </style></head>
 <body>
@@ -173,6 +224,7 @@ body.library #drop .small{max-width:46em}
 <button id="again" type="button" hidden>Read again</button></div>
 <span id="took" hidden></span><span id="tip" role="status" hidden></span><div id="topbar"><i></i><b></b></div></div>
 <main id="start">
+<div id="mast">__BOOK_MARK__<span>Chess Books</span></div>
 <h1>Chess Book Reader</h1>
 <div id="intro">
 <p>This page turns a chess book in PDF or EPUB form into a reader: the book's pages beside a
@@ -184,11 +236,12 @@ live board that follows the moves and variations.</p>
 <ul id="books"></ul>
 <p id="libempty" hidden>Your library holds no books yet. Add a chess book below: the program
 reads it once, and every device you sign in on opens it at once.</p>
-<p id="libspace" hidden></p>
 </section>
 <div id="drop" tabindex="0" role="button" aria-label="Choose a chess book (PDF or EPUB)">
+<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.5v13M3.5 10h13"/></svg>
 <div class="big">Drop a chess book here</div>
 <div class="small">or click to choose a PDF or EPUB file</div></div>
+<p id="libspace" hidden></p>
 <input id="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub,.chessbook,application/zip,.zip">
 <p id="resume" hidden><span></span><button type="button">Library</button></p>
 <div id="loader" class="on">__BOOK__<div id="bar" class="on" role="progressbar" aria-label="Progress"><i></i><b></b></div></div>
@@ -1151,8 +1204,11 @@ def main(argv=None):
     cfg = ("{indexURL: new URL(%r, location.href).href, appZip: new URL('app.zip', location.href).href, "
            "wheels: %s.map(w => new URL(w, location.href).href), packages: %s, engine: %s}") % (
                index_url, wheels, PYODIDE_PACKAGES, engine)
-    text = (SHELL.replace("__CSS__", style.page_css() + style.BOOK_CSS).replace("__CFG__", cfg)
+    # the start page alone carries the library's serif and the colours of its blocks
+    text = (SHELL.replace("__CSS__", style.page_css() + style.BOOK_CSS + style.library_css())
+            .replace("__CFG__", cfg)
             .replace("__BOOK_SMALL__", style.book_svg())
+            .replace("__BOOK_MARK__", style.book_svg(cls="bookicon mark", animated=False))
             .replace("__BOOK__", style.book_svg(label="The program is at work")))
     (out / "index.html").write_text(text, encoding="utf-8")
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
