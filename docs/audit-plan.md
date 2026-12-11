@@ -107,6 +107,29 @@ as old ones go out.
   ClearScan kept as pictures still need OCR of the pictures.
 - `tools/audit/why.py CODE BOOK` groups each book's unread moves by cause.
 
+## Books the reader was not tuned on
+
+Four books of the owner's that no cycle has read, kept apart from the
+eight to measure what the reader does on a book nobody tuned it for
+(`tools/audit/books.py` EXTRA; `tools/audit/link_books.sh` links them).
+Read on 2026-12-11 with the code of cycle 5's head (digest fe861637a9ec,
+branch `claude/cycle6`), before any fix, and scored with cycle 5's
+`score.py`; "misplaced" is the path check under review on
+`audit/c6-path-check` (89c9ee8).
+
+| book | what it is | pages | rate | read / tokens | wrong | misplaced |
+|---|---|---|---|---|---|---|
+| `dvoretsky` | *Dvoretsky's Endgame Manual*, ClearScan; figurines as control characters or OCR junk | 408 | 15.7% | 6,589 / 41,958 | 145 | 1,641 |
+| `silman` | Silman, *How to Reassess Your Chess*, ClearScan, letters | 670 | 75.0% | 22,411 / 29,880 | 111 | 608 |
+| `tal` | *The Life and Games of Mikhail Tal*, ClearScan, figurine junk | 499 | 34.9% | 7,350 / 21,083 | 105 | 1,446 |
+| `supergm` | *Think Like a Super-GM*, calibre, a figurine font | 700 | the reading fails: `ValueError` in `pdftext._page_number` ("²") | - | - | - |
+| **the three read** | | | 39.1% | 36,350 / 92,921 | 361 | 3,695 |
+
+These figures are not yet checked against the print: the score compares
+squares and piece letters with the text layer, and these text layers
+have slips the score was not taught (Silman's ClearScan sets f3 as "B" or
+"8": "NB" prints Nf3).
+
 ## Where things are
 
 - The auditor: `tools/audit/`, `.claude/workflows/book-audit.js`,
