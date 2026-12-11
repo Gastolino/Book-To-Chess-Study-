@@ -839,7 +839,10 @@ def _enumerate_parses(core: str) -> list:
         for t in (1, 2, 3, 4):
             if n - t >= 2 and core[n - t - 1] in RANK_READ:
                 rr = RANK_READ[core[n - t - 1]]
-                if 0 in rr or 7 in rr:
+                # a promotion's piece holds no capture mark: the "x" is the
+                # move's own, before its square ("1i'xb7" is Qxb7, never a
+                # queen's move to the 7th rank with "'xb7" left over)
+                if (0 in rr or 7 in rr) and not any(c in "xX×" for c in core[n - t:]):
                     heads.append((core[:n - t], core[n - t:]))
     for head, promo in heads:
         if not head:

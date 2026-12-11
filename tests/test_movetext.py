@@ -303,6 +303,27 @@ def test_square_left_over_is_no_certain_reading():
     assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
 
 
+def test_a_printed_capture_mark_and_its_square_bind_the_reading():
+    # "1i'xb7" prints Qxb7, the queen's junk "1i'" before the capture. Where
+    # the queen cannot take on b7 (the line went wrong before it: the queen
+    # stands on e8), the "i" of the junk is no rank 7 with "'xb7" left over as
+    # a promotion's piece: a promotion's piece holds no capture mark, and the
+    # move printed with "x" and a b-file square is never read as a quiet
+    # queen's move to d7, however cheaply the book's learnt habits (the queen
+    # as "1", a file letter lost before a d-file square) would make it.
+    g = GlyphModel()
+    g.learn([("1i'", "Q")] * 10 + [("1", "Q")] * 10)
+    g.learn_squares([(None, "7", chess.D7)] * 6)
+    toks = find_sequences("40...1i'xb7 41.Rxe6", dotless=True)[0].tokens
+    wrong = chess.Board("4q1k1/1R3p1p/R3b1p1/2b1p3/4P2P/6P1/2Q2P2/6K1 b - - 0 40")
+    d = decode(wrong, toks, glyphs=g)[0]
+    assert d.raw == "1i'xb7" and d.san is None and d.status == "failed"
+    # where the queen takes on b7, the print reads as that capture
+    right = chess.Board("2q3k1/1R3p1p/R3b1p1/2b1p3/4P2P/6P1/2Q2P2/6K1 b - - 0 40")
+    d = decode(right, toks, glyphs=g)[0]
+    assert (d.san, d.status) == ("Qxb7", "ok")
+
+
 def test_half_point_as_ocr_prints_it():
     # "Yz-Yz" is OCR's "½-½" (kia pp. 23, 99, 154; gpa p58): the result, which
     # ends the game, and no move of it
