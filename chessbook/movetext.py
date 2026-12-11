@@ -695,6 +695,8 @@ class _Parse:
     whole: Optional[str] = None  # a sign for the whole square (SQUARE_FORMS), dest its square
     nocheck: bool = False      # the final "t" read as that sign's rank 1, not as a check sign
     long: bool = False         # long notation: dfile and drank name the square the piece leaves
+    files: bool = False        # a pawn's capture printed by its two files ("dc"): dfile the
+                               # file it leaves, dest every square of the file it takes on
 
 
 @dataclass
@@ -884,7 +886,21 @@ def _enumerate_parses(core: str) -> list:
         # long notation ("Ng1-f3", "e2-e4", "d2xd3"): the square the piece leaves is
         # printed, so only readings that take it as that square count
         out = [q for q in out if q.dfile is not None and q.drank is not None] or out
+    if _FILES_CAPTURE_RE.fullmatch(core):
+        # a pawn's capture printed by its two files ("dc": dxc5), as books
+        # in the Russian tradition print it; the square is the one such
+        # capture the position allows (no rank is read, none is learnt).
+        # The word is that capture or nothing: read as a figurine's junk
+        # and a square that lost its rank ("hg" as Bg2), it would make a
+        # move of a line gone wrong look printed.
+        f0, f1 = "abcdefgh".index(core[0]), "abcdefgh".index(core[1])
+        out = [_Parse("", {f0: 0.0}, None, True,
+                      {chess.square(f1, r): 0.0 for r in range(8)}, None, files=True)]
     return out
+
+
+# two neighbouring file letters: a pawn's capture printed by its files ("dc", "hg")
+_FILES_CAPTURE_RE = re.compile(r"ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg")
 
 
 _LOWER_JUNK = {j for js in COMMON_GLYPH_JUNK.values() for j in js
@@ -1112,8 +1128,8 @@ class _Scorer:
         mask = 0
         g = self.glyphs
         for p in parsed.parses:
-            if p.whole:
-                if not g.exact:
+            if p.whole or p.files:
+                if p.files or not g.exact:
                     for sq, a in p.dest.items():
                         by_dest[sq].append((p, a))
                         mask |= chess.BB_SQUARES[sq]
@@ -1139,6 +1155,8 @@ class _Scorer:
     def _reading_cost(self, board, m, pt, p, dc, is_cap, need, same_file, best):
         """Cost of reading move m through parse p (dc: its destination cost)."""
         pc = self.piece_costs(p.prefix)[pt]
+        if p.files and (pt != PAWN or chess.square_file(m.from_square) not in p.dfile):
+            return math.inf, pc         # a capture printed by its files is that pawn's
         lig = self.ligature(p)
         if lig is not None:
             # junk that the book prints for a piece and its file together
@@ -1262,9 +1280,10 @@ class _Scorer:
             if parsed.castle and board.is_castling(m):
                 best = 0.5
             for p in parsed.parses:
-                if p.fch in self.letters or (p.whole and g.exact):
+                if p.fch in self.letters or (p.whole and g.exact) or (p.files and (
+                        pt != PAWN or chess.square_file(m.from_square) not in p.dfile)):
                     continue
-                sq_c = (p.dest.get(m.to_square, 2 * C_UNREAD) if p.whole else
+                sq_c = (p.dest.get(m.to_square, 2 * C_UNREAD) if p.whole or p.files else
                         g.file_costs(p.fch, p.rch is None).get(f, C_UNREAD)
                         + g.rank_costs(p.rch, p.fch is None).get(r, C_UNREAD))
                 c = sq_c + min(self.piece_costs(p.prefix)[pt], 4.0) + (C_BANG if p.bang else 0.0)
@@ -1373,6 +1392,8 @@ def _shape(w: str) -> Optional[str]:
         return None
     if core in _STOP_WORDS or core.lower() in _STOP_WORDS and core[1:].islower():
         return None
+    if _FILES_CAPTURE_RE.fullmatch(cc):
+        return "weak"        # a pawn's capture printed by its files ("dc"), in a run only
     parses = _parse_raw(w).parses
     if not parses or (core.isalpha() and all(p.rch is None and not p.whole for p in parses)):
         return None          # a word whose only reading lacks a rank ("Or", "and")
@@ -1568,7 +1589,8 @@ def _move_like(w: str) -> bool:
     """A weakly shaped word that still has a move's build: a piece letter before
     a file letter ("Bbs", "Raes") or a capture between two files ("gxfs")."""
     core = _strip_suffix(w)[0]
-    return bool(re.match(r"^(?:[KQRBN][a-h1-8]?x?|[a-h]x)[a-h£][1-8lIiSsBbGZz]$", core))
+    return bool(re.match(r"^(?:[KQRBN][a-h1-8]?x?|[a-h]x)[a-h£][1-8lIiSsBbGZz]$", core)
+                or (_FILES_CAPTURE_RE.fullmatch(core) and core not in _STOP_WORDS))
 
 
 def _alone_on_line(text: str, s: int, e: int) -> bool:
@@ -1932,9 +1954,10 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
         if toks[-1].kind != "move":
             return False
         prev = toks[-1].raw
-        core = _strip_suffix(prev)[0]
-        if not re.search(r"[a-h£]$", core):
-            return False
+        core, _, ann = _strip_suffix(prev)
+        if not re.search(r"[a-h£]$", core) or ann or _FILES_CAPTURE_RE.fullmatch(core):
+            return False        # (a "?" or "!" ends its move, "cd? 2 c5", and a
+                                # capture printed by its files names no rank: "dc 3 Bxg6")
         if not re.fullmatch(r"[1-8]", w):
             if exact or not re.fullmatch(r"[1-8lSB](?:[-–x:][a-h£].*|[+#!?]*)", w):
                 return False
@@ -2208,7 +2231,9 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
             shp = _shape(w)
             if w.endswith(":") and _prose_word(w):
                 shp = None                       # "Answer:" after a move is no move
-            if exact and shp != "strong":
+            if exact and shp != "strong" and not (
+                    _FILES_CAPTURE_RE.fullmatch(_strip_suffix(w)[0])
+                    and (next_is_boundary(i + 1) or next_is_strong(i + 1))):
                 other(s, e)                      # (no OCR there to have misread a move)
                 i += 1
                 continue

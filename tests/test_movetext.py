@@ -834,3 +834,59 @@ def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
     board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
     d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
     assert d.san == "Rd8+" and not d.lone_slip
+
+
+def test_a_pawn_capture_printed_by_its_two_files():
+    """Books in the Russian tradition print a pawn's capture by the file it
+    leaves and the file it takes on, with no square ("2 dc dc" for 2 dxc5
+    dxc5, "hg" for hxg6; Dvoretsky's Endgame Manual p59 prints "1 d4!
+    (breakthrough) 1...Ng6! Of course not 1...cd? 2 c5" and "2 dc dc 3
+    Bxg6"). Such a word is a move where the numbering expects one, the
+    capture of the pawn of the first file onto the second, and its "?" ends
+    it: the "2" after "cd?" is the next move number, no rank of it."""
+    def dotless_moves(text):
+        return [t.raw for t in tokenize(text, dotless=True) if t.kind == "move"]
+
+    def dotless_sans(text, board):
+        seqs = find_sequences(text, dotless=True)
+        return [d.san for s in seqs for d in decode(board, s.tokens)][:6]
+
+    assert dotless_moves("1 d4! 1...Kg6! 2 dc dc 3 Bxg6") == ["d4!", "Kg6!", "dc", "dc", "Bxg6"]
+    assert dotless_moves("Of course not 1...cd? 2 c5, and a pawn queens.") == ["cd?", "c5"]
+    assert dotless_moves("2 dc dc 3 Bxg6") == ["dc", "dc", "Bxg6"]
+    assert any(p["capture"] is True and p["squares"] == [f"c{r}" for r in range(1, 9)]
+               for p in parse_move_text("dc"))
+    board = chess.Board("8/p7/3p3k/2pP3p/1pP1B2n/1P1P4/P7/6K1 w - - 0 1")
+    assert dotless_sans("1 d4! Kg5 2 dc dc 3 Bf3", board) == ["d4", "Kg5", "dxc5", "dxc5", "Bf3"]
+    board = chess.Board("6k1/6p1/7P/8/8/8/8/6K1 b - - 0 1")
+    assert dotless_sans("1...gh 2 Kh2", board) == ["gxh6", "Kh2"]
+
+
+def test_a_capture_printed_by_its_files_is_that_capture_or_nothing():
+    """A word of two neighbouring files is the capture of the first file's
+    pawn on the second, or no move at all. Where no such capture is legal
+    (the line went wrong before it: Dvoretsky's Endgame Manual p106 prints
+    "4 g4!! hg 5 Kg3", which a line started from the wrong diagram read
+    4...Bg2), it is not read as a figurine's junk and a square that lost
+    its rank ("hg" as Bg2, Kg7 or fxg5): it fails, and nothing green
+    stands where the book prints no such move."""
+    board = chess.Board("6k1/7p/8/8/4b3/8/6PP/6K1 w - - 0 1")
+    seqs = find_sequences("1 g4 hg 2 Kf2", dotless=True)
+    decs = [d for s in seqs for d in decode(board, s.tokens)]
+    assert [d.san for d in decs][:2] == ["g4", None], [(d.san, d.status) for d in decs]
+    # nor as a piece whose figurine vanished, leaving from the first file
+    # (p54 "3 f4 gf", read 3...Kxf4 by the king on g5)
+    board = chess.Board("8/8/8/7k/8/8/6P1/6K1 w - - 0 1")
+    seqs = find_sequences("1 g4+ hg 2 Kf2", dotless=True)
+    decs = [d for s in seqs for d in decode(board, s.tokens)]
+    assert [d.san for d in decs][:2] == ["g4+", None], [(d.san, d.status) for d in decs]
+    # nor as the capture of another file's pawn (p63 "hg", read fxg5)
+    board = chess.Board("6k1/8/8/6p1/5P2/8/8/6K1 w - - 0 1")
+    seqs = find_sequences("1 hg Kf7", dotless=True)
+    decs = [d for s in seqs for d in decode(board, s.tokens)]
+    assert [d.san for d in decs][:1] == [None], [(d.san, d.status) for d in decs]
+    seqs = find_sequences("1 fg Kf7", dotless=True)
+    assert [d.san for s in seqs for d in decode(board, s.tokens)] == ["fxg5", "Kf7"]
+    board = chess.Board("6k1/8/8/7p/4b3/8/6PP/6K1 w - - 0 1")
+    seqs = find_sequences("1 g4 hg 2 Kf2", dotless=True)
+    assert [d.san for s in seqs for d in decode(board, s.tokens)] == ["g4", "hxg4", "Kf2"]

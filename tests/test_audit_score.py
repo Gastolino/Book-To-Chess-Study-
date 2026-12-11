@@ -138,3 +138,15 @@ def test_glyph_for_a_piece_and_its_file():
     assert not fits("J\x1dM1t", "Rxd1", fen, g)     # a capture prints its mark
     assert fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", g)
     assert not fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", {})
+
+
+def test_pawn_capture_printed_by_its_files():
+    # Dvoretsky's Endgame Manual p59 prints "2 dc dc 3 Bxg6": the d-pawn
+    # takes on the c-file, whatever its rank; no other move is so printed
+    assert score.agrees("dc", "dxc5") and score.agrees("hg+", "hxg6+")
+    assert not score.agrees("dc", "cxd5") and not score.agrees("dc", "Nxc5")
+    assert not score.agrees("dc", "d5")
+    # its mark, a stop or a bracket after it, and ClearScan's "t" for "!"
+    # (p116 "4 ef gf.", p40 "(instead of 3 cb)", p71 "3...fe!" set "fet")
+    assert score.agrees("gf.", "gxf6") and score.agrees("cb).", "cxb4")
+    assert score.agrees("fet", "fxe5") and not score.agrees("gf.", "Kxf4")

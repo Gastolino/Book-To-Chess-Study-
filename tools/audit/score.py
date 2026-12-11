@@ -44,7 +44,9 @@ Qc5-f2, "Bd6-hH" for Bd6-h2+). What follows a promotion's "=" is the new
 piece and holds no square ("c8=Wft" for c8=Q+). Junk that the reading's
 table holds as a piece and the file of its square together (KIA's one
 glyph for the king and the f, "\\x9e8" for Kf8; the Primer's "JU4" for Rf4)
-reads, with the rank after it, as that piece's move to that square. The
+reads, with the rank after it, as that piece's move to that square. A
+pawn's capture printed by its two files ("dc", Dvoretsky p59) is the capture
+of the pawn of the first file onto the second. The
 success rate of a book is READ / TOKENS. It also prints the moves shown
 green against the print (WRONG), the measure of the silent errors. The
 check compares squares and piece letters with the text layer, so in a
@@ -145,11 +147,20 @@ def junk_piece(raw, glyphs):
     return None
 
 
+# A pawn's capture printed by its two files, as books in the Russian
+# tradition print it ("dc" for dxc5: Dvoretsky's Endgame Manual p59 prints
+# "2 dc dc 3 Bxg6"): the notation names no square, only the files.
+FILES_CAPTURE = re.compile(r"ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg")
+
+
 def agrees(raw, san, glyphs=None):
     """The move san agrees with the printed token raw."""
     raw, san = _joined(_norm(raw)), _norm(san)
     if not san:
         return False
+    files = re.sub(r"[!?+#†‡t.,;:)]+$", "", raw)
+    if FILES_CAPTURE.fullmatch(files):
+        return bool(re.match(files[0] + "x" + files[1] + "[1-8]", san))
     if san.startswith("O-O"):
         m = CASTLE.search(raw)
         long_ = bool(re.search(r"[0Oo]-?[0Oo]-?[0Oo]", raw))
