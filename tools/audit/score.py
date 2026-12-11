@@ -30,8 +30,10 @@ WRONG. The path check reads the print only (path_check):
   - bracket: a move hangs from a move printed inside brackets that close
     before it, on the same page (the text layer's "(", ")", "[", "]"; a ")"
     after a label at a line's head, "b1)", and one inside a move's print
-    before its square, "lt)b4", are none; one after it, "Wff6#).", closes),
-    and the board it is made on is no board the print
+    before its square, "lt)b4", are none; one after it, "Wff6#).", closes;
+    a move stands on the text line whose middle is nearest its own, as a
+    line's box may reach over the next line), and the board it is made on
+    is no board the print
     gives before the brackets ("50.Kb4 Kc6 (or the other way round, 49...Kc6
     50.Kb4 b5) 51.Ka5");
   - capture: in a typeset book, a capture whose print shows no capture mark;
