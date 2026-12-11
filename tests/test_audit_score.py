@@ -473,3 +473,26 @@ def test_a_diagram_of_another_answer_to_the_move_before_contradicts_nothing():
     shown["fen"] = "8/p1k5/8/8/P7/8/3K4/8 w - - 0 1"
     _, cls = classes(book)
     assert cls["Kd8@40,100"] == ("misplaced", "diagram")
+
+
+def test_a_diagram_whose_moves_begin_again_is_another_position():
+    # the Primer p297: "8.Rd4? ... on account of 8...Ra6+" above the board of
+    # the next study, Diagram 430c, whose moves begin "1...Ra8+"
+    rows = [
+        ("a", None, "Kd2", "Kd2", "ok", 1, 10, 0),
+        ("b", "a", "Kd8", "Kd8", "ok", 1, 40, 0),
+        ("c", None, "Kf2", "Kf2", "ok", 1, 10, 12),    # under the board
+    ]
+    book = reading(rows, start="4k3/p7/8/8/P7/8/8/4K3 w - - 0 1")
+    for nid, num, black in (("a", 1, False), ("b", 1, True), ("c", 1, False)):
+        book["nodes"][nid].update(number=num, black=black)
+    book["pages"][0]["diagrams"] = [{
+        "id": "p1-1", "kind": "board", "selected": True, "rect": [200, 130, 400, 330],
+        "fen": "8/p1k5/8/8/P7/8/3K4/8 w - - 0 1", "reading": {"doubtful": []}}]
+    _, cls = classes(book)
+    assert cls["Kd8@40,100"] == ("read",)
+    # where the moves under the board go on from the move above it, the board
+    # is the game's
+    book["nodes"]["c"].update(number=2, black=False)
+    _, cls = classes(book)
+    assert cls["Kd8@40,100"] == ("misplaced", "diagram")

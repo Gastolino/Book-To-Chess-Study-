@@ -1099,6 +1099,18 @@ def diagram_contradictions(book, of_node, pos):
             if diff is None or diff == 0 or diff > DIAGRAM_NEAR or not same_men(n["fen"], d["fen"]) \
                     or reached(n["fen"], apart):
                 continue
+            # (a diagram after which the print numbers its moves from before
+            # the move that follows the one above it is another position's,
+            # a problem's: "8...Ra6+" above the board of the next study, whose
+            # moves begin "1...Ra8+")
+            column = half and (x1 < half or x0 > half)
+            below = [m2 for m2 in pg["marks"] if m2["bbox"][1] >= y1 - 2
+                     and (not column or ((m2["bbox"][0] + m2["bbox"][2]) / 2 < half) == (x1 < half))]
+            nxt = nodes.get(below[0].get("node")) if below else None
+            if n.get("number") and nxt and nxt.get("number") and \
+                    (nxt["number"], bool(nxt.get("black"))) < ((n["number"] + 1, False) if n.get("black")
+                                                              else (n["number"], True)):
+                continue
             # (a diagram after a note's move may show the board after another
             # answer to the move before it: the game's own move, printed or
             # not, "18 Rd1 Nd5 ... the only alternative is 18...Qb8" above the
