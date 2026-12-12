@@ -850,3 +850,51 @@ def test_a_tie_of_two_misreadings_reads_the_earlier_print_as_printed():
     decs = decode(chess.Board(), toks, glyphs=g, insert=False)
     assert [(d.san, d.status) for d in decs[-4:]] == [
         ("Nc6", "ok"), ("Bd3", "ok"), ("Ndxe5", "ambiguous"), ("O-O", "ok")]
+
+
+def test_a_pawn_capture_printed_by_its_files_in_a_book_that_prints_them():
+    # Dvoretsky's Endgame Manual prints a pawn's capture by its two files
+    # ("2 ef gf 3 g4!", p71): in a book that does (GlyphModel.files), "ed"
+    # is exd5 and "de" dxe4, green where they are the one such capture
+    text = "1 e4 e5 2 f4 d5 3 ed e4 4 d3 Nf6 5 de Nxe4 6 Nf3"
+    g = GlyphModel(files=True)
+    seqs = find_sequences(text, dotless=True, files=True)
+    assert len(seqs) == 1
+    decs = decode(chess.Board(), seqs[0].tokens, glyphs=g, insert=False)
+    assert [(d.raw, d.san, d.status) for d in decs if d.raw in ("ed", "de")] == [
+        ("ed", "exd5", "ok"), ("de", "dxe4", "ok")]
+    # such a capture names no rank: the number after it is the next move's
+    # ("dc 3 Bxg6"), not the rank of its square
+    assert [(t.kind, t.raw) for t in tokenize("1 e4 d5 2 ed 2 ... Qxd5", dotless=True,
+                                              files=True)][4:6] == [("move", "ed"), ("number", "2 ...")]
+    # a word after a move that a name follows is prose ("de Firmian")
+    assert "de" not in [t.raw for t in tokenize("1.e4 d5 2.Nc3 de Firmian played 2...dxe4",
+                                                files=True) if t.kind == "move"]
+
+
+def test_two_files_are_no_move_in_a_book_that_does_not_print_captures_so():
+    # in a scanned book that prints no such capture, "de" of a name is prose,
+    # and the printed 2...dxe4 after it is read as printed
+    for text, dotless in (("1.e4 d5 2.Nc3 de Firmian played 2...dxe4", False),
+                          ("1 e4 d5 2 Nc3 de la Villa prefers 2 ... dxe4", True)):
+        seqs = find_sequences(text, dotless=dotless)
+        assert [[t.raw for t in s.tokens if t.kind == "move"] for s in seqs] == [
+            ["e4", "d5", "Nc3"], ["dxe4"]]
+        b = chess.Board()
+        for san in ("e4", "d5", "Nc3"):
+            b.push_san(san)
+        decs = decode(b, seqs[1].tokens, insert=False)
+        assert [(d.san, d.status) for d in decs] == [("dxe4", "ok")]
+
+
+def test_a_book_prints_captures_by_their_files_when_its_numbers_show_many():
+    from chessbook.movetext import FILES_MIN, numbering_counts
+    dvoretsky = ["1 Kf2 Kd5 2 ef gf 3 g4 Ke6 4 Ke3", "1...Rd2 2 dc dc 3 Bxg6"]
+    assert numbering_counts(dvoretsky * 5)["files"] >= FILES_MIN
+    # a capture printed so in passing (Tangborn p142 "30.hg fg 31.Rxh7!",
+    # "39.cd"), a figurine's junk and a file before a long move (Brunthaler
+    # p104 "2.ab 3xd5" for Bb3xd5) and prose numbers are not enough
+    once = ["On 29...Bb7 30.hg fg 31.Rxh7! as in the previous note",
+            "White's best would have been 39.cd followed by", "2.ab 3xd5 Rd7xd5",
+            "He won 2 de facto games"]
+    assert numbering_counts(once)["files"] < FILES_MIN

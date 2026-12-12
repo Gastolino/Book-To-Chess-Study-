@@ -352,14 +352,23 @@ class GlyphModel:
     letter stands in the junk OCR makes of a figurine ("Nx", "h" for "Bx").
     The OCR's confusions (FILE_READ, RANK_READ, C_WRONG_LETTER, C_VANISH) are
     no readings of such a text, so a move that only they would explain fails.
+
+    files marks a book that prints a pawn's capture by its two files ("2 ef
+    gf 3 g4": exf5 gxf5), as its numbered moves show (numbering_counts): a
+    word of two neighbouring file letters is then that capture, and nothing
+    else, where a move stands. Elsewhere such a word is prose ("de" of a
+    name) or a figurine's junk and a file.
     """
     PIECES = "KQRBNP"
     DEFAULT = {"K": 0.196, "Q": 0.196, "R": 0.196, "B": 0.196, "N": 0.196, "P": 0.02}
     exact = False
+    files = False
 
-    def __init__(self, seed: bool = False, kappa: float = 2.0, exact: bool = False):
+    def __init__(self, seed: bool = False, kappa: float = 2.0, exact: bool = False,
+                 files: bool = False):
         self.kappa = kappa
         self.exact = exact
+        self.files = files
         self.counts: dict[str, Counter] = defaultdict(Counter)
         self.char_counts: dict[str, Counter] = defaultdict(Counter)
         self.piece_totals: Counter = Counter()
@@ -695,6 +704,8 @@ class _Parse:
     whole: Optional[str] = None  # a sign for the whole square (SQUARE_FORMS), dest its square
     nocheck: bool = False      # the final "t" read as that sign's rank 1, not as a check sign
     long: bool = False         # long notation: dfile and drank name the square the piece leaves
+    files: bool = False        # a pawn's capture printed by its two files ("dc"): dfile the
+                               # file it leaves, dest every square of the file it takes on
 
 
 @dataclass
@@ -826,7 +837,7 @@ def _dest_costs(fread: Optional[dict], rread: Optional[dict]) -> dict:
     return {chess.square(f, r): fc + rc for f, fc in files.items() for r, rc in ranks.items()}
 
 
-def _enumerate_parses(core: str) -> list:
+def _enumerate_parses(core: str, files: bool = False) -> list:
     out = []
     n = len(core)
     is_long = bool(_LONG_CORE_RE.search(core))
@@ -884,7 +895,27 @@ def _enumerate_parses(core: str) -> list:
         # long notation ("Ng1-f3", "e2-e4", "d2xd3"): the square the piece leaves is
         # printed, so only readings that take it as that square count
         out = [q for q in out if q.dfile is not None and q.drank is not None] or out
+    if files and _FILES_CAPTURE_RE.fullmatch(core):
+        # a pawn's capture printed by its two files ("dc": dxc5), in a book
+        # that prints its pawns' captures so (GlyphModel.files); the square
+        # is the one such capture the position allows (no rank is read, none
+        # is learnt). The word is that capture or nothing: read as a
+        # figurine's junk and a square that lost its rank ("hg" as Bg2), it
+        # would make a move of a line gone wrong look printed.
+        f0, f1 = "abcdefgh".index(core[0]), "abcdefgh".index(core[1])
+        out = [_Parse("", {f0: 0.0}, None, True,
+                      {chess.square(f1, r): 0.0 for r in range(8)}, None, files=True)]
     return out
+
+
+# two neighbouring file letters: a pawn's capture printed by its files ("dc", "hg")
+_FILES_CAPTURE_RE = re.compile(r"ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg")
+
+
+def files_capture(w: str) -> bool:
+    """True when the word is a pawn's capture printed by its two files ("dc",
+    "gf+"), as a book that prints its pawns' captures so would print it."""
+    return bool(_FILES_CAPTURE_RE.fullmatch(_strip_suffix(w)[0]))
 
 
 _LOWER_JUNK = {j for js in COMMON_GLYPH_JUNK.values() for j in js
@@ -936,7 +967,9 @@ def _promotion_unread(m, raw) -> bool:
 
 
 @lru_cache(maxsize=200000)
-def _parse_raw(raw: str) -> _Parsed:
+def _parse_raw(raw: str, files: bool = False) -> _Parsed:
+    """The ways of reading a move token; files: the book prints a pawn's
+    capture by its two files (GlyphModel.files), which a two-file word is."""
     text = "".join(raw.split(" ")).replace("\n", "").replace("\r", "")
     core, check, ann = _strip_suffix(text)
     castle = None
@@ -944,7 +977,9 @@ def _parse_raw(raw: str) -> _Parsed:
     if _CASTLE_RE.match(cc):
         zeros = sum(ch in "0Oo°" for ch in cc)
         castle = "Q" if zeros >= 3 else "K"
-    parses = [] if castle else _enumerate_parses(core)
+    parses = [] if castle else _enumerate_parses(core, files)
+    if files and parses and parses[0].files:
+        return _Parsed(raw, None, check, ann, parses)
     if not castle and not check and core.endswith("H") and any(q.long for q in parses):
         check = 1               # "/bf4-hH": the H is a digit and the check sign (LONG_RANK_EXTRA)
     if not castle and _BANG_RE.search(core):
@@ -1112,8 +1147,8 @@ class _Scorer:
         mask = 0
         g = self.glyphs
         for p in parsed.parses:
-            if p.whole:
-                if not g.exact:
+            if p.whole or p.files:
+                if p.files or not g.exact:
                     for sq, a in p.dest.items():
                         by_dest[sq].append((p, a))
                         mask |= chess.BB_SQUARES[sq]
@@ -1139,6 +1174,8 @@ class _Scorer:
     def _reading_cost(self, board, m, pt, p, dc, is_cap, need, same_file, best):
         """Cost of reading move m through parse p (dc: its destination cost)."""
         pc = self.piece_costs(p.prefix)[pt]
+        if p.files and (pt != PAWN or chess.square_file(m.from_square) not in p.dfile):
+            return math.inf, pc         # a capture printed by its files is that pawn's
         lig = self.ligature(p)
         if lig is not None:
             # junk that the book prints for a piece and its file together
@@ -1262,9 +1299,10 @@ class _Scorer:
             if parsed.castle and board.is_castling(m):
                 best = 0.5
             for p in parsed.parses:
-                if p.fch in self.letters or (p.whole and g.exact):
+                if p.fch in self.letters or (p.whole and g.exact) or (p.files and (
+                        pt != PAWN or chess.square_file(m.from_square) not in p.dfile)):
                     continue
-                sq_c = (p.dest.get(m.to_square, 2 * C_UNREAD) if p.whole else
+                sq_c = (p.dest.get(m.to_square, 2 * C_UNREAD) if p.whole or p.files else
                         g.file_costs(p.fch, p.rch is None).get(f, C_UNREAD)
                         + g.rank_costs(p.rch, p.fch is None).get(r, C_UNREAD))
                 c = sq_c + min(self.piece_costs(p.prefix)[pt], 4.0) + (C_BANG if p.bang else 0.0)
@@ -1638,11 +1676,13 @@ def _side(text, groups, rest) -> tuple[bool, bool]:
     return True, True
 
 
-def _scan_number(text, pieces, i, st: Optional[_TokState], dotless: bool = False):
+def _scan_number(text, pieces, i, st: Optional[_TokState], dotless: bool = False,
+                 files: bool = False):
     """Read a move number starting at piece i: (token, next index, move span) or None.
 
     With dotless, a number printed without dots ("12 Nf3") also counts when
-    the word after it looks like a move; the token then has dotless=True and
+    the word after it looks like a move (with files, also a pawn's capture
+    printed by its two files: "3 ef"); the token then has dotless=True and
     the caller decides from the context whether it is a move number at all.
     """
     s, e = pieces[i]
@@ -1694,7 +1734,7 @@ def _scan_number(text, pieces, i, st: Optional[_TokState], dotless: bool = False
             # with a dot
             rest, groups = (groups[0][0], rest[1]), []
     if not groups:
-        return _dotless_number(text, pieces, digit_spans, j, st, rest) if dotless else None
+        return _dotless_number(text, pieces, digit_spans, j, st, rest, files) if dotless else None
     digits = " ".join(text[a:b] for a, b in digit_spans)
     vals = _read_number(digits)
     if not vals:
@@ -1745,7 +1785,7 @@ def _successor(text, pieces, k, vals) -> Optional[int]:
     return int(n) - 1 if int(n) - 1 in vals else None
 
 
-def _dotless_number(text, pieces, digit_spans, j, st, rest=None):
+def _dotless_number(text, pieces, digit_spans, j, st, rest=None, files=False):
     """A move number printed without dots ("12 Nf3", the digits split "1 1 Nb5"):
     (token, next index, move span) when the word after it looks like a move.
     rest is the move's span when it is already known (else piece j); the
@@ -1771,7 +1811,8 @@ def _dotless_number(text, pieces, digit_spans, j, st, rest=None):
     a, b = rest or pieces[j]
     w2 = text[a:b]
     if (_NUM_DOTS_RE.match(w2) or _BARE_NUM_RE.match(w2) or _RESULT_RE.match(w2)
-            or w2 in "([{)]}" or not (_shape(w2) or _square_word(w2))):
+            or w2 in "([{)]}" or not (_shape(w2) or _square_word(w2)
+                                      or (files and files_capture(w2)))):
         return None
     num = vals[0]
     if st is not None and st.in_seq:
@@ -1800,7 +1841,7 @@ def _scan_continuation(text, pieces, i):
 
 
 def tokenize(text: str, lenient: bool = False, dotless: bool = False,
-             exact: bool = False) -> list[Token]:
+             exact: bool = False, files: bool = False) -> list[Token]:
     """Split book text into number, move, result and other tokens.
 
     Offsets index into text and raw == text[start:end]. A word becomes a move
@@ -1826,10 +1867,19 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
     (GlyphModel.exact): there a word after a move is a move only when it
     prints a square or castling as such (_shape() 'strong'); a word that
     only OCR's misreadings make a move of ("White's", "Hi", "as") is prose.
+
+    files is for books that print a pawn's capture by its two files ("2 ef
+    gf 3 g4", GlyphModel.files): such a word is a move right after a move
+    number, and after a move where a number, another move, a bracket or a
+    sign follows it ("dc Bxg6", "ed,"); "de" before a name stays prose.
+    Elsewhere, and in other books, it is read as before: no move.
     """
     pieces = _pieces(text)
     toks: list[Token] = []
     st = _TokState()
+
+    def two_files(w):
+        return files and files_capture(w)
 
     def other(s, e, layout=False):
         toks.append(Token("other", text[s:e], s, e, layout=layout))
@@ -1868,7 +1918,7 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
         if dotless and w in _OCR_NUMBER_WORDS and j + 1 < len(pieces) \
                 and _shape(text[pieces[j + 1][0]:pieces[j + 1][1]]) == "strong":
             return True                  # "cs s .i.g2": 5 printed as "s"
-        return _scan_number(text, pieces, j, None, dotless) is not None
+        return _scan_number(text, pieces, j, None, dotless, files) is not None
 
     def next_is_strong(j):
         return j < len(pieces) and _shape(text[pieces[j][0]:pieces[j][1]]) == "strong"
@@ -1902,7 +1952,7 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
                 or (w.endswith(":") and _prose_word(w)):
             other(s, e)                          # "1. A pawn ...", "4. White's": a numbered list
             return j
-        if _shape(w) or (_parse_raw(w).parses and not w[:1].isupper()
+        if two_files(w) or _shape(w) or (_parse_raw(w).parses and not w[:1].isupper()
                          and (next_is_boundary(j) or next_is_strong(j)
                               or (toks[-1].dotless
                                   and _successor(text, pieces, j, {toks[-1].number})))):
@@ -1935,6 +1985,10 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
         core = _strip_suffix(prev)[0]
         if not re.search(r"[a-h£]$", core):
             return False
+        if two_files(prev) and not re.fullmatch(r"[1-8][-–x:][a-h£].*", w):
+            return False        # a capture printed by its files names no rank ("dc 3
+                                # Bxg6", "gf S" for "gf 5"); the rest of a long move
+                                # does follow a figurine's junk and a file: "ab 3xd5"
         if not re.fullmatch(r"[1-8]", w):
             if exact or not re.fullmatch(r"[1-8lSB](?:[-–x:][a-h£].*|[+#!?]*)", w):
                 return False
@@ -1977,7 +2031,7 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
         if exp_n is None:
             return False
         want = (exp_n + 1, False) if exp_b else (exp_n, True)
-        r = _scan_number(text, pieces, j, None, dotless)
+        r = _scan_number(text, pieces, j, None, dotless, files)
         if r is None:
             mg = _DOTLESS_RE.match(text[pieces[j][0]:pieces[j][1]])
             return bool(mg) and not want[1] and int(mg.group(1)) == want[0] \
@@ -1993,7 +2047,7 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
             j += 1
         else:
             w2 = text[rest[0]:rest[1]]
-        shp = _shape(w2)
+        shp = "weak" if two_files(w2) else _shape(w2)
         exp_n, exp_b = st.expect()
         vals = _number_values(tok)
         if st.in_seq and st.prev == "move" and exp_n is not None:
@@ -2020,8 +2074,8 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
             return _square_word(w2) and (_strip_suffix(w2)[2] != "" or next_is_boundary(j)
                                          or next_is_strong(j))
         core = _strip_suffix(w2)[0]
-        if not core.isalpha() or _move_like(w2):
-            return True              # junk glyph, piece letter or capture: "dxeS", "Bbs"
+        if not core.isalpha() or _move_like(w2) or two_files(w2):
+            return True              # junk glyph, piece letter or capture: "dxeS", "Bbs", "dc"
         return (next_is_boundary(j) or next_is_strong(j) or text[pieces[j][0]] == "("
                 or _move_like(text[pieces[j][0]:pieces[j][1]]))
 
@@ -2074,7 +2128,7 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
             other(s, e)                          # a label of a list of lines: "A) 8.Be4"
             i += 1
             continue
-        r = _scan_number(text, pieces, i, st, dotless)
+        r = _scan_number(text, pieces, i, st, dotless, files)
         if r is not None and r[0].dotless and not dotless_ok(*r):
             r = None
         if r is not None and i > 0 and pieces[i - 1][1] < s \
@@ -2183,7 +2237,7 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
                 and not any(ch.isdigit() for ch in w) and pieces[i + 1][0] - e == 1
                 and w.lower() not in _COMMON_WORDS and w.lower() not in _STOP_WORDS
                 and not (w.isalpha() and w[:1].isupper() and w[1:].islower())
-                and not _prose_word(w)):         # ("Idea: g5" is no move)
+                and not _prose_word(w) and not two_files(w)):  # ("Idea: g5" is no move)
             a, b = pieces[i + 1]                 # a glyph split from its square: "ttl d4"
             w2 = text[a:b]
             if (_plain_square_start(w2) and _shape(w2) == "strong"
@@ -2208,6 +2262,18 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
             shp = _shape(w)
             if w.endswith(":") and _prose_word(w):
                 shp = None                       # "Answer:" after a move is no move
+            if two_files(w):
+                # a capture printed by its files, where a number, a move, a
+                # bracket or a sign follows ("dc Bxg6", "ef gf 3"), not a word
+                if next_is_boundary(i + 1) or next_is_strong(i + 1) or check_sign_next(i + 1, e) \
+                        or (i + 1 < len(pieces) and (
+                            two_files(text[pieces[i + 1][0]:pieces[i + 1][1]])
+                            or text[pieces[i + 1][0]] == "(")):
+                    move(s, e)
+                else:
+                    other(s, e)
+                i += 1
+                continue
             if exact and shp != "strong":
                 other(s, e)                      # (no OCR there to have misread a move)
                 i += 1
@@ -2244,6 +2310,11 @@ _PAIR_DOTTED_RE = re.compile(
     rf"(?<![\w.,])(\d{{1,3}})\. ?{_PLAIN_MOVE}(?: {_PLAIN_MOVE})? (\d{{1,3}})\. ?{_PLAIN_MOVE}(?!\w)")
 DOTLESS_MIN = 3           # dotless pairs a book must show ...
 DOTLESS_SHARE = 0.08      # ... and their least share of the dotted pairs
+# a word of two neighbouring files right after a move number ("2 ef", "12...dc")
+_NUMBER_FILES_RE = re.compile(
+    r"(?<![\w.,])\d{1,3} ?(?:\.\.\.|…|\.)? ?(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)"
+    r"[!?+#]*(?= |$|[,;.)])")
+FILES_MIN = 10            # such words a book must show to print captures by their files
 
 
 def numbering_counts(texts: Iterable[str]) -> dict:
@@ -2251,12 +2322,18 @@ def numbering_counts(texts: Iterable[str]) -> dict:
 
     Only clean evidence counts: two consecutive move numbers with one or two
     plainly printed moves after the first ("3 f4 g6 4 Nf3" or "3.f4 g6 4.Nf3"),
-    which prose never produces by accident."""
-    out = {"dotless": 0, "dotted": 0}
+    which prose never produces by accident. "files" counts the pawns'
+    captures printed by their two files right after a move number ("2 ef gf
+    3 g4", "12...dc"): a book that shows FILES_MIN of them prints its pawns'
+    captures so (GlyphModel.files); one that shows one or two ("30.hg fg")
+    does it in passing, and a figurine's junk and a file ("3.ab 3xd5" for
+    Bb3xd5) is no such capture."""
+    out = {"dotless": 0, "dotted": 0, "files": 0}
     for t in texts:
         t = re.sub(r"\s+", " ", t)
         for key, rx in (("dotless", _PAIR_DOTLESS_RE), ("dotted", _PAIR_DOTTED_RE)):
             out[key] += sum(1 for m in rx.finditer(t) if int(m.group(2)) == int(m.group(1)) + 1)
+        out["files"] += len(_NUMBER_FILES_RE.findall(t))
     return out
 
 
@@ -2306,15 +2383,15 @@ def _relabel(tokens: list, number: Optional[int], black: bool) -> tuple:
 
 
 def find_sequences(text: str, lenient: bool = False, dotless: bool = False,
-                   exact: bool = False) -> list[Sequence]:
+                   exact: bool = False, files: bool = False) -> list[Sequence]:
     """Maximal runs of moves that begin at a move number or a "..." continuation.
 
     Parenthesised sub-lines come out as runs of their own with depth > 0.
     Within a run, the side of each move follows the run's numbering, which
     also settles numbers whose dots could be read either way. lenient,
-    dotless and exact are passed to tokenize().
+    dotless, exact and files are passed to tokenize().
     """
-    toks = tokenize(text, lenient, dotless, exact)
+    toks = tokenize(text, lenient, dotless, exact, files)
     seqs: list[Sequence] = []
     opens: list[int] = []        # offsets of open parentheses
     kinds: list[str] = []        # their characters
@@ -2690,8 +2767,9 @@ def _search(board0: chess.Board, mtoks: list, labels: list, scorer: _Scorer,
     after it."""
     hyps = [_Hyp(0.0, board0.copy(stack=False), None, offset0, 0, gmap0 or {}, board0.ply())]
     died_at = None
+    files = scorer.glyphs.files
     for k, tok in enumerate(mtoks):
-        parsed = _parse_raw(tok.raw)
+        parsed = _parse_raw(tok.raw, files)
         children: dict = {}
         failing = []
         best_total = math.inf
@@ -3102,7 +3180,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                        "failed", list(alts), round(cost, 3), None, _annotation(parsed, prs), sq)
 
     for idx, tok in enumerate(mtoks):
-        parsed = _parse_raw(tok.raw)
+        parsed = _parse_raw(tok.raw, scorer.glyphs.files)
         if idx >= len(entries):
             out.append(failed(tok, parsed))
             continue

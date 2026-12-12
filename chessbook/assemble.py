@@ -290,7 +290,7 @@ from . import pdftext as pt
 from . import region
 from . import selection as sel
 from .movetext import GlyphModel, Token, clean_run, decode, find_sequences, numbering_counts
-from .movetext import DOTLESS_MIN, DOTLESS_SHARE, tokenize
+from .movetext import DOTLESS_MIN, DOTLESS_SHARE, FILES_MIN, tokenize
 from .movetext import LETTER_SETS, FIGURINES, _strip_suffix, _number_values, _relabel, _shape
 from .movetext import CAPTURE_CHARS, _ocr_digit_slip, junk_prefix, letter_symbol, symbol_span
 from .movetext import _resolve_letters, SHAPE_KNOWN, _RESULT_RE, _CASTLE_RE
@@ -1998,7 +1998,8 @@ class _Builder:
                 # the main-font text holds moves only, so junk standing where
                 # the numbering expects a move is kept as an unreadable move
                 seqs = find_sequences(chunk, lenient=kind == "main" and self.moves_font,
-                                      dotless=self.dotless, exact=self.dec.glyphs.exact)
+                                      dotless=self.dotless, exact=self.dec.glyphs.exact,
+                                      files=self.dec.glyphs.files)
                 if kind == "main" and self.moves_font:
                     seqs = _numberless_head(chunk, st.orig_text[a:b], seqs)
                 for s in seqs:
@@ -8016,7 +8017,8 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
     exact = pt.exact_text(doc)
     ctx.update(pdf=pdf_path, books_dir=books_dir, letters=letters, doc=doc, fonts=fonts,
                structure=structure, chapters=chapters, numbering=numbering,
-               glyphs=GlyphModel(exact=exact), readings=dict(readings or {}), pass_no=0,
+               glyphs=GlyphModel(exact=exact, files=numbering["files"]),
+               readings=dict(readings or {}), pass_no=0,
                builder=None, stage1_found={}, diagrams=None)
     yield "structure", None
     # a picture of stacked boards counts as one diagram per board
@@ -8040,7 +8042,7 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
     say(f"layout and structure read in {time.perf_counter() - t0:.1f} s; move numbers "
         f"{'without' if numbering['dotless'] else 'with'} dots")
     yield "diagrams", None
-    glyphs = GlyphModel(exact=exact)
+    glyphs = GlyphModel(exact=exact, files=numbering["files"])
     timings = []
     readings = dict(readings or {})
     if read_now and passes <= 1:
@@ -8081,7 +8083,7 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
             f"{dec.calls} decodes in {timings[-1]} s")
         yield "pass", len(timings)
         if k + 1 < passes or fig_cands:
-            learned = GlyphModel(exact=exact)
+            learned = GlyphModel(exact=exact, files=numbering["files"])
             for decs in dec.accepted:
                 learned.learn_run(decs)
             if k + 1 < passes:
@@ -8103,7 +8105,7 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
                 chapters = book_chapters(structure, doc.page_count)
                 selection = sel.load_selection(pdf_path, structure, diagrams, books_dir)
                 say(f"read {len(figmap)} figurine codes as piece letters; reading again")
-                glyphs = GlyphModel(exact=exact)
+                glyphs = GlyphModel(exact=exact, files=numbering["files"])
                 shapes_read, shapes, use_shapes = None, {}, shapes_on
                 ctx.update(fonts=fonts, structure=structure, chapters=chapters,
                            selection=selection, figmap=figmap)
@@ -8155,11 +8157,12 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
 
 def book_numbering(doc):
     """How the book numbers its moves, learnt from its text: {"dotless": True when
-    it prints numbers without a dot ("1 e4 c5 2 Nf3"), "counts": the clean
-    dotless and dotted examples found (movetext.numbering_counts)}."""
+    it prints numbers without a dot ("1 e4 c5 2 Nf3"), "files": True when it
+    prints a pawn's capture by its two files ("2 ef gf 3 g4"), "counts": the
+    clean examples found (movetext.numbering_counts)}."""
     counts = numbering_counts(pt.latin_twins(page.get_text()) for page in doc)
     dotless = counts["dotless"] >= DOTLESS_MIN and counts["dotless"] >= DOTLESS_SHARE * counts["dotted"]
-    return {"dotless": dotless, "counts": counts}
+    return {"dotless": dotless, "files": counts["files"] >= FILES_MIN, "counts": counts}
 
 
 TITLE_PAGES = 5            # pages searched for the title page

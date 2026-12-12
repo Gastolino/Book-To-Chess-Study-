@@ -430,3 +430,33 @@ def test_ivanchuk_notes_become_variations():
     # "More often played are 3...Bd7 or 3...Nc6."
     assert ["Bd7"] in var(5) and ["Nc6"] in var(5)
     assert len(b.unattached) <= 6
+
+
+FALKBEER = "1 e4 e5 2 f4 d5 3 ed e4 4 d3 Nf6 5 de Nxe4 6 Nf3 Bc5 7 Qe2 Bf2+ 8 Kd1 Qxd5+ 9 Nfd2"
+
+
+def _falkbeer_pages(n):
+    return [[("h", f"Chapter {k + 1}"), ("n", "The Falkbeer Counter-Gambit."), ("m", FALKBEER),
+             ("n", "Black has fine play for the pawn.")] for k in range(n)]
+
+
+def test_a_book_that_prints_pawn_captures_by_their_files(tmp_path):
+    """A book in the Russian tradition prints a pawn's capture by its two
+    files ("3 ed" for 3 exd5), as Dvoretsky's Endgame Manual does: the book
+    learns it from its numbered moves and reads them so. A book that prints
+    such a capture once or twice is not taken to print them so."""
+    pdf = make_dotless_book(tmp_path / "files.pdf", _falkbeer_pages(5))
+    book = assemble.build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    assert book["numbering"]["files"]
+    games = [l for l in book["lines"] if l["start_fen"] == chess.STARTING_FEN]
+    assert len(games) == 5
+    for g in games:
+        nodes = [book["nodes"][i] for i in _main(book, g)]
+        assert [(n["san"], n["status"]) for n in nodes[:10]] == [
+            (s, "ok") for s in ("e4", "e5", "f4", "d5", "exd5", "e4", "d3", "Nf6", "dxe4", "Nxe4")]
+    pdf = make_dotless_book(tmp_path / "once.pdf", _falkbeer_pages(1))
+    book = assemble.build_book(pdf, output_dir=tmp_path / "output2", books_dir=tmp_path / "books2")
+    assert not book["numbering"]["files"]
+    game = next(l for l in book["lines"] if l["start_fen"] == chess.STARTING_FEN)
+    assert [book["nodes"][i]["san"] for i in _main(book, game)][:4] == ["e4", "e5", "f4", "d5"]
+    assert "exd5" not in [n["san"] for n in book["nodes"].values()]
