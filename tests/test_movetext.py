@@ -303,6 +303,36 @@ def test_square_left_over_is_no_certain_reading():
     assert (d.san, d.status, d.lone_slip) == ("e8=Q+", "ok", False)
 
 
+def test_a_failed_move_read_through_a_capture_mark_left_over_teaches_no_square():
+    # "1i'xb7" prints Qxb7 (planning p215). Where the line went wrong before it
+    # and no reading fits, the token fails and a move is assumed in its place:
+    # one the moves after it allow, through the reading of the token it looks
+    # like most. That reading may keep the capture mark and the square for a
+    # promotion's piece, the "i" of the figurine's junk taken for a rank and
+    # no file: it read no square of the print. The move assumed through it
+    # (h6 here) teaches nothing of how the book prints its squares: no file
+    # letter lost before a rank (planning's assumed 13...Qxd1, "'ifxdJ",
+    # taught the d-file, and its next "1i'xb7" then read as a queen's move to
+    # d7), no rank read from the junk.
+    g = GlyphModel()
+    g.learn([("1i'", "Q")] * 10 + [("1", "Q")] * 10)
+    toks = find_sequences("40...1i'xb7 41.Rxe6 fxe6 42.Qc4", dotless=True)[0].tokens
+    wrong = chess.Board("6k1/1R3p1p/R3b1p1/2b1p3/4P2P/6P1/2Q2P2/6K1 b - - 0 40")
+    decs = decode(wrong, toks, glyphs=g)
+    d = decs[0]
+    assert (d.raw, d.status) == ("1i'xb7", "failed") and d.alternatives
+    assert d.square_read == (None, None)
+    lost = dict(g.file_counts.get((False, ""), {}))
+    ranks = dict(g.rank_counts.get((True, "i"), {}))
+    g.learn_run([decs[1], d, decs[2], decs[3], decs[1]])
+    assert dict(g.file_counts.get((False, ""), {})) == lost
+    assert dict(g.rank_counts.get((True, "i"), {})) == ranks
+    # a failed move whose reading read its square still teaches it
+    toks = find_sequences("40...Qx7 41.Rxe6 fxe6 42.Qc4", dotless=True)[0].tokens
+    d = decode(wrong, toks, glyphs=g)[0]
+    assert d.status == "failed" and d.square_read == (None, "7")
+
+
 def test_half_point_as_ocr_prints_it():
     # "Yz-Yz" is OCR's "½-½" (kia pp. 23, 99, 154; gpa p58): the result, which
     # ends the game, and no move of it

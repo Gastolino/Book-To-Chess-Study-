@@ -984,6 +984,20 @@ def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     assert any("10.Bf4" in t and "plan" in r for t, r in reasons.items()), reasons
 
 
+def test_moves_that_meet_a_plan_are_play(tmp_path):
+    """Moves after "with" or "after" that carry out or meet the noun "plan" or
+    "threat" ("White could pre-empt this plan with 20 Nd5", planning p89;
+    "Black easily evades all threats after 22.Nf6+ gxf6", alekhine p67) are
+    play: here an alternative to the line's own move at that number."""
+    pdf = make_book(tmp_path / "little.pdf",
+                    note7="Scotch the plan with 7.Qh5+ g6 8.Bxd5+.")
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    assert _variation_after(book, ids[11], ["Qh5+", "g6", "Bxd5+"]), \
+        [(u["text"], u["reason"]) for u in book["unattached"]]
+
+
 CHAPTER_GAMES = [GAME_EN,
                  ["1.d4 d5 2.c4 e6 3.Nc3 Nf6", "4.Bg5 Be7 5.e3 O-O", "6.Nf3 Nbd7 7.Rc1 c6",
                   "8.Bd3"],
