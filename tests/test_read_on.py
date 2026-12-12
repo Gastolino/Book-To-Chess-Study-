@@ -468,7 +468,7 @@ def test_the_app_plumbs_read_on_first(tmp_path):
     assert 'patched({ chapter: m.chapter, result: r })' in page
     # the reader keeps the reader's removals of the program's joins (corrections.py "declined")
     from chessbook.review_js import CORRECTIONS_JS, REVIEW_JS
-    assert '"added",\n    "declined"];' in CORRECTIONS_JS
+    assert '"added",\n    "declined", "own"];' in CORRECTIONS_JS
     assert 'if (was && was.auto) FIX.set("declined", src.key, {part: "connect"});' in REVIEW_JS
     worker = (ROOT / "web" / "worker.js").read_text(encoding="utf-8")
     assert 'msg.type === "readOn"' in worker and "driver.read_on(" in worker

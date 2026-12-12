@@ -506,6 +506,45 @@ corrections), through Read again, the book file and a new build. In a reader
 built from the command line the board shows your move at once, and the next
 run, with the corrections copied into the chat, adds it to the line.
 
+### Playing from a diagram that no line reaches
+
+A diagram that no line starts from or reaches (the program placed it on no
+sequence, or the selection left it out) opens its panel, whose board, as
+large as the reader's board, takes moves from the position the program read.
+When the book does not say who is to move (no caption, no marker beside the
+board), the panel asks once: "White to move" or "Black to move"; a piece
+touched on the board answers the question too, and the side can be changed
+until the first move. A side whose move could take the other king is never
+offered: where only one side can be to move, the panel gives it the move and
+says why ("Black is to move here: the black king is in check."), and where
+the side the book prints cannot be to move, or both kings are in check, it
+says the position cannot occur and offers to correct it. The moves you make,
+on the board or typed in the field under it ("Type a move", with the legal
+moves listed), form a line of your own from the diagram, "Your line from
+Diagram 12": it shows in the move list with the green dot and "Added by
+you", the arrows step through it, a move from its last position makes it
+longer and a move from an earlier one adds a variation, both without a
+question. The board turns as the book prints the diagram while you are in
+your line, and back to your own setting when you leave it. Hide next moves
+leaves your own moves shown. A tap on the diagram then opens your line at its
+start. "Change your line" below one of its moves offers "Remove from 14.Be2
+on" and "Remove your line", each with an Undo on the page. The line is kept
+with the book's other corrections (part "own" of the corrections): it
+survives a reload, Read again and the book file, the Review list names it,
+the PGN download holds it as a game from the diagram's position, and the
+engine analyses its positions (a tap on one of its moves plays it). Each of
+its moves keeps its id as you add others, so an address that names a move
+keeps naming it. It shows at once, in the app and in a reader built from the
+command line alike.
+
+A board the program could not read (a part of a board, a reading without a
+king of each side, or a picture it took for a drawing), or read wrongly,
+offers "Set up the position" (in reading mode, "Correct the position", which
+every diagram offers): the corrector, "Set up Diagram 12", starts from the
+squares the program read, if any, and once the position you save holds one
+king of each side the panel's board takes moves as above. Its squares take
+the arrow keys and Enter as well as taps.
+
 ### Puzzle books
 
 A book of puzzles (numbered positions whose solutions come later, after
