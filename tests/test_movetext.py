@@ -834,3 +834,19 @@ def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
     board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
     d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
     assert d.san == "Rd8+" and not d.lone_slip
+
+
+def test_a_tie_of_two_misreadings_reads_the_earlier_print_as_printed():
+    # The book prints "6 c3 Nc6 7 Bd3 Nc6 8 0-0" (KIA p52): one of the two
+    # "Nc6" is misprinted. Reading the first as printed and the second as
+    # Ndxe5, or the first as Nxe5 and the second as Nbc6, costs the same,
+    # and the two reach the same board. The noise of the glyph table may not
+    # choose: the earlier print is read as printed, and the doubt stands at
+    # the token that does not fit.
+    text = "1 e4 e6 2 d4 dS 3 li)d2 li)f6 4 e5 li)fd7 5 li)gf3 c5 6 c3 li)c6 7 èd3 li)c6 8 0-0."
+    toks = tokenize(text, dotless=True)
+    g = GlyphModel()
+    g.learn([("li)", "N"), ("li)", "N"), ("li)", "B"), ("è", "B"), ("è", "B"), ("è", "B")])
+    decs = decode(chess.Board(), toks, glyphs=g, insert=False)
+    assert [(d.san, d.status) for d in decs[-4:]] == [
+        ("Nc6", "ok"), ("Bd3", "ok"), ("Ndxe5", "ambiguous"), ("O-O", "ok")]

@@ -2721,9 +2721,10 @@ def _search(board0: chess.Board, mtoks: list, labels: list, scorer: _Scorer,
                     best_total = min(best_total, total)
                     key = (_board_key(b2), off, kind)
                     old = children.get(key)
-                    if old is None or total < old.cost:
+                    entry = (k, kind, m, ins, c, glyph, prs)
+                    if old is None or _cheaper(total, (h.node, entry), old):
                         gm = _with_glyph(h.gmap, glyph, b.piece_type_at(m.from_square), scorer)
-                        children[key] = _Hyp(total, b2, (h.node, (k, kind, m, ins, c, glyph, prs)),
+                        children[key] = _Hyp(total, b2, (h.node, entry),
                                              off, 0, gm, ply + 1, lags(h))
             return best_local
 
@@ -2815,7 +2816,57 @@ def _search(board0: chess.Board, mtoks: list, labels: list, scorer: _Scorer,
             break
         hyps = kids
     best = min(hyps, key=lambda h: h.cost)
+    for h in hyps:
+        if h is not best and _cheaper(h.cost, h.node, best):
+            best = h
     return best, died_at
+
+
+SAME_COST = 1e-3      # two readings of a run this close in cost cost the same
+
+
+def _cheaper(total: float, node, old) -> bool:
+    """True when the reading that ends at node (costing total) is to replace
+    old, a reading of the same tokens that reaches the same board: when it
+    costs less, or, where the two cost the same (SAME_COST), when it reads
+    the token where they part more cheaply. Two readings that each misread
+    one token of the same moves ("6 c3 Nc6 7 Bd3 Nc6", one Nc6 misprinted)
+    cost the same but for the noise of the glyph table; the one that reads
+    the earlier print as printed keeps the line right up to the token that
+    does not fit, where it is in doubt either way."""
+    if total < old.cost - SAME_COST:
+        return True
+    if total > old.cost + SAME_COST:
+        return False
+    mine, theirs = _parting(node, old.node)
+    if mine is None or theirs is None or abs(mine[1][4] - theirs[1][4]) <= SAME_COST:
+        return total < old.cost
+    return mine[1][4] < theirs[1][4]
+
+
+def _parting(a, b):
+    """The first nodes of the paths that end at a and at b after the last node
+    they share (each token adds one node to a path, so both are of one token)."""
+    in_b = {id(n) for n in _nodes(b)}
+    first_a, common = None, None
+    for n in _nodes(a):
+        if id(n) in in_b:
+            common = n
+            break
+        first_a = n
+    first_b = None
+    for n in _nodes(b):
+        if n is common:
+            break
+        first_b = n
+    return first_a, first_b
+
+
+def _nodes(node):
+    """The nodes of the path that ends at node, last first."""
+    while node is not None:
+        yield node
+        node = node[0]
 
 
 def _prune(kids: list, beam: int, old_keep: int) -> list:
