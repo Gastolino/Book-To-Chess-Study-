@@ -7,7 +7,7 @@ import sys, collections, re
 sys.path.insert(0, "tools/audit"); import books, score as s
 code = sys.argv[1]
 for name in sys.argv[2:]:
-    b = books.load(name, code=code); N = b["nodes"]; g = s.glyph_pieces(b)
+    b = books.load(name, code=code); N = b["nodes"]; g = s.glyph_pieces(b, s.glyph_counts(name, code))
     tw = name in s.TWIN_BOOKS
     def fits(k, raw):
         n = N[k]; p = n.get("parent"); fen = N[p]["fen"] if p in N else None

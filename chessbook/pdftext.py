@@ -103,6 +103,7 @@ _SPACE_SET = frozenset(SPACES)
 COORD_CHARS = frozenset("abcdefgh12345678")
 _FILE_SET = frozenset("abcdefgh")
 _RANK_CHARS = frozenset("12345678lISsB")     # a rank, and what OCR prints for some
+_RANK_SET = frozenset("12345678")
 SIZE_TOL = 0.04          # sizes of one font within 4 % are one size
 HEAD_ZONE = 0.13         # running heads and page numbers lie in the top or bottom 13 %
 
@@ -244,8 +245,12 @@ def set_letter_map(doc, mapping):
     from an h may be named b wherever it stands. mapping: {(font name, glyph
     id): letter} (see assemble.square_twins). Every later page_lines call on
     doc gives that letter in place of the text's where the glyph stands as
-    the file of a square: a rank follows it, and no letter after that. Only
-    the pages' lines are read again; the fonts and chapters stay as learnt."""
+    the file of a square: a rank follows it, and no letter after that. A
+    glyph named as a rank is read likewise as the rank the mapping gives it
+    (a font's own glyph for a "7" that its text layer names "1": gpa prints
+    "19...Qe7" and holds "Qe1"), where it stands as the rank of a square: a
+    file letter before it. Only the pages' lines are read again; the fonts
+    and chapters stay as learnt."""
     doc = _as_doc(doc)
     c = _cache(doc)
     mapping = dict(mapping or {})
@@ -261,14 +266,15 @@ def letter_map(doc):
 
 
 def square_glyphs(doc, i):
-    """The letters a-h of page i (0-based) as the text layer names them, with
-    the glyph that draws each: [(letter, font name, glyph id, bbox)]."""
+    """The letters a-h and the ranks 1-8 of page i (0-based) as the text layer
+    names them, with the glyph that draws each: [(character, font name,
+    glyph id, bbox)]."""
     doc = _as_doc(doc)
     cache = _cache(doc).setdefault("glyphs", {})
     if i not in cache:
         cache[i] = [(chr(ch[0]), s["font"], ch[1], tuple(ch[3]))
                     for s in doc[i].get_texttrace() for ch in s["chars"]
-                    if ch[1] >= 0 and chr(ch[0]) in _FILE_SET]
+                    if ch[1] >= 0 and (chr(ch[0]) in _FILE_SET or chr(ch[0]) in _RANK_SET)]
     return cache[i]
 
 
@@ -277,7 +283,12 @@ def _letter_swaps(doc, i, chars, origins, mapping):
     otherwise: {index: letter}. origins holds each character's (font, x, y)."""
     out = {}
     for j, (ch, *_rest) in enumerate(chars):
-        if ch not in _FILE_SET or j + 1 >= len(chars) or chars[j + 1][0] not in _RANK_CHARS \
+        if ch in _RANK_SET:
+            # the rank of a square: a file letter before it, no digit after it
+            if not j or chars[j - 1][0] not in _FILE_SET \
+                    or (j + 1 < len(chars) and chars[j + 1][0] in _RANK_SET):
+                continue
+        elif ch not in _FILE_SET or j + 1 >= len(chars) or chars[j + 1][0] not in _RANK_CHARS \
                 or (j + 2 < len(chars) and chars[j + 2][0].islower() and chars[j + 2][0] != "x"):
             continue
         drawn = _cache(doc).setdefault("drawn", {})
@@ -286,7 +297,7 @@ def _letter_swaps(doc, i, chars, origins, mapping):
                         for s in doc[i].get_texttrace() for c in s["chars"]}
         font, x, y = origins[j]
         letter = mapping.get((font, drawn[i].get((font, round(x, 1), round(y, 1), ch))))
-        if letter:
+        if letter and (letter in _RANK_SET) == (ch in _RANK_SET):
             out[j] = letter
     return out
 
@@ -392,6 +403,59 @@ def _split_ligatures(d):
                 s["chars"] = out
 
 
+# Cyrillic letters drawn like Latin ones. A book translated from Russian keeps
+# some of them in its squares and moves ("е4", "Nс6", "Ваden"): in a word that
+# also holds Latin letters or digits they read as the Latin letters. A word
+# wholly in Cyrillic stays as it is.
+CYRILLIC_TWINS = {"а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "х": "x", "у": "y",
+                  "һ": "h", "і": "i", "ј": "j", "ѕ": "s",
+                  "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "К": "K", "М": "M",
+                  "О": "O", "Р": "P", "Т": "T", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S"}
+
+
+def _is_cyrillic(ch):
+    return "Ѐ" <= ch <= "ӿ"
+
+
+def _twinned(word):
+    """Whether the word (its characters) mixes Cyrillic twins of Latin
+    letters (CYRILLIC_TWINS) with Latin letters or digits, and holds no other
+    Cyrillic letter."""
+    cyr = [c for c in word if _is_cyrillic(c)]
+    return bool(cyr) and all(c in CYRILLIC_TWINS for c in cyr) and any(
+        c.isdigit() or "a" <= c.lower() <= "z" for c in word)
+
+
+_WORD_RE = re.compile(r"\S+")
+
+
+def latin_twins(text):
+    """text with the Latin letters in place of their Cyrillic twins, in each
+    word that _twinned."""
+    if not any(_is_cyrillic(c) for c in text):
+        return text
+    return _WORD_RE.sub(lambda m: "".join(CYRILLIC_TWINS.get(c, c) for c in m.group())
+                        if _twinned(m.group()) else m.group(), text)
+
+
+def _latin_twins(d):
+    """latin_twins on the characters of a rawdict page d."""
+    for b in d["blocks"]:
+        for ln in b.get("lines", ()):
+            chars = [c for s in ln["spans"] for c in s["chars"]]
+            if not any(_is_cyrillic(c["c"]) for c in chars):
+                continue
+            word = []
+            for c in chars + [None]:
+                if c is not None and not c["c"].isspace():
+                    word.append(c)
+                    continue
+                if _twinned([w["c"] for w in word]):
+                    for w in word:
+                        w["c"] = CYRILLIC_TWINS.get(w["c"], w["c"])
+                word = []
+
+
 def _raw_page(doc, i):
     cache = _cache(doc)["raw"]
     if i in cache:
@@ -403,6 +467,7 @@ def _raw_page(doc, i):
     letters = _cache(doc).get("lettermap")
     if _from_epub(doc):
         _split_ligatures(d)
+    _latin_twins(d)
     lines, whole = [], []
     for b in d["blocks"]:
         if b.get("type", 0) != 0:
@@ -1024,6 +1089,52 @@ def exact_text(doc):
     return c["exact"]
 
 
+PICTURE_SAMPLE = 24       # the pages looked at for pictures of pages, spread over the book
+PICTURE_COVER = 0.85      # one picture over this share of a page: a picture of the page
+PICTURE_TEXT = 200        # fewer visible characters than this on such a page: little or no text
+
+
+def picture_pages(doc):
+    """The share of the book's pages that are a picture of the page with
+    little or no visible text (a scan without OCR, or one whose OCR text the
+    reader does not see), from PICTURE_SAMPLE pages spread evenly over the
+    book. A cover is such a page too, so a book needs most of its pages so
+    for a scan."""
+    doc = _as_doc(doc)
+    n = doc.page_count
+    if not n:
+        return 0.0
+    k = min(n, PICTURE_SAMPLE)
+    picks = sorted({round(i * (n - 1) / (k - 1)) for i in range(k)} if k > 1 else {0})
+    found = 0
+    for i in picks:
+        page = doc[i]
+        area = abs(page.rect) or 1
+        cover = 0.0
+        for info in page.get_image_info():
+            cover = max(cover, abs(pymupdf.Rect(info["bbox"]) & page.rect) / area)
+        if cover < PICTURE_COVER:
+            continue
+        seen = sum(len(s["chars"]) for s in page.get_texttrace() if s["type"] not in (3, 7))
+        if seen < PICTURE_TEXT:
+            found += 1
+    return found / len(picks)
+
+
+def scanned(doc):
+    """True when the book is a scan: its text is OCR's (exact_text is False:
+    an OCR program made the PDF, or OCR's fonts or invisible text hold its
+    characters, or it has no text at all), or most of its pages are pictures
+    of pages with little or no visible text (picture_pages). False for a book
+    set in type into the PDF, and so for an EPUB that the program lays out.
+    The library says which of the two a book is."""
+    doc = _as_doc(doc)
+    c = _cache(doc)
+    if "scanned" not in c:
+        c["scanned"] = (not exact_text(doc)) or picture_pages(doc) > 0.5
+    return c["scanned"]
+
+
 class _Ctx:
     """Fast lookups built once from a fonts dict."""
 
@@ -1098,6 +1209,25 @@ def colour_header(text):
     if m is None or len(text.split()) > 6 or not m.group(2)[0].isupper():
         return None
     return m.group(1).lower(), m.group(2).strip()
+
+
+# "□ G.Jones ■ J.Sarkar": each player after a box of his colour, which OCR
+# reads as a letter or a dot ("D G.Jones • J.Sarkar", "0 G.Jones • O.Abhishek")
+_BOX_HEADER_RE = re.compile(rf"^[□◻○D0O]\s+(?P<white>{_NAMES})\s+[■◼●•·]\s+(?P<black>{_NAMES})\s*$")
+
+
+def box_header(text):
+    """(white, black) for a line that names the players of a game, each after
+    a box of his colour ("□ G.Jones ■ J.Sarkar"), else None."""
+    m = _BOX_HEADER_RE.match(text.strip())
+    if m is None or len(text.split()) > 10:
+        return None
+    white, black = m.group("white").strip(), m.group("black").strip()
+    if not (white[0].isupper() and black[0].isupper()) or any(
+            w.isalpha() and w.islower() and w not in _NAME_PARTICLES
+            for w in (white + " " + black).split()):
+        return None
+    return white, black
 
 
 def _name_side(name):
@@ -1227,7 +1357,8 @@ def page_lines(doc, page_index, fonts=None):
             continue
         t, r = rl["raw_text"], rl["raw_bbox"]
         m = LABEL_RE.match(t.replace(" ", "") if len(t) <= 8 else t)
-        if (m and m.group(1) not in RESULTS and head_y < (r.y0 + r.y1) / 2 < H - head_y
+        if (m and m.group(1) not in RESULTS and not _s1.CASTLING_MOVE_RE.match(t)
+                and head_y < (r.y0 + r.y1) / 2 < H - head_y
                 and not any(r.intersects(pc + (-12, -4, 12, 4)) and not between_boards(r, pc)
                             for pc in pics)
                 and not continues_as_move(r, row_texts)):
@@ -1339,7 +1470,7 @@ def page_lines(doc, page_index, fonts=None):
         f = feats[k]
         text = rl["text"]
         names_body = _names_font_is_body(rl, ctx)
-        if _game_header(text, names_body):
+        if _game_header(text, names_body) or box_header(text):
             role[k] = "game_header"
         elif _is_heading(f, ctx, text):
             role[k] = "heading"
@@ -1453,6 +1584,19 @@ def page_lines(doc, page_index, fonts=None):
                             and re.search(r"(?:1[5-9]|20)\d[\dlI\]]\W{0,2}$", join_year(ri["text"]))):
                         role[i] = "game_header"
                         break
+                break
+
+    # The line of place and year under a header that boxes the players
+    # ("□ G.Jones ■ J.Sarkar" over "Gibraltar 2007").
+    for k, rl in enumerate(rls):
+        if role[k] != "game_header" or box_header(rl["text"]) is None:
+            continue
+        for i, ri in enumerate(rls):
+            g = ri["bbox"][1] - rl["bbox"][3]
+            if (role[i] == "text" and -1 <= g <= 0.8 * bs and len(ri["text"]) <= 40
+                    and min(rl["bbox"][2], ri["bbox"][2]) > max(rl["bbox"][0], ri["bbox"][0])
+                    and re.search(r"(?:1[5-9]|20)\d[\dlI\]]\W{0,2}$", join_year(ri["text"]))):
+                role[i] = "game_header"
                 break
 
     # Reading order and columns.

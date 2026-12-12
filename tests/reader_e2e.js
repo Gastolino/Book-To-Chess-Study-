@@ -100,6 +100,20 @@ const boxLook = (page) => page.evaluate(() => {
                        color: getComputedStyle(sr).color } };
 });
 
+// The question that a likely puzzle book asks over its pages ("Do you want to work them as
+// puzzles?"), answered once in a browser as a reader of the book answers it: this test reads the
+// book as a book (tests/puzzle_e2e.js tests the question and puzzle mode). Unanswered, it stands
+// above the page and moves the page and the board down on a phone.
+async function readAsBook(page) {
+  const asked = await page.evaluate(() => { const b = document.getElementById("pzno"); return !!(b && b.offsetParent); });
+  if (asked) {
+    await page.click("#pzno");
+    // (the page comes up where the question stood: the pointer, left there, is not over it)
+    await page.mouse.move(5, 5);
+  }
+  return asked;
+}
+
 // Show reading keeps its place when it is tapped: a second tap on the same spot turns reading off
 // again (rather than a tool that appeared there), and the page under the bar does not move.
 async function showReadStays(page, label) {
@@ -186,6 +200,7 @@ async function openChapterOf(page, p) {
     out.chapter = href.split("#")[0];
     await Promise.all([page.waitForURL(/ch\d\d\.html/), link.click()]);
     await page.waitForFunction(() => window.readerState && window.readerState.page !== null);
+    await readAsBook(page);
     let st = await page.evaluate(() => window.readerState);
     check("reader opens at page " + PAGE, st.page === PAGE, st);
     const opened = await page.evaluate(() => ({
@@ -656,6 +671,7 @@ async function openChapterOf(page, p) {
       pp.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
       await pp.goto(page.url().split("#")[0] + "#node=" + target);
       await pp.waitForFunction((id) => window.readerState && window.readerState.nodeId === id, target);
+      await readAsBook(pp);
       await pp.waitForTimeout(300);
       await pp.evaluate(() => window.scrollTo(0, 0));
       await pp.waitForTimeout(100);
@@ -839,6 +855,7 @@ async function openChapterOf(page, p) {
       tp.on("console", (m) => { if (m.type() === "error") out.errors.push(m.text()); });
       await tp.goto(page.url().split("#")[0] + "#node=" + target);
       await tp.waitForFunction((id) => window.readerState && window.readerState.nodeId === id, target);
+      await readAsBook(tp);
       await tp.waitForTimeout(300);
       const up = await tp.evaluate(() => {
         const r = (id) => document.getElementById(id).getBoundingClientRect();
@@ -1018,8 +1035,24 @@ async function openChapterOf(page, p) {
       const v = JSON.parse(localStorage.getItem(k) || "null"); return v ? v.corrections : null; }, storeKey);
     await page.click("#reviewbtn");
     const kinds = await page.$$eval("#revlist button[data-item]", (els) => els.map((e) => e.dataset.kind));
+    // (a diagram is listed when its reading needs a check: read with doubt, or not read with lines
+    // that start from it; the Primer's chapter may read every diagram surely)
+    const doubtfulDiagrams = await page.evaluate(() => {
+      const D = window.READER;
+      let n = 0;
+      for (const p in D.pages) {
+        if (!D.pages[p].selected) continue;
+        for (const d of D.pages[p].diagrams) {
+          const board = d.kind === "board" || d.kind === "board_plus";
+          if (d.selected && (d.status === "doubtful" || (d.status === "unread" && board &&
+              ((d.lines || []).length || (d.reading && d.reading.fen))))) n++;
+        }
+      }
+      return n;
+    });
     check("Review lists piece symbols, moves, diagrams and sequences placed in no line",
-          ["symbol", "move", "diagram", "seq"].every((k) => kinds.includes(k)), kinds.length);
+          ["symbol", "move", "seq"].every((k) => kinds.includes(k)) &&
+          kinds.includes("diagram") === (doubtfulDiagrams > 0), { kinds: kinds.length, doubtfulDiagrams });
     const firstKinds = kinds.slice(0, kinds.lastIndexOf("symbol") + 1);
     check("the piece symbols head the list, most frequent in the book first", firstKinds.every((k) => k === "symbol") &&
           await page.evaluate(() => { const D = window.READER; const b = Array.from(document.querySelectorAll(
@@ -1072,7 +1105,14 @@ async function openChapterOf(page, p) {
     }
 
     // a diagram: a square, a piece from the row of thirteen, the side to move, and a check of the position
-    await page.click("#revlist button[data-kind='diagram']");
+    // (from the Review's list, or, where the chapter reads every diagram surely, with the pencil's tap
+    // on the diagram of the page)
+    if (!kinds.includes("diagram")) {
+      await page.evaluate((p) => { location.hash = "#page=" + p; }, PAGE);
+      await page.waitForFunction((p) => window.readerState.page === p, PAGE);
+      if (!(await page.evaluate(() => document.body.classList.contains("pencil")))) await page.click("#penbtn");
+      await page.evaluate(() => document.querySelector("#ov .diag[data-diagram]").click());
+    } else await page.click("#revlist button[data-kind='diagram']");
     const dfix = await page.evaluate(() => {
       const ed = document.querySelector("#fixboard svg");
       return { board: !!ed, pieces: document.querySelectorAll("#fixpieces button").length,

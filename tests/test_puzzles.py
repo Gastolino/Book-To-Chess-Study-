@@ -95,6 +95,12 @@ def puzzles(tmp_path_factory):
     return tmp, pdf, book
 
 
+def _key(page, bbox, raw):
+    """The key of the printed move raw whose box is bbox on page."""
+    from chessbook.corrections import token_key
+    return token_key(page, bbox, raw)
+
+
 def test_a_puzzle_book_is_found(puzzles):
     """Ten numbered boards with their solutions in a chapter of solutions: the
     book is likely a puzzle book, and each puzzle has its solution, as a line
@@ -116,8 +122,13 @@ def test_a_puzzle_book_is_found(puzzles):
     assert sol["alts"] == [["Rd7", "d1d7"]]
     assert [it["solution"]["main"] for it in items[1:8:2]] == [[["Ra8#", "a1a8"]]] * 4
     # (with the key and box of its mark, which the reader covers)
-    assert items[8]["solution"] == {"note": "9. Nf6+", "page": 6, "san": ["Nf6+"], "key": "6:50,272:Nf6+",
-                                    "bbox": [50.0, 272.0, 71.2, 282.0]}
+    # (the box's top differs by a point or two between MuPDF versions, and
+    # the key holds the box's corner)
+    sol9 = items[8]["solution"]
+    assert set(sol9) == {"note", "page", "san", "key", "bbox"}
+    assert (sol9["note"], sol9["page"], sol9["san"]) == ("9. Nf6+", 6, ["Nf6+"])
+    assert sol9["bbox"] == pytest.approx([50.0, 272.0, 71.2, 282.0], abs=2)
+    assert sol9["key"] == _key(6, sol9["bbox"], "Nf6+")
     assert items[9]["solution"] is None
 
 
@@ -184,7 +195,9 @@ def test_chapter_data_covers_the_solution_in_words(puzzles):
     (solMarks), and holds its puzzle."""
     _, _, book = puzzles
     d2 = reader.chapter_data(book, book["chapters"][2], "")
-    assert d2["solMarks"] == {"6:50,272:Nf6+": "p5-1"}
+    sol9 = book["puzzles"]["items"][8]["solution"]
+    assert sol9["bbox"] == pytest.approx([50.0, 272.0, 71.2, 282.0], abs=2)
+    assert d2["solMarks"] == {_key(6, sol9["bbox"], "Nf6+"): "p5-1"}
     assert "9" in [it["label"] for it in d2["puzzles"]]
     assert reader.chapter_data(book, book["chapters"][1], "")["solMarks"] == {}
 

@@ -227,7 +227,7 @@ async function run() {
         const s = await device(browser, "pictures " + name + " " + scheme, Object.assign({}, opts, { colorScheme: scheme }));
         await openLibrary(s);
         await s.page.waitForFunction(() => document.querySelectorAll("#books li.book").length === 2);
-        await s.page.waitForFunction(() => Array.from(document.querySelectorAll("#books img")).every((i) => i.complete && i.naturalWidth > 0));
+        await s.page.evaluate(() => document.fonts.ready);
         const wide = await s.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         check("the library does not scroll sideways", wide <= 0, wide);
         await s.shot("library_" + name + "_" + scheme + ".png");
@@ -244,9 +244,13 @@ async function run() {
     await openLibrary(b);
     const row = await b.page.evaluate((id) => {
       const li = document.querySelector("#books li.book[data-id='" + id + "']");
-      return li ? li.querySelector(".meta").textContent : null;
+      return li ? { place: li.querySelector(".place").textContent, kind: li.querySelector(".kind").textContent } : null;
     }, one.id);
-    check("the library lists the book with its place", row && new RegExp("^Page " + finalPlace.page + " of \\d+").test(row), row);
+    check("the library lists the book with its place", row && row.place === "p. " + finalPlace.page, row);
+    // whether the book was scanned: the reading's word, which the server keeps with the book
+    const listed = (await b.api("books")).json.books.find((x) => x.id === one.id);
+    check("the server keeps whether the book was scanned, and the block says it",
+          typeof listed.scanned === "boolean" && row.kind === (listed.scanned ? "Scanned" : "Digital"), { row, listed });
     await b.instrument();
     const t = now();
     await b.page.click("#books li.book[data-id='" + one.id + "'] .open");

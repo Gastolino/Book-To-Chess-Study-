@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import chess
+import pymupdf
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -589,6 +590,30 @@ def test_headers_one_player_a_line_start_a_game(tmp_path):
     assert second["title"] == "C. Brown - D. Green, Paris 1991" and second["kind"] == "game"
 
 
+def test_a_header_that_boxes_the_players_starts_a_game(tmp_path):
+    """"□ A.Smith ■ B.Jones" (OCR: "D A.Smith • B.Jones") over the place and
+    year is a game header: the moves under it start the game from the initial
+    position although the run's last move does not read ("5 Bel!?" for the
+    printed 5 Be2!?), and the game is named after its players."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.line("Game 7", x=40)
+    x = 40
+    for text, font in (("D ", "helv"), ("A.Smith ", "tibo"), ("\u2022 ", "helv"), ("B.Jones", "tibo")):
+        b.pg.insert_text((x, b.y), text, fontname=font, fontsize=10)
+        x += pymupdf.get_text_length(text, font, 10)
+    b.y += 14
+    b.line("London 1990", x=40)
+    b.prose(1)
+    b.line("1.Nc3 c5 2.e4 e6 3.f4 a6 4.Nf3 Nc6 5.Bel!?", bold=True)
+    b.prose(2)
+    book = _build(tmp_path, b)
+    game = _line_with(book, "Nc3")
+    assert game["kind"] == "game" and game["title"] == "A.Smith - B.Jones, London 1990"
+    assert _sans(book, game)[:8] == ["Nc3", "c5", "e4", "e6", "f4", "a6", "Nf3", "Nc6"]
+
+
 def test_colour_header_lines():
     from chessbook import pdftext as pt
     from chessbook.assemble import colour_header_merge
@@ -603,6 +628,11 @@ def test_colour_header_lines():
                                                                "Skelleftea", "1989")
     assert h["text"] == "P.Nikolic - Y.Seirawan, Skelleftea 1989"
     assert colour_header_merge(h, "Astana 200]")["year"] == "2001"
+    assert pt.box_header("D G.Jones \u2022 J.Sarkar") == ("G.Jones", "J.Sarkar")
+    assert pt.box_header("\u25a1 J.E. Lutton \u25a0 M.Dougherty") == ("J.E. Lutton", "M.Dougherty")
+    assert pt.box_header("D is the best \u2022 square") is None
+    h = colour_header_merge(colour_header_merge(None, "0 G.Jones \u2022 O.Abhishek"), "Yerevan 2007")
+    assert h["text"] == "G.Jones - O.Abhishek, Yerevan 2007"
 
 
 def test_a_first_move_read_on_another_square_is_misplaced():
@@ -787,6 +817,30 @@ def _bare_book(notes, main=True):
         b.line("7.Bd3 Nbd7 8.Qc2 Re8", bold=True)
     b.prose(2)
     return b
+
+
+def test_moves_that_end_in_a_sentence_go_on_with_the_line_before(tmp_path):
+    """On a page that OCR set wholly in the body font, lines of moves alone
+    are read by their shape. A line that goes on with those moves and ends in
+    a sentence ("a7-a6 4.Bb5-a4 Ng8-f6 followed by a quiet game.") holds the
+    line's moves up to the sentence, so the game goes on to 4...Nf6 (the
+    notes would take the reply without its number for a move in a sentence,
+    and leave 4.Ba4 where the line does not reach)."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.line("1.d4 d5 2.c4 e6 3.Nc3 Nf6", bold=True)
+    b.prose(2)
+    b.page()
+    b.prose(2)
+    b.line("1.e2-e4 e7-e5 2.Ng1-f3 Nb8-c6 3.Bf1-b5")
+    b.line("a7-a6 4.Bb5-a4 Ng8-f6 followed by a quiet game.")
+    b.prose(2)
+    b.doc.set_metadata({"producer": "Adobe Acrobat 9.0 Paper Capture Plug-in with ClearScan"})
+    book = _build(tmp_path, b)
+    game = _line_with(book, "Bb5")
+    assert _sans(book, game) == ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6"]
 
 
 def _var(book, *sans):

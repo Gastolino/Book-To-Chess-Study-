@@ -525,3 +525,89 @@ def test_the_icons_are_the_revolving_book_at_their_sizes():
     ys, xs = np.nonzero(np.abs(mask - np.array([0xfa, 0xfb, 0xfb])).max(axis=2) > 8)
     assert xs.min() >= 0.2 * 512 and xs.max() < 0.8 * 512 and ys.min() >= 0.2 * 512 and ys.max() < 0.8 * 512
     assert np.hypot(xs - 255.5, ys - 255.5).max() <= 0.4 * 512
+
+
+def _luminance(colour):
+    rgb = [int(colour.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _contrast(a, b):
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_the_library_page_is_a_stack_of_coloured_blocks(tmp_path):
+    """The start page carries the library's own look (DESIGN.md, "The library
+    page"): the wordmark over a hairline, Source Serif 4 embedded for this page
+    alone, the four colours of the blocks and their greys in the dark scheme,
+    the corners cut by a clip-path, and a focus ring drawn outside the cut
+    shape (an outline would be cut off with it). The words on every block keep
+    WCAG AA contrast in both schemes: 4.5:1, which the small type needs."""
+    from chessbook import style
+    page = build(tmp_path)
+    assert style.library_css() in page and page.count("src:url(data:font/woff2;base64,") == 5
+    assert 'font-family:"Source Serif 4"' not in style.page_css()       # the reader's pages stay as they were
+    assert '<div id="mast">' in page and "<span>Chess Books</span>" in page
+    assert "border-bottom:1px solid var(--muted)" in page and "text-transform:uppercase" in page
+    for k, (light, dark) in style.LIBRARY_TOKENS.items():
+        assert f"--{k}:{light}" in page and f"--{k}:{dark}" in page, k
+        assert _contrast(style.TOKENS["fg"][0], light) >= 4.5, (k, light)
+        assert _contrast(style.TOKENS["fg"][1], dark) >= 4.5, (k, dark)
+        # dark: greys, each a step above the page
+        r, g, b = (int(dark[i:i + 2], 16) for i in (1, 3, 5))
+        assert max(r, g, b) - min(r, g, b) <= 4 and _luminance(dark) > _luminance(style.TOKENS["bg"][1]), (k, dark)
+    assert ".book:nth-child(4n+2) .face{background:var(--block-2)}" in page
+    assert "clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%," in page
+    assert ".book:has(.open:focus-visible)::before" in page and "clip-path:polygon(evenodd," in page
+    # a small action's ring round its words, clear of the cut corner; the ring kept with forced colours;
+    # the hover underline only where a pointer hovers (a tap on a phone would leave it behind)
+    assert ".book .face .tb:focus-visible::after{" in page and "forced-color-adjust:none;--ring:CanvasText" in page
+    hover = page[page.index("@media (hover:hover){"):]
+    assert ".book .open:hover .title" in hover[:hover.index("\n}\n")]
+    assert "min-height:44px" in page and "env(safe-area-inset-top)" in page
+
+
+KIND_JS = r"""
+const store = {};
+const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+const META = "chessbook-library:";
+__FUNCS__
+store[META + "b2"] = JSON.stringify({ position: { data: { chapter: "ch03.html", page: 57 }, updated: 2000 } });
+const books = [
+  { id: "b1", fileName: "primer.pdf", scanned: true, position: null },
+  { id: "b2", fileName: "supergm.pdf", scanned: false, position: { page: 12, updated: 1000 } },
+  { id: "b3", fileName: "kasparov.epub.pdf", scanned: false, position: { page: 31, updated: 1000 } },
+  { id: "b4", fileName: "old.pdf", position: null },
+];
+console.log(JSON.stringify(books.map((b) => [kindOf(b), placeWords(b)])));
+"""
+
+
+def test_the_block_says_what_kind_of_book_and_where_the_reader_is(tmp_path):
+    """Under the title, a block says "Scanned" for a scan, "Digital" for a book
+    set in type, "EPUB" for an EPUB and the format alone ("PDF") for a book
+    kept before its reading said; in its corner, the page the reader is at (the
+    newer of this browser's place and the store's), or Start for a book with no
+    place yet."""
+    import json
+    import shutil
+    node = shutil.which("node") or "/opt/node22/bin/node"
+    if not Path(node).exists():
+        pytest.skip("node is missing")
+    build(tmp_path)
+    lib = (tmp_path / "site" / "library.js").read_text(encoding="utf-8")
+    funcs = "\n".join(_js_function(lib, n) for n in ("meta", "placeOf", "kindOf", "placeWords"))
+    js = tmp_path / "kind.js"
+    js.write_text(KIND_JS.replace("__FUNCS__", funcs), encoding="utf-8")
+    out = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True, check=True).stdout)
+    assert out == [["Scanned", "Start"], ["Digital", "p. 57"], ["EPUB", "p. 31"], ["PDF", "Start"]]
+    # the block: one button over the whole of it, and the other buttons beside it, not in it
+    render = lib[lib.index("  function render() {"):lib.index("  // One quiet line under the books")]
+    assert 'open.className = "open"' in render and "face.appendChild(open)" in render
+    assert "face.appendChild(acts)" in render and "open.append(place)" in render
+    assert "cover" not in render
+    # the reading's word on the scan goes to the store with the title and the pages
+    assert 'if (typeof m.scanned === "boolean" && m.scanned !== b.scanned) {' in lib
+    assert 'if (typeof fields.scanned === "boolean") rec.scanned = fields.scanned;' in lib

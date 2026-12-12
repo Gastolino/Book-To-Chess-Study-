@@ -67,7 +67,7 @@ def check(book, name, d):
         for x in board_rows(d["fen"]):
             print(f"    {x}")
     import pymupdf
-    doc = pymupdf.open(books.pdf_path(name))
+    doc = pymupdf.open(books.laid_out(name))
     pg = int(d["id"].split("-")[0][1:])
     rect = pymupdf.Rect(*d["rect"]) if d.get("rect") else None
     out = books.png_dir() / f"{name}_{d['id']}.png"

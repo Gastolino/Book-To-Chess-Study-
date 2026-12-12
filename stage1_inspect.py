@@ -46,6 +46,9 @@ CAPTION = (r"(?:[DO][il1]a?gr[ae](?:m|rn|in)(?:m|a|e)?|Diag\.|Dia\.|Fig(?:ure|\.
            r"Pos(?:ition|\.)|No\.|Nr\.|#|Day|Exercise|Problem|Puzzle)")
 SIDE = r"[({]\s*((?-i:[WB]))\s*[)}]"
 LABEL_RE = re.compile(rf"^(?:{CAPTION}\s*)?({NUM})(?:\s*{SIDE})?$", re.I)
+# A move number and castling on a line of their own ("7 0-0", "12 ... O-O-O"):
+# a move, which LABEL_RE would read as the label "70-0" once its spaces go.
+CASTLING_MOVE_RE = re.compile(r"^\d{1,3}(?:\s+|\s*\.+\s*)(?:\.\.\.\s*)?[0O]-[0O](?:-[0O])?[+#]?[!?]*$")
 # "Diagram 14" or "see Diagram 14" anywhere in the running text.
 REF_RE = re.compile(rf"\b[DO][il1]a?gr[ae](?:m|rn|in)(?:m|a|e|s)?\s+({NUM})\b", re.I)
 # A circled number beside a board: real circled digits, digits in brackets,
@@ -70,9 +73,17 @@ def _page_pictures(page):
     cover, boards = 0.0, []
     # An image placed twice on a page is listed once per placement, and each
     # listing returns every placement's rectangle: take each image once.
+    # MuPDF finds an image's placements by its content, so two images of the
+    # same pixels (an EPUB's two drawings of one empty board) each return
+    # both places: take each place once.
+    seen = set()
     for img in {img[0]: img for img in page.get_images(full=True)}.values():
         for r in page.get_image_rects(img[0]):
             r = r & page.rect
+            place = tuple(round(v, 1) for v in r)
+            if place in seen:
+                continue
+            seen.add(place)
             share = abs(r) / area
             if share >= FULL_PAGE:
                 cover = max(cover, share)
@@ -388,7 +399,8 @@ def inspect_page(doc, i):
     labels, sides = [], {}
     for t, r in lines:
         m = LABEL_RE.match(t.replace(" ", "") if len(t) <= 8 else t)
-        if (m and m.group(1) not in RESULTS and head < (r.y0 + r.y1) / 2 < H - head
+        if (m and m.group(1) not in RESULTS and not CASTLING_MOVE_RE.match(t)
+                and head < (r.y0 + r.y1) / 2 < H - head
                 and not any(r.intersects(p + (-12, -4, 12, 4)) and not between_boards(r, p)
                             for p, _, _ in pics)
                 and not continues_as_move(r, lines)):

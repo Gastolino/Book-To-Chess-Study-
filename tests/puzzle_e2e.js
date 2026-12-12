@@ -133,11 +133,15 @@ const KEY_PREFIX = "chessbook-puzzles:";
     check("covered move says why", tapped.msg.indexOf("the book's solution to puzzle") > 0 &&
       (await page.evaluate(() => window.readerState.nodeId)) !== firstHid, tapped);
     // the solution in words is covered as the moves are, and says nothing of itself
+    // (its mark is found by its page and its text: the place in its key is where
+    // the PDF library puts the words, which moves by a point or two between versions)
     const note = await page.evaluate(() => {
-      const el = document.querySelector("#ov .mark[data-seq='6:50,272:Nf6+']");
-      return el ? { hid: el.classList.contains("hid"), title: el.title, label: el.getAttribute("aria-label") } : null;
+      const el = document.querySelector("#ov .mark[data-seq^='6:'][data-seq$=':Nf6+']");
+      return el ? { hid: el.classList.contains("hid"), title: el.title, label: el.getAttribute("aria-label"),
+        puzzle: READER.solMarks[el.dataset.seq] } : null;
     });
-    check("solution in words covered", note && note.hid && note.title === "A hidden move" && note.label === "A hidden move", note);
+    check("solution in words covered", note && note.hid && note.title === "A hidden move" && note.label === "A hidden move" &&
+      note.puzzle === "p5-1", note);
     // the arrow reads on through the page of solutions: the page stays
     await page.mouse.move(5, 5);
     await page.keyboard.press("ArrowRight");

@@ -15,7 +15,9 @@
 //     chooses a move;
 //   - adds BOOK2 too, for the library's pictures;
 //   - closes the browser and starts it again on the same profile: the
-//     library lists BOOK1 with its place, and opens it from the stored
+//     library lists each book as a block that names it, says under its title
+//     whether the book was scanned (the reading's word, kept in its record)
+//     and has the page last read in its corner; it opens BOOK1 from the stored
 //     reading without reading it again, with the correction, at the stored
 //     page and move, with the pictures of its pages from the device's store;
 //   - saves both books as book files (.chessbook) from the library;
@@ -47,7 +49,7 @@ const path = require("path");
 const fs = require("fs");
 
 const [siteUrl, book1, book2, work, screens, epubFile] = process.argv.slice(2);
-const out = { ok: false, checks: [], errors: [], timings: {}, screenshots: [], notes: [], storage: {} };
+const out = { ok: false, checks: [], errors: [], timings: {}, screenshots: [], notes: [], storage: {}, kinds: [] };
 let mode = "";
 function check(name, cond, detail) {
   out.checks.push({ mode, name, ok: !!cond, detail: detail === undefined ? null : detail });
@@ -151,7 +153,8 @@ async function device(name, opts, profile) {
       const q1 = t.objectStore("books").getAll(), q2 = t.objectStore("files").getAllKeys();
       t.oncomplete = () => {
         const books = q1.result.map((b) => ({ id: b.id, title: b.title, pages: b.pages, size: b.size,
-          reading: b.reading, partial: b.partial || null, position: b.position, cover: b.coverBlob ? b.coverBlob.size : 0, opened: b.opened }));
+          reading: b.reading, partial: b.partial || null, position: b.position, cover: b.coverBlob ? b.coverBlob.size : 0, opened: b.opened,
+          scanned: b.scanned }));
         db.close();
         resolve({ books, files: q2.result });
       };
@@ -410,11 +413,32 @@ async function run() {
     // ---------------------------------------------------------------- the same device, later
     a = await device("later visit", DESK, profileA);
     await openLibrary(a);
-    const row = await a.page.evaluate((id) => {
-      const li = document.querySelector("#books li.book[data-id='" + id + "']");
-      return li ? li.querySelector(".meta").textContent : null;
-    }, one.id);
-    check("the library lists the book with its place", row && new RegExp("^Page " + placed.page + " of \\d+").test(row), row);
+    // each book a block: its title, under it whether it was scanned, and in its corner the page the
+    // reader is at, with the arrow
+    const blocks = await a.page.evaluate(() => Array.from(document.querySelectorAll("#books li.book"), (li) => {
+      const face = li.querySelector(".face").getBoundingClientRect(), title = li.querySelector(".title").getBoundingClientRect();
+      const kind = li.querySelector(".kind").getBoundingClientRect(), place = li.querySelector(".place").getBoundingClientRect();
+      return { id: li.dataset.id, title: li.querySelector(".title").textContent, kind: li.querySelector(".kind").textContent,
+               place: li.querySelector(".place").textContent, arrow: !!li.querySelector(".place svg"),
+               under: kind.top >= title.bottom - 1 && kind.left >= title.left - 1,
+               corner: { right: Math.round(face.right - place.right), bottom: Math.round(face.bottom - place.bottom) },
+               top: Math.round(title.top - face.top),
+               clipped: getComputedStyle(li.querySelector(".face")).clipPath };
+    }));
+    const records = (await a.stored()).books;
+    const blockOf = (id) => blocks.find((x) => x.id === id);
+    const recOf = (id) => records.find((x) => x.id === id);
+    out.kinds = [blockOf(one.id).kind, blockOf(two.id).kind];
+    check("the reading's word on whether the book was scanned is kept in its record",
+          typeof recOf(one.id).scanned === "boolean" && typeof recOf(two.id).scanned === "boolean", records);
+    check("each block names its book and says under its title whether it was scanned",
+          [one, two].every((x) => blockOf(x.id).title === x.rec.title && blockOf(x.id).under &&
+                                  blockOf(x.id).kind === (recOf(x.id).scanned ? "Scanned" : "Digital")), blocks);
+    check("the library lists the book with its place, in the block's corner with the arrow",
+          blockOf(one.id).place === "p. " + placed.page && blocks.every((x) => x.arrow && /^(p\. \d+|Start)$/.test(x.place) &&
+            x.corner.right >= 0 && x.corner.right < 40 && x.corner.bottom >= 0 && x.corner.bottom < 24), blocks);
+    check("the blocks' corners are cut, and the title stands at the top", blocks.every((x) =>
+      /^polygon/.test(x.clipped) && x.top < 40), blocks);
     const space = await a.page.evaluate(() => document.getElementById("libspace").hidden ? null : document.getElementById("libspace").textContent);
     check("the library says how much room it takes", space && /^The library takes [\d.]+ MB on this device\.$/.test(space), space);
     note("space line: " + space);
@@ -625,9 +649,10 @@ async function run() {
             fileName === path.basename(epubFile).replace(/\.epub$/i, "") + ".epub.pdf", fileName);
       await openLibrary(e);
       const entry = await e.page.evaluate(() => Array.from(document.querySelectorAll("#books li.book"), (li) => ({
-        title: li.querySelector(".title").textContent, epub: (li.querySelector(".meta.epub") || {}).textContent || null })));
+        title: li.querySelector(".title").textContent, kind: li.querySelector(".kind").textContent,
+        epub: (li.querySelector(".meta.epub") || {}).textContent || null })));
       check("the library lists the EPUB by its title, marked as laid out from an EPUB",
-            entry.length === 1 && entry[0].title === "Little Epub" &&
+            entry.length === 1 && entry[0].title === "Little Epub" && entry[0].kind === "EPUB" &&
             entry[0].epub === "Laid out from an EPUB file, so its page numbers are the program's own and differ from any printed edition.", entry);
       await whenReady(e);
       await e.instrument();
@@ -659,7 +684,7 @@ async function run() {
         }
         await s.page.waitForFunction(() => document.querySelectorAll("#books li.book").length === 2 &&
           !document.getElementById("libspace").hidden);
-        await s.page.waitForFunction(() => Array.from(document.querySelectorAll("#books img")).every((i) => i.complete && i.naturalWidth > 0));
+        await s.page.evaluate(() => document.fonts.ready);
         await s.page.evaluate(() => { document.getElementById("status").textContent = ""; });
         const wide = await s.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         check("the library does not scroll sideways", wide <= 0, wide);

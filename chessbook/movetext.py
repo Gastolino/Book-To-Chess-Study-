@@ -178,6 +178,9 @@ SQUARE_KAPPA = 4.0      # weight of the default square readings against the book
 SQUARE_MIN_N = 5        # observations of a character before its learnt readings count
 GLYPH_STRONG_N = 2      # whole-junk observations before a learnt glyph is trusted ...
 GLYPH_STRONG_SHARE = 0.75   # ... when this share of them name one piece
+LIGATURE_MIN_N = 3      # moves read from junk and a rank alone before the junk is taken
+LIGATURE_SHARE = 0.9    # for a piece and its file: this share of them the same piece and
+                        # file, and this share of the junk's moves printed without a file
 WEAK_SPREAD = 0.7       # most a weakly learnt glyph may favour one piece over another;
                         # below the cheapest misread of a printed square
 C_IMPLIED_NONCAP = 1.0  # a junk glyph that includes the capture mark, on a non-capture
@@ -284,7 +287,17 @@ class Decoded:
     the first rank) or supplies a rank the print lacks, or reads a capture
     mark the print shows for a move that takes nothing, or a capture for a
     move printed with no mark: the print, read literally, is another move. OCR's slips of shape that name no square
-    ("s" for 5, "l" for 1) are no such slip.
+    ("s" for 5, "l" for 1) are no such slip. lone_slip is True when the
+    reading takes the square the print names for another square (a file
+    letter or a rank digit read as another, an "l" after a file letter read
+    as another rank than the first, castling read to the other side) and
+    nothing else in the print bears the move out: no check sign on a move
+    that gives check, no capture mark on a move that takes, no square that
+    the piece leaves (long notation); or when it leaves a square the print
+    shows unread (_square_unread), or reads a promotion's print as a move
+    that promotes nothing (_promotion_unread). Such a reading fits a line that went
+    wrong as well as OCR's slip in a line read right, so it is a guess
+    wherever it stands.
     """
     raw: str
     start: int
@@ -304,6 +317,7 @@ class Decoded:
     capture_mark: Optional[bool] = None
     glyph_lost: bool = False
     slip: bool = False
+    lone_slip: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +338,12 @@ class GlyphModel:
     a character the text lacks. A book whose OCR loses the f-file letter
     ("Nf5" printed "N5") or prints "f3" as "6" then reads those cheaply.
     learn_run() feeds both from one decoded run.
+
+    A font may draw a piece and the file of its square as one glyph, which
+    the text layer holds as one character with the rank after it (KIA's king
+    and f: "\\x9e1" for Kf1). ligature() gives the piece and file of junk
+    that the book's moves have shown so: printed with a rank and no file,
+    always the same piece on the same file.
 
     exact marks a book whose text layer holds the letters it was set in
     (pdftext.exact_text), not what OCR made of them: a square character is
@@ -349,6 +369,10 @@ class GlyphModel:
         # glyph -> Counter(True: capture, False: no capture), for moves printed
         # without a capture mark: some junk stands for the piece and the "x"
         self.capture_counts: dict[str, Counter] = defaultdict(Counter)
+        # glyph -> Counter((piece, file)) of its moves printed with a rank and
+        # no file, and glyph -> the number of its moves, however printed
+        self.lig_counts: dict[str, Counter] = defaultdict(Counter)
+        self.use_counts: Counter = Counter()
         self._cache: dict[str, dict[str, float]] = {}
         self._square_cache: dict = {}
         if seed:
@@ -398,6 +422,15 @@ class GlyphModel:
         """
         pairs, squares = [], []
         for d in decoded:
+            if d.san and d.uci and d.glyph and d.status in square_statuses \
+                    and not d.san.startswith("O-O"):
+                # (a move read from junk and a rank alone is dear, and the moves
+                # after it chose it: counted whatever it cost)
+                junk = _strip_spaces(d.glyph)
+                self.use_counts[junk] += 1
+                if d.square_read[0] is None and d.square_read[1] is not None:
+                    to = chess.Move.from_uci(d.uci).to_square
+                    self.lig_counts[junk][(_san_piece(d.san), chess.square_file(to))] += 1
             if not d.san or d.cost > max_cost:
                 continue
             if d.status in statuses and d.glyph:
@@ -450,6 +483,25 @@ class GlyphModel:
         nearly always as one piece, for its learnt reading to be trusted."""
         n, share = self.support(prefix)
         return n >= GLYPH_STRONG_N and share >= GLYPH_STRONG_SHARE
+
+    def ligature(self, prefix: str) -> Optional[tuple]:
+        """(piece letter, file index) when the book prints this junk for a
+        piece and the file of its square together: LIGATURE_MIN_N of its
+        moves or more were printed with a rank and no file, nearly all of
+        them (LIGATURE_SHARE) that piece's to that file, and the junk stands
+        before a printed file hardly ever (junk that loses its file letter now
+        and then, the Primer's "\\x185" for Nf5, is no such glyph). None otherwise.
+        (A model kept from before this was learnt has no such counts.)"""
+        counts = getattr(self, "lig_counts", None)
+        c = counts.get(_strip_spaces(prefix)) if counts else None
+        if not c:
+            return None
+        n = sum(c.values())
+        best, k = c.most_common(1)[0]
+        if n < LIGATURE_MIN_N or k < LIGATURE_SHARE * n \
+                or n < LIGATURE_SHARE * self.use_counts[_strip_spaces(prefix)]:
+            return None
+        return best
 
     def implies_capture(self, prefix: str) -> bool:
         """True when the book prints this junk for a piece and its capture
@@ -654,9 +706,14 @@ class _Parsed:
     parses: list
 
 
-_RESULT_RE = re.compile(r"^(?:1-0|0-1|l-0|0-l|1-o|o-1|l-o|o-l|1/2-1/2|½-½|Y2-Y2|1/2-l/2|1:0|0:1)$")
+_RESULT_RE = re.compile(r"^(?:1-0|0-1|l-0|0-l|1-o|o-1|l-o|o-l|1/2-1/2|½-½|Y[2z]-Y[2z]|1/2-l/2|1:0|0:1)$")
 _CASTLE_RE = re.compile(r"^[0Oo°](?:[-–—_.]?[0Oo°]){1,2}$")
 _PAREN_ANN = re.compile(r"\((?:[!?]{1,2})\)$")
+# Typographic quotation marks, which stand against the first or last word of
+# a quotation ("‘4 d4 exd4 5 0-0 is best.’"). The straight ' is no such mark:
+# OCR prints figurines with it ("'it>c6").
+_QUOTE_OPEN = "‘“„«"
+_QUOTE_CLOSE = "’”»"
 
 
 def _strip_suffix(s: str):
@@ -853,6 +910,29 @@ _LONG_CORE_RE = re.compile(r"[a-h£][1-8lISsB]\s?[-–—x:×]\s?[a-h£][1-8lIiB
 # c4!?, "d3l" for d3!, "hSI" for h5!). Read as the rank, it would leave the
 # square as junk.
 _BANG_RE = re.compile(r"[a-h£][1-8sSB][1lI]$")
+# a square in the text after a move's square ("f3" in ".if3" read as ".i" and "f3")
+_TAIL_SQUARE_RE = re.compile(r"[a-h£][1-8sS]")
+
+
+def _square_unread(m, prs) -> bool:
+    """True when the reading prs of move m leaves a square the print shows
+    unread: the text after a first- or eighth-rank square, kept for a
+    promotion's piece, on a move that promotes nothing, where that text
+    shows a square itself (".if3", printed for Bf3 and read as a bishop's
+    move to f1: the "i" of the figurine's junk the rank, "f3" left over)."""
+    return bool(prs is not None and prs.promo and not m.promotion
+                and _TAIL_SQUARE_RE.search(prs.promo))
+
+
+# a pawn's square on the last rank, "=" and the new piece: a promotion's print
+_PROMOTION_PRINT_RE = re.compile(r"^(?:[a-h]\s?[xX×:]\s?)?[a-h£]\s?[18lIB]\s?=\s?[^\s=+#!?]")
+
+
+def _promotion_unread(m, raw) -> bool:
+    """True when the token raw prints a pawn's promotion ("b8='i'", the
+    Primer's text for b8=Q) and the move m read from it promotes nothing
+    (the bishop's move to b8, where the line held no pawn on b7)."""
+    return not m.promotion and bool(_PROMOTION_PRINT_RE.match(raw.strip()))
 
 
 @lru_cache(maxsize=200000)
@@ -926,6 +1006,7 @@ class _Scorer:
         self._promo_cache: dict[str, dict[int, float]] = {}
         self._cand_cache: dict = {}
         self._index_cache: dict = {}
+        self._lig_cache: dict = {}
 
     def piece_costs(self, prefix: str) -> dict[int, float]:
         hit = self._piece_cache.get(prefix)
@@ -968,9 +1049,23 @@ class _Scorer:
                 if len(self.glyphs) else self
         return self._plain
 
+    def ligature(self, p) -> Optional[tuple]:
+        """The (piece type, file) that the junk of parse p stands for, where p
+        reads a rank with no file before it and the book prints that junk
+        for a piece and its file together (GlyphModel.ligature)."""
+        if p.whole or p.fch is not None or p.rch is None or not p.prefix \
+                or p.prefix in self.letters:
+            return None
+        if p.prefix not in self._lig_cache:
+            lig = self.glyphs.ligature(p.prefix)
+            self._lig_cache[p.prefix] = lig and (LETTER_PIECE[lig[0]], lig[1])
+        return self._lig_cache[p.prefix]
+
     def weak_glyph(self, prefix: Optional[str]) -> bool:
         """True for junk whose reading rests on weak learnt evidence."""
         if not prefix or prefix in self.letters:
+            return False
+        if self.glyphs.ligature(prefix):
             return False
         return not (len(self.glyphs) and self.glyphs.strong(prefix))
 
@@ -1026,6 +1121,9 @@ class _Scorer:
             if p.fch in self.letters:
                 continue        # the book's piece letter ("C3" in French) is no file
             fc = g.file_costs(p.fch, p.rch is None)
+            lig = self.ligature(p)
+            if lig is not None:
+                fc = {**fc, lig[1]: 0.0}        # the junk holds the file
             rc = g.rank_costs(p.rch, p.fch is None)
             if p.long and not g.exact:
                 rc = long_rank_costs(rc, p.rch)
@@ -1041,6 +1139,10 @@ class _Scorer:
     def _reading_cost(self, board, m, pt, p, dc, is_cap, need, same_file, best):
         """Cost of reading move m through parse p (dc: its destination cost)."""
         pc = self.piece_costs(p.prefix)[pt]
+        lig = self.ligature(p)
+        if lig is not None:
+            # junk that the book prints for a piece and its file together
+            pc = 0.0 if pt == lig[0] else C_WRONG_LETTER
         c = dc + pc
         if c >= best:
             return c, pc
@@ -1307,12 +1409,14 @@ def _plain_square_start(w: str) -> bool:
 
 
 def _pieces(text: str) -> list[tuple[int, int]]:
-    """Space-separated pieces, with brackets and stray punctuation split off."""
+    """Space-separated pieces, with brackets, quotation marks and stray
+    punctuation split off."""
     out = []
     for m in _SPACE_RE.finditer(text):
         s, e = m.span()
         lead = []
-        while s < e and text[s] in "([{" and not _PAREN_ANN.match(text[s:e]):
+        while s < e and ((text[s] in "([{" and not _PAREN_ANN.match(text[s:e]))
+                         or text[s] in _QUOTE_OPEN):
             lead.append((s, s + 1))
             s += 1
         trail = []
@@ -1320,7 +1424,11 @@ def _pieces(text: str) -> list[tuple[int, int]]:
             w = text[s:e]
             ch = w[-1]
             mm = _PAREN_ANN.search(w)
-            if mm and mm.start() > 0:
+            if ch in _QUOTE_CLOSE and e - s >= 2:
+                # a quotation that ends with a move: "in view of 4 c3.’"
+                trail.append((e - 1, e))
+                e -= 1
+            elif mm and mm.start() > 0:
                 trail.append((s + mm.start(), e))
                 e = s + mm.start()
             elif ch == ")" and "=" in w[:-1] and _open_parens(text, s) <= 0:
@@ -2805,6 +2913,27 @@ def _names_other(prs, raw, m, pt, is_cap, scorer) -> bool:
                 and not scorer.implies_capture(prs.prefix))
 
 
+def _other_square(prs, parsed, m, board) -> bool:
+    """True when the reading prs of move m takes the square the print names
+    for another square: a file letter read as another file ("Nc6" as Ne6),
+    a rank digit after its file letter as another rank ("Qe1" as Qe7), an
+    "l", "I" or "|" after a file letter as another rank than the first
+    ("Qdl" as Qd7; the "fl" that OCR sets for an f-file square is read apart,
+    RANK_READ), or castling as castling to the other side."""
+    if parsed.castle:
+        return (parsed.castle == "K") != board.is_kingside_castling(m)
+    if prs is None or prs.whole or prs.fch is None:
+        return False
+    if prs.fch in "abcdefgh" and "abcdefgh".index(prs.fch) != chess.square_file(m.to_square):
+        return True
+    if prs.rch is None:
+        return False
+    rank = chess.square_rank(m.to_square)
+    if prs.rch in "12345678":
+        return int(prs.rch) - 1 != rank
+    return prs.rch in ("l", "I", "|") and prs.fch in "abcdefgh" and rank != 0
+
+
 def _has_failure(node) -> bool:
     while node is not None:
         node, entry = node
@@ -3031,11 +3160,15 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             elif prs.prefix in scorer.letters:
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
+        lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
+            or (_other_square(prs, parsed, m, b) and not (
+            (parsed.check and b.gives_check(m))
+            or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
         san = b.san(m)
         b.push(m)
         sq = (prs.fch, prs.rch) if prs is not None else (None, None)
         cap_mark = (prs.cap is True) if prs is not None else None
         out.append(Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, san, m.uci(),
                            b.fen(), status, alts, round(mine_c, 3), glyph,
-                           _annotation(parsed, prs), sq, missing, cap_mark, lost, slip))
+                           _annotation(parsed, prs), sq, missing, cap_mark, lost, slip, lone))
     return out
