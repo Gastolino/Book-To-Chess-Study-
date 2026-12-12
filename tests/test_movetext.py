@@ -843,3 +843,47 @@ def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
     board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
     d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
     assert d.san == "Rd8+" and not d.lone_slip
+
+
+def test_junk_the_book_prints_for_another_piece_is_a_guess():
+    # Legal play alone chose the move: only the queen reaches d2, but the
+    # book has shown its junk "¤" as the rook nine times in ten (planning p193
+    # "34 Qh3+" read as Bh3 through the queen's junk). The print names
+    # another move, as where the line went wrong: a guess (Decoded.lone_slip)
+    board = chess.Board("4k3/8/8/8/8/8/8/3Q1K2 w - - 0 1")
+    g = GlyphModel(seed=True)
+    g.learn([("¤", "R")] * 9 + [("¤", "Q")])
+    (d,) = decode(board, find_sequences("1.¤d2")[0].tokens, glyphs=g)
+    assert d.san == "Qd2" and d.lone_slip
+    # junk shown too seldom, or as the queen, leaves the move as it was
+    g = GlyphModel(seed=True)
+    g.learn([("¤", "R")] * 2)
+    (d,) = decode(board, find_sequences("1.¤d2")[0].tokens, glyphs=g)
+    assert d.san == "Qd2" and not d.lone_slip
+    g.learn([("§", "Q")] * 5)
+    (d,) = decode(board, find_sequences("1.§d2")[0].tokens, glyphs=g)
+    assert d.san == "Qd2" and not d.lone_slip
+
+
+def test_a_pawn_capture_read_as_a_piece_move_is_a_guess():
+    # "hxg6" prints the h-pawn's capture; where no pawn can take on g6 and a
+    # knight can, legal play reads the h as the knight's junk (planning p175
+    # "26 hxg6" read as Nxg6 in a line gone wrong; p93 "bxgS", OCR's b for
+    # the h, as Nxg8): a guess, unless the book shows the letter as the
+    # knight's junk surely (the Primer's "g" for the rook)
+    board = chess.Board("4k3/8/6p1/8/5N2/8/8/4K3 w - - 0 1")
+    g = GlyphModel(seed=True)
+    for text in ("1.hxg6", "1.bxg6"):
+        (d,) = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+        assert d.san == "Nxg6" and d.lone_slip, text
+    g.learn([("h", "N")] * 20)
+    (d,) = decode(board, find_sequences("1.hxg6")[0].tokens, glyphs=g)
+    assert d.san == "Nxg6" and not d.lone_slip
+    # a file letter far from the square is a figurine's junk ("bxe5" for Kxe5)
+    board = chess.Board("4k3/8/8/4p3/3K4/8/8/8 w - - 0 1")
+    (d,) = decode(board, find_sequences("1.bxe5")[0].tokens, glyphs=GlyphModel(seed=True))
+    assert d.san == "Kxe5" and not d.lone_slip
+    # the pawn's capture where a pawn can take
+    board = chess.Board("4k3/8/6p1/7P/5N2/8/8/4K3 w - - 0 1")
+    (d,) = decode(board, find_sequences("1.hxg6")[0].tokens, glyphs=GlyphModel(seed=True))
+    assert d.san == "hxg6" and not d.lone_slip
