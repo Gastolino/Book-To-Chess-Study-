@@ -3997,8 +3997,10 @@ class _Builder:
         (reused is True). The move number and side come from the position the
         move is played in, so that the labels always match the board. doubt:
         a move before it in its run was read as another piece than the print
-        names (other_piece), so the board this move is read on may not be the
-        book's: the move is a guess, not certain."""
+        names (other_piece), or failed where the print names another square
+        than the move assumed in its place (other_square), so the board this
+        move is read on may not be the book's: the move is a guess, not
+        certain."""
         out = []
         if d.status == "joined":
             # the square of a move in long notation ("e2e4"): the move's box
@@ -4100,6 +4102,33 @@ class _Builder:
             return False
         _, check, _ = _strip_suffix("".join((tok.raw or "").split()))
         return not (check and d.san[-1] in "+#")
+
+    def off_print(self, nid):
+        """True when the node nid is a move that the program guessed, or
+        assumed where the print failed, on another square than the one its
+        print names (see other_square)."""
+        n = self.nodes.get(nid)
+        if n is None or n["status"] not in ("guessed", "failed") or not n.get("raw"):
+            return False
+        core, _, _ = _strip_suffix("".join(n["raw"].split()))
+        printed = re.findall(r"[a-h][1-8]", core)
+        landed = re.findall(r"[a-h][1-8]", (n.get("san") or n.get("assumed") or "").split("=")[0])
+        return bool(printed) and (not landed or landed[-1] != printed[-1])
+
+    @staticmethod
+    def other_square(tok, d):
+        """True when the move of token tok failed (d) in a note's variation
+        and the move the search assumed in its place, which the moves after
+        it are read from, lands on another square than the one the print
+        names, or none was assumed (primer p302 "3.Kh4 Kg8!", where the king
+        stands on h4 already, read on from 3.Kh5): the board the moves after
+        it are read on is not the book's."""
+        if d.san or d.status != "failed":
+            return False
+        core, _, _ = _strip_suffix("".join((tok.raw or "").split()))
+        printed = re.findall(r"[a-h][1-8]", core)
+        assumed = re.findall(r"[a-h][1-8]", d.alternatives[0]) if d.alternatives else []
+        return bool(printed) and (not assumed or assumed[-1] != printed[-1])
 
     def letter_lost(self, tok, d):
         """True when the decoder read the piece letter of the notation that
@@ -4864,11 +4893,14 @@ class _Builder:
 
     def insert_decoded(self, L, parent, run, decs):
         out = []
-        merging, doubt = True, False
+        # (a note hung on a move the program read on another square than its
+        # print names reads on the program's board, not the book's: primer
+        # p355 "29.Bc6+ ... 29...Kf8", 29.Bc6+ read as Bxe6)
+        merging, doubt = True, self.off_print(parent)
         for t, d in zip(run.moves, decs):
             new, reused = self.add_decoded(L, parent, t, d, False, merge=merging,
                                            branch=merging, doubt=doubt)
-            doubt = doubt or self.other_piece(t, d)
+            doubt = doubt or self.other_piece(t, d) or self.other_square(t, d)
             merging = merging and reused
             parent = new[-1]
             out.extend(new)

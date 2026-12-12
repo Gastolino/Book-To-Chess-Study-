@@ -1243,3 +1243,48 @@ def test_the_game_goes_on_after_a_sentence_set_in_the_move_font(tmp_path, lead, 
     assert re8["status"] == "ok"
     assert bool(re8["main"]) is main
     assert (_sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]) is main
+
+
+def test_moves_after_a_failed_move_of_a_note_on_another_square_are_no_certain_moves(tmp_path):
+    """"Black might try 7.Qc2 Nb5 8.Bd3 Re8": no black knight reaches b5, so
+    the move fails, and the search reads on from a move it assumes in its
+    place on another square (Nh5). The board the moves after it are read on
+    is not the book's (primer p302 "3.Kh4 Kg8!", where the king stood on h4
+    already): they are guesses, not green."""
+    book = _build(tmp_path, _bare_book(["Black might try 7.Qc2 Nb5 8.Bd3 Re8 which is unclear.",
+                                        "Both sides are fine."]))
+    nodes = book["nodes"]
+    nb5 = next(n for n in nodes.values() if n["raw"] == "Nb5")
+    assert nb5["status"] == "failed" and nb5["assumed"] and nb5["assumed"][-2:] != "b5"
+    after = [n for n in nodes.values() if n["raw"] in ("Bd3", "Re8") and not n["main"]]
+    assert sorted(n["raw"] for n in after) == ["Bd3", "Re8"]
+    assert all(n["status"] == "guessed" for n in after)
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+
+
+@pytest.mark.parametrize("move,note", [("8.Qc2", "ok"), ("8.Qe7", "guessed")])
+def test_a_note_hung_on_a_move_guessed_on_another_square_is_no_certain_line(tmp_path, move, note):
+    """The game prints "8.Qe7", which no queen reaches; the program guesses
+    another move on another square (Qc1), and the note "8...c6 9.Nf3" that
+    branches off after it reads on the program's board, not the book's
+    (primer p355 "29.Bc6+", read Bxe6, then "29...Kf8"): its moves are
+    guesses. After the game's "8.Qc2", read as printed, they are green."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.line("1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.cxd5 exd5 5.Bg5 Be7 6.e3 O-O", bold=True)
+    b.line("A normal position arises.")
+    b.prose(1)
+    b.line(f"7.Bd3 Nbd7 {move} Re8", bold=True)
+    b.line("Also 8...c6 9.Nf3 is good.")
+    b.prose(2)
+    b.doc.set_metadata({"producer": "ABBYY FineReader 11"})
+    book = _build(tmp_path, b)
+    nodes = book["nodes"]
+    q = next(n for n in nodes.values() if n["raw"] == move[2:])
+    assert q["main"] and q["status"] == ("ok" if note == "ok" else "guessed")
+    var = [n for n in nodes.values() if n["raw"] in ("c6", "Nf3") and not n["main"]]
+    assert sorted(n["raw"] for n in var) == ["Nf3", "c6"]
+    assert all(n["status"] == note for n in var)
