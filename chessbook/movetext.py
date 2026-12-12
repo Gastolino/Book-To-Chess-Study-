@@ -1955,9 +1955,12 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
             return False
         prev = toks[-1].raw
         core, _, ann = _strip_suffix(prev)
-        if not re.search(r"[a-h£]$", core) or ann or _FILES_CAPTURE_RE.fullmatch(core):
-            return False        # (a "?" or "!" ends its move, "cd? 2 c5", and a
-                                # capture printed by its files names no rank: "dc 3 Bxg6")
+        if not re.search(r"[a-h£]$", core) or ann:
+            return False        # (a "?" or "!" ends its move: "cd? 2 c5")
+        if _FILES_CAPTURE_RE.fullmatch(core) and re.fullmatch(r"[1-8]", w):
+            return False        # a capture printed by its files names no rank ("dc 3
+                                # Bxg6"); the rest of a long move does follow a
+                                # figurine's junk and a file: "ab 3xd5" for Bb3xd5
         if not re.fullmatch(r"[1-8]", w):
             if exact or not re.fullmatch(r"[1-8lSB](?:[-–x:][a-h£].*|[+#!?]*)", w):
                 return False

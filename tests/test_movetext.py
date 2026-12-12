@@ -890,3 +890,21 @@ def test_a_capture_printed_by_its_files_is_that_capture_or_nothing():
     board = chess.Board("6k1/8/8/7p/4b3/8/6PP/6K1 w - - 0 1")
     seqs = find_sequences("1 g4 hg 2 Kf2", dotless=True)
     assert [d.san for s in seqs for d in decode(board, s.tokens)] == ["g4", "hxg4", "Kf2"]
+
+
+def test_long_notation_split_after_a_figurines_junk_and_a_file():
+    """A figurine's junk and the file of the square a piece leaves may read
+    as two file letters, with the rest of the long move split off after a
+    space ("ab 3xd5" for Bb3xd5, Brunthaler p104 prints "2.Bb3xd5"). Such a
+    word names no capture by its files: the digit glued to the rest of the
+    move is the rank of the square left, not the next move number, and the
+    move is the piece's capture (a capture printed by its files is followed
+    by a lone move number only: "dc 3 Bxg6")."""
+    toks = [(t.kind, t.raw) for t in tokenize("2.ab 3xd5 Rd7xd5 3.ab 3xf7#")]
+    assert toks == [("number", "2."), ("move", "ab 3xd5"), ("move", "Rd7xd5"),
+                    ("number", "3."), ("move", "ab 3xf7#")], toks
+    assert [t.raw for t in tokenize("2 dc dc 3 Bxg6", dotless=True) if t.kind == "move"] == [
+        "dc", "dc", "Bxg6"]
+    board = chess.Board("6k1/5p2/8/3p4/8/1B6/8/6K1 w - - 0 1")
+    seqs = find_sequences("1.ab 3xd5 Kh8")
+    assert [d.san for s in seqs for d in decode(board, s.tokens)] == ["Bxd5", "Kh8"]
