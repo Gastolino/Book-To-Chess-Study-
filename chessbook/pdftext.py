@@ -672,35 +672,6 @@ def _squarish(r):
     return r.width <= 1.5 * r.height and r.height <= 1.5 * r.width
 
 
-FRAME_MIN = 4           # rank digits and file letters, each, that frame a board
-
-
-def _coord_frames(rls, role, pics, body_size):
-    """{picture index: Rect} the box of the coordinates printed as text round
-    the board(s) of each picture: lines of single rank digits and file
-    letters in the picture's zone, at least FRAME_MIN different ones of each.
-    A picture whose coordinates are not text (or too few) has none."""
-    found = defaultdict(lambda: ([], set(), set()))
-    for k, rl in enumerate(rls):
-        if role[k] or not rl["words"] or not all(_coord_token(w["text"]) for w in rl["words"]):
-            continue
-        j = _pic_zone_index(rl["bbox"], pics, 2.5 * body_size)
-        if j is None:
-            continue
-        boxes, ranks, files = found[j]
-        boxes.append(pymupdf.Rect(rl["bbox"]))
-        for w in rl["words"]:
-            (ranks if w["text"].isdigit() else files).add(w["text"])
-    out = {}
-    for j, (boxes, ranks, files) in found.items():
-        if len(ranks) >= FRAME_MIN and len(files) >= FRAME_MIN:
-            fr = pymupdf.Rect(boxes[0])
-            for b in boxes[1:]:
-                fr |= b
-            out[j] = fr
-    return out
-
-
 def _bands(raws, body_size):
     """Learn where running heads and page numbers sit: baseline limits for the
     top band and for the bottom band (None where the book has none).
@@ -1380,7 +1351,6 @@ def page_lines(doc, page_index, fonts=None):
     # its move or dots beside it ("12" and "d6!" under a board) is a move
     # number, unless it is a rank digit at the board's edge.
     if pics:
-        frames = _coord_frames(rls, role, pics, bs)
         for k, rl in enumerate(rls):
             if role[k]:
                 continue
@@ -1390,13 +1360,6 @@ def page_lines(doc, page_index, fonts=None):
             if j is None:
                 continue
             t, r, pic = rl["raw_text"].strip(), rl["raw_bbox"], pics[j]
-            if frames.get(j) is not None and not all(_coord_token(w["text"]) for w in rl["words"]):
-                # the board stands within its coordinates: a line beyond them
-                # (a move printed under the file letters, where a scan's
-                # picture runs on with the ink of a figurine) is not on it
-                fr, cy = frames[j], (rl["bbox"][1] + rl["bbox"][3]) / 2
-                if not fr.y0 - 0.5 * bs <= cy <= fr.y1 + 0.2 * bs:
-                    continue
             rank = (len(t) == 1 and pic.y0 <= (r.y0 + r.y1) / 2 <= pic.y1
                     and (abs(r.x1 - pic.x0) <= 16 or abs(r.x0 - pic.x1) <= 16))
             if LABEL_RE.match(t) and not rank and continues_as_move(r, row_texts):
