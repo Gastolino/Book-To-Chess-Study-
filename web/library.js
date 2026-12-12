@@ -680,7 +680,10 @@ const LIB = (() => {
       const go = document.createElement("button");
       go.type = "button";
       go.className = "tb";
-      go.textContent = String(m.page);
+      // (the number in a span of its own, which the focus ring goes round)
+      const n = document.createElement("span");
+      n.textContent = String(m.page);
+      go.appendChild(n);
       go.setAttribute("aria-label", "Open " + titleOf(b) + " at the bookmark on page " + m.page);
       go.addEventListener("click", () => api.open(b, null, null, { chapter: m.chapter || null, page: m.page, node: m.node || null,
                                                                    key: m.key || null }));
@@ -690,13 +693,14 @@ const LIB = (() => {
     });
     return el;
   }
+  // The block's corner in words, with what it leaves out: "p. 57 of 402, opened today", "Start, 167
+  // pages, added 8 December". (Its words as shown come first, so that a reader who names what they
+  // see, as a phone's voice control does, finds them in the button's name.)
   function describe(b) {
-    const parts = [];
     const pos = placeOf(b);
-    if (b.pages) parts.push((pos ? "Page " + pos.page + " of " : "") + b.pages + (pos ? "" : " pages"));
-    parts.push(b.opened ? "opened " + day(b.opened) : "added " + day(b.added));
-    let text = parts.join(", ");
-    text = text.charAt(0).toUpperCase() + text.slice(1);
+    let text = placeWords(b);
+    if (b.pages) text += pos ? " of " + b.pages : ", " + b.pages + " pages";
+    text += ", " + (b.opened ? "opened " + day(b.opened) : "added " + day(b.added));
     if (!b.reading) text += ". Not read yet";
     return text;
   }
@@ -776,8 +780,9 @@ const LIB = (() => {
       const place = span("place", placeWords(b));
       place.appendChild(lineIcon("M2 10h23M19 4l6 6-6 6", 28));
       open.append(place);
-      // the label replaces the button's words for a screen reader, so it holds the EPUB's note too
-      open.setAttribute("aria-label", "Open " + titleOf(b) + ". " + kind + ". " + describe(b) + "." +
+      // the label replaces the button's words for a screen reader: the words of the block in their
+      // order (the title first), with the pages and the day in the corner's words, and the EPUB's note
+      open.setAttribute("aria-label", titleOf(b) + ". " + kind + ". " + describe(b) + "." +
                         (/\.epub\.pdf$/i.test(b.fileName) ? " " + EPUB_NOTE : ""));
       open.addEventListener("click", () => api.open(b));
       face.appendChild(open);
@@ -816,6 +821,9 @@ const LIB = (() => {
     el.textContent = "The library takes " + mb(used) + " on this device.";
     el.hidden = false;
   }
+  // The question of Remove, in the book's block: the question names the box for a screen reader;
+  // Keep it gives the focus back to Remove, and after a removal it goes to the next book's block
+  // (the one before, for the last book), or to the place to add a book when none is left.
   function confirmRemove(li, b) {
     const old = li.querySelector(".confirm");
     if (old) { if (old.classList.contains("removing")) return; old.remove(); }
@@ -823,16 +831,26 @@ const LIB = (() => {
     box.className = "confirm removing";
     box.setAttribute("role", "alertdialog");
     const q = document.createElement("span");
+    q.id = "remove-q-" + b.id;
     q.textContent = "Remove this book, its stored reading and its corrections from the library?";
-    const no = button("Keep it", "", () => box.remove());
+    box.setAttribute("aria-labelledby", q.id);
+    const no = button("Keep it", "", () => {
+      box.remove();
+      const rm = li.querySelector(".remove");
+      if (rm) rm.focus();
+    });
     const yes = button("Remove the book", "yes", async () => {
       yes.disabled = no.disabled = true;
       try {
         await store.remove(b.id);
         await PAGES.remove(b.id);
         forget(b);
+        const at = api.books.findIndex((x) => x.id === b.id);
         api.books = api.books.filter((x) => x.id !== b.id);
         render();
+        const left = $("books").querySelectorAll("li.book .open");
+        if (left.length) left[Math.min(Math.max(at, 0), left.length - 1)].focus();
+        else $("drop").focus();
         say("The book was removed from your library.");
       } catch (err) {
         yes.disabled = no.disabled = false;

@@ -184,25 +184,28 @@ other than 400 and 500. The reader in its frame keeps the rest of the guide.
 - **The blocks.** Each book is a block the width of the page on a phone, in two
   columns from 720px wide, 10px apart (16px in two columns). The colours go in
   turn: terracotta orange, sage green, warm stone and a mid blue; the blue is
-  lighter than the picture's (`#4b61ad`, 3.0:1 with the text), so that the
-  text on it keeps 4.5:1.
+  lighter than the picture's (`#4b61ad`, 3.0:1 with the text) in the same hue
+  and saturation (HSL 227°, 40%), so that the text on it keeps 4.5:1.
   In the dark scheme the blocks are four greys in the same order, under the
-  light text colour.
+  light text colour, stone the lightest, then orange, sage and blue, each at
+  least 1.2:1 from the next so that two neighbours read as two blocks.
 
   | Token | Light | Dark |
   |---|---|---|
-  | `--block-1` | `#df6c40` orange | `#4d4d4b` |
-  | `--block-2` | `#8a8c74` sage | `#424240` |
-  | `--block-3` | `#c6baae` stone | `#5a5a57` |
-  | `--block-4` | `#6d84d5` blue | `#383836` |
+  | `--block-1` | `#df6c40` orange | `#515150` |
+  | `--block-2` | `#8a8c74` sage | `#434342` |
+  | `--block-3` | `#c6baae` stone | `#636360` |
+  | `--block-4` | `#7788c5` blue | `#353534` |
 
   Every word on a block is in the text colour (`--fg`). Its contrast with the
-  block, light: orange 5.2:1, sage 5.0:1, stone 9.1:1, blue 4.9:1; dark:
-  6.9:1, 8.2:1, 5.6:1 and 9.6:1, so the small type meets 4.5:1 everywhere,
+  block, light: orange 5.2:1, sage 5.0:1, stone 9.1:1, blue 5.0:1; dark:
+  6.5:1, 8.1:1, 4.9:1 and 10.0:1, so the small type meets 4.5:1 everywhere,
   and the 25px title (3:1 would do for it) more than that.
 - **The cut corners.** A block's top right and bottom left corners are cut on
-  the diagonal, 26px along each side (32px from 720px wide), by a clip-path,
-  about a twelfth of the block's width on a phone, as in the picture.
+  the diagonal by a clip-path, as in the picture: 8.5% of a book's block wide
+  along each side, about a twelfth, which is 30px on a phone 390px wide and
+  41px in the two columns of a window 1280px wide (from 24px to 44px). The
+  place to add a book has the same cut as the books.
 - **On a block.** Top left, a line icon of the book's kind (a book set in type,
   the corners of a viewfinder round a page for a scan, a reader's tablet for
   an EPUB) and the title in Source Serif 4 at 25px (28px wide), on up to three
@@ -215,21 +218,34 @@ other than 400 and 500. The reader in its frame keeps the rest of the guide.
   on the line of the small actions. Under a pointer that hovers (not on a
   touch screen, where the hover would stay after the tap) the arrow moves 4px
   right (with reduced motion it stays) and the title is underlined. The whole
-  block opens the book.
+  block opens the book: a tap anywhere on it but on a small action's button
+  or on the question of Remove, the empty part of the actions' row and the
+  words of the bookmarks' line included. The button's name for a screen
+  reader is the block's words in their order, the title first.
 - **The small actions** (the bookmarks with their pages, Save a copy, Remove)
   stand in 13px in the block's lower left, clear of the corner, each a
-  finger's height (44px); the question of Remove shows in the block, above
-  them, with "Remove the book" underlined.
+  finger's height (44px); a bookmark's page is as wide to tap as the number
+  with 3.5px to either side, all that two pages a comma apart leave, and 3px
+  of room either side of the number keeps its ring off the comma. No two of
+  them overlap. Their underline shows under a pointer that hovers only. The
+  question of Remove shows in the block, above them, with "Remove the book"
+  underlined; Keep it gives the focus back to Remove, and after a removal it
+  goes to the next book.
 - **Focus.** A clip-path cuts an outline off with the corners, so keyboard
   focus on a block shows as a 2px ring in the text colour 3px outside the
-  block, following its cut corners (with forced colours, in the system's text
-  colour). A small action in focus has a 2px ring round its words, 5px to
-  either side, not round the whole finger's height, which the cut corner
-  would clip.
+  block, following its cut corners. A small action in focus has a 2px ring
+  round its words, 5px to either side, not round the whole finger's height,
+  which the cut corner would clip; a bookmark's page has its ring close round
+  the number, clear of the words and the comma beside it. With forced colours the blocks
+  lose their colour, so each is drawn in a 1px hairline of the system's text
+  colour along its cut shape, and the block in focus in the 2px ring 3px
+  outside it.
 - **Adding a book.** After the books, a block of the same shape, unfilled and
   drawn in a 1px hairline in the secondary text colour (2px in the accent
   colour while a file is dragged over it), holds a plus, "Add a book" in the
-  serif and the words of the library in 13px.
+  serif and the words of the library in 13px. Under it, the room the library
+  takes on the device and, in Safari on an iPhone or iPad, the note on the
+  Home Screen, so that the books follow the heading at once.
 
 ## Writing on the pages
 

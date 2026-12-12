@@ -124,6 +124,7 @@ def test_device_library_end_to_end(tmp_path):
     assert lines, proc.stdout[-3000:] + proc.stderr[-3000:]
     res = json.loads(lines[-1])
     failed = [c for c in res["checks"] if not c["ok"]]
+    print(f"{len(res['checks']) - len(failed)} of {len(res['checks'])} checks passed; kinds {res.get('kinds')}")
     assert res["ok"], (res.get("failure"), failed, res["errors"])
     assert res["errors"] == []
     names = {c["name"] for c in res["checks"]}
