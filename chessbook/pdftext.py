@@ -75,7 +75,7 @@ except ImportError:  # the package was imported from outside the project root
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import stage1_inspect as _s1
 
-from chessbook import textdiagram, typepictures  # noqa: E402
+from chessbook import textdiagram  # noqa: E402
 
 LABEL_RE, DIGIT_FIX, RESULTS, CIRCLE_RE = _s1.LABEL_RE, _s1.DIGIT_FIX, _s1.RESULTS, _s1.CIRCLE_RE
 label_for, between_boards, FULL_PAGE = _s1.label_for, _s1.between_boards, _s1.FULL_PAGE
@@ -510,47 +510,11 @@ def _raw_page(doc, i):
                 rl = _make_line(group, spans, ln["bbox"])
                 if rl:
                     lines.append(rl)
-    lines += _picture_lines(doc, i, lines, letters)
     tds = [pymupdf.Rect(t.rect) for t in textdiagram.find_text_diagrams(whole)]
     raw = {"w": page.rect.width, "h": page.rect.height, "lines": lines,
            "pics": _pictures(page, tds), "text_diagrams": tds}
     cache[i] = raw
     return raw
-
-
-def _picture_lines(doc, i, lines, letters=None):
-    """The raw lines of the words that page i kept only as pictures, read by
-    the book's own glyphs (typepictures.py); each is marked "picture". A
-    character read as a glyph that set_letter_map reads otherwise, where it
-    stands as a file before a rank or a rank after a file, is read so too."""
-    if not typepictures.usable():
-        return []
-    glyphs = getattr(doc, "_chessbook_typepics", None)
-    if glyphs is None:
-        glyphs = typepictures.Glyphs(doc)
-        try:
-            doc._chessbook_typepics = glyphs
-        except AttributeError:
-            pass
-    out = []
-    for chars, font, size, base in typepictures.page_words(doc, i, lines, glyphs):
-        spans = [{"font": font, "size": size, "y0": base - 0.8 * size, "y1": base + 0.2 * size,
-                  "base": base, "flags": 0}]
-        group = []
-        for j, (ch, x0, x1, key) in enumerate(chars):
-            swap = letters.get(key) if letters and key is not None else None
-            if swap and ((ch in _FILE_SET and j + 1 < len(chars) and chars[j + 1][0] in _RANK_CHARS)
-                         or (ch in _RANK_SET and j and chars[j - 1][0] in _FILE_SET)) \
-                    and (swap in _RANK_SET) == (ch in _RANK_SET):
-                ch = swap
-            group.append((ch, x0, x1, 0))
-        box = (group[0][1], spans[0]["y0"], group[-1][2], spans[0]["y1"])
-        for part in _split_gaps(group, spans):
-            rl = _make_line(part, spans, box)
-            if rl:
-                rl["picture"] = True
-                out.append(rl)
-    return out
 
 
 def _split_gaps(chars, spans, bridges=()):
@@ -1606,8 +1570,6 @@ def page_lines(doc, page_index, fonts=None):
                        for w in rl["words"]]}
         if diag[k]:
             d["diagram"] = diag[k]
-        if rl.get("picture"):
-            d["picture"] = True
         out.append(d)
     return out
 
