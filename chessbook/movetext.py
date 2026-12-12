@@ -178,6 +178,8 @@ SQUARE_KAPPA = 4.0      # weight of the default square readings against the book
 SQUARE_MIN_N = 5        # observations of a character before its learnt readings count
 GLYPH_STRONG_N = 2      # whole-junk observations before a learnt glyph is trusted ...
 GLYPH_STRONG_SHARE = 0.75   # ... when this share of them name one piece
+GLYPH_SURE_N = 3        # whole-junk observations before the junk names its piece surely ...
+GLYPH_SURE_SHARE = 0.9  # ... when this share of them name one piece (GlyphModel.sure_piece)
 LIGATURE_MIN_N = 3      # moves read from junk and a rank alone before the junk is taken
 LIGATURE_SHARE = 0.9    # for a piece and its file: this share of them the same piece and
                         # file, and this share of the junk's moves printed without a file
@@ -296,7 +298,8 @@ class Decoded:
     the piece leaves (long notation); or when it leaves a square the print
     shows unread (_square_unread), or reads a promotion's print as a move
     that promotes nothing (_promotion_unread), or moves another piece than
-    the one the picture of its figurine names surely (_shape_other). Such a reading fits a line that went
+    the one the picture of its figurine names surely (_shape_other), or than
+    the book's own table of its junk names (_table_other). Such a reading fits a line that went
     wrong as well as OCR's slip in a line read right, so it is a guess
     wherever it stands.
     """
@@ -478,6 +481,17 @@ class GlyphModel:
             return 0.0, 0.0
         n = sum(c.values())
         return n, max(c.values()) / n
+
+    def sure_piece(self, prefix: str) -> Optional[str]:
+        """The piece the book prints this junk for surely: shown whole
+        GLYPH_SURE_N times or more, GLYPH_SURE_SHARE of them that piece.
+        None otherwise."""
+        c = self.counts.get(_strip_spaces(prefix))
+        if not c:
+            return None
+        n = sum(c.values())
+        best, k = c.most_common(1)[0]
+        return best if n >= GLYPH_SURE_N and k >= GLYPH_SURE_SHARE * n else None
 
     def strong(self, prefix: str) -> bool:
         """True when the book has shown this junk whole often enough, and
@@ -2516,6 +2530,37 @@ def _shape_other(tok, pt) -> bool:
     return bool(shape) and shape[1] >= SHAPE_KNOWN and LETTER_PIECE[shape[0]] != pt
 
 
+# the file letters OCR takes for each other (FILE_READ: "b" for h, "c" for e)
+_FILE_TWIN = {"b": "h", "h": "b", "c": "e", "e": "c"}
+
+
+def _table_other(tok, prs, glyph, m, pt, scorer) -> bool:
+    """True when the book's own table of its figurines' junk (GlyphModel,
+    learnt from the moves only one reading fitted) says the print names
+    another piece than pt, the piece of the move read, and no sure picture
+    of the figurine names pt (_shape_sure): junk the table holds surely as
+    another piece (GlyphModel.sure_piece: planning p193 "34 Qh3+" read as
+    Bh3), or a pawn's capture as printed, a file letter and the capture mark
+    before a square on a file next to it or to its OCR twin, read as a
+    piece's junk the table does not hold surely as that piece (planning
+    p175 "26 hxg6" read as Nxg6, p93 "bxgS" for hxg5 as Nxg8, kia p52
+    "8 dxe4" as Nxe4). Legal play alone chose such a move, as where the line
+    went wrong."""
+    if not glyph or glyph in scorer.letters or pt == PAWN or _shape_sure(tok, pt) \
+            or not len(scorer.glyphs):
+        return False
+    junk = _strip_spaces(glyph)
+    sure = scorer.glyphs.sure_piece(junk)
+    if sure is not None:
+        return sure != PIECE_LETTER[pt]
+    if prs is None or prs.cap is not True or junk.rstrip("xX:×") not in _FILE_LETTERS \
+            or len(junk.rstrip("xX:×")) != 1:
+        return False
+    f = junk[0]
+    to = chess.square_file(m.to_square)
+    return any(abs("abcdefgh".index(x) - to) == 1 for x in (f, _FILE_TWIN.get(f, f)))
+
+
 def junk_prefix(raw: str, letters=None) -> Optional[str]:
     """The piece symbol of a move token that is neither a piece letter of the
     notation nor a figurine: the junk OCR made of a figurine ("tLl" in
@@ -3173,7 +3218,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
         lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
-            or _shape_other(tok, pt) \
+            or _shape_other(tok, pt) or _table_other(tok, prs, glyph, m, pt, scorer) \
             or (_other_square(prs, parsed, m, b) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
