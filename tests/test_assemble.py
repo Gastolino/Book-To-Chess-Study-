@@ -824,6 +824,35 @@ def test_a_black_move_that_ocr_set_in_the_body_font_after_its_number(tmp_path):
     assert all(book["nodes"][i]["status"] == "ok" for i in ids)
 
 
+@pytest.mark.parametrize("game,note5", [
+    # planning p69 "clears the way for f2-" over "f4 in some variations"
+    (GAME_EN, [("Black has cleared the way for ", False), ("f7", True), (" to fall.", False)]),
+    # planning p69 "which here is on f2: this is a sign of a good sacrifice"
+    (GAME_EN, [("The weakest square is on ", False), ("f7", True), (": this is a sign.", False)]),
+    # planning p34 "to prevent disaster on f1." over Black's move without
+    # its number ("28 ... Re8", the number in another font)
+    (["1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", "4.Ng5 d5 5.exd5", "Nxd5 6.Nxf7 Kxf7 7.Qf3+ Ke6", "8.Nc3"],
+     [("Black has to prevent disaster on ", False), ("f7", True), (".", False)]),
+    # planning p69: and White's next move after two dots glued to it ("18
+    # ..txc5", the dots a figurine's), which name no side
+    (["1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", "4.Ng5 d5 5.exd5", "Nxd5 6 ..Nxf7 Kxf7 7.Qf3+ Ke6", "8.Nc3"],
+     [("Black has to prevent disaster on ", False), ("f7", True), (".", False)]),
+])
+def test_a_square_the_notes_name_in_the_move_font_is_no_move(tmp_path, game, note5):
+    """A scan's text layer sets a square named in a sentence of the notes in
+    the move font now and then ("the way for f2-f4", "which here is on f2:
+    this is", planning p69): the square is a place the sentence names after
+    a word such as "for" or "on", not the move that the numbering of the
+    main line expects next, and the game goes on past it, with the move the
+    numbering expected there (Black's move printed without its number)."""
+    pdf = make_book(tmp_path / "little.pdf", game=game, note5=note5)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    assert all(book["nodes"][i]["status"] == "ok" for i in ids)
+    assert not any(n.get("raw") == "f7" for n in book["nodes"].values())
+
+
 def test_a_black_move_printed_without_its_number_after_a_heading(tmp_path):
     """A book of questions and answers resumes the game after the answer with
     Black's move alone, in the move font, its number left out ("QUESTION:
