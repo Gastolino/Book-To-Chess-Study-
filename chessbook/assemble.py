@@ -3907,8 +3907,10 @@ class _Builder:
         else:
             if not self.replaying:
                 self.dec.accepted.append(decs)
+            doubt = False
             for t, d in zip(run.moves, decs):
-                new, _ = self.add_decoded(L, parent, t, d, True)
+                new, _ = self.add_decoded(L, parent, t, d, True, doubt=doubt)
+                doubt = doubt or self.other_piece(t, d)
                 for nid in new:
                     L.main_nodes.append(nid)
                 parent = new[-1]
@@ -3964,11 +3966,14 @@ class _Builder:
             self.nodes[nid]["key"] = fixes.token_key(page, box, tok.raw)
         return nid
 
-    def add_decoded(self, L, parent, tok, d, main, merge=False, branch=False):
+    def add_decoded(self, L, parent, tok, d, main, merge=False, branch=False, doubt=False):
         """Nodes for one decoded token under parent; returns (node ids, reused).
         With merge, a move that parent already has as a child reuses that child
         (reused is True). The move number and side come from the position the
-        move is played in, so that the labels always match the board."""
+        move is played in, so that the labels always match the board. doubt:
+        a move before it in its run was read as another piece than the print
+        names (other_piece), so the board this move is read on may not be the
+        book's: the move is a guess, not certain."""
         out = []
         if d.status == "joined":
             # the square of a move in long notation ("e2e4"): the move's box
@@ -4003,6 +4008,11 @@ class _Builder:
             elif d.status == "ok" and not said and not tok.forced and self.letter_lost(tok, d):
                 # a piece letter of the notation read as another piece: the
                 # print names another move, which the line may have lost
+                self.nodes[nid]["status"] = "guessed"
+            elif d.status == "ok" and not said and not tok.forced and doubt:
+                # read after a move of its run that the print gives to another
+                # piece (gpa p93 "14 Rab1 Rg8", "Rab1" read as Kh1): on the
+                # book's board, with the rook on b1, it may be another move
                 self.nodes[nid]["status"] = "guessed"
             if said:
                 # a diagram after it chose the move: a guess against the text
@@ -4053,6 +4063,19 @@ class _Builder:
             nid = n["parent"]
         return False
 
+    def other_piece(self, tok, d):
+        """True when the move d read from token tok is another piece's than
+        the letter of the notation the print shows names (letter_lost), and
+        nothing else in the print bears the move out (a check sign on a move
+        that gives check: "7.Bf3+" read as Qf3+ is OCR's slip of the letter in
+        a line read right), so that the position after it may differ from the
+        book's, whatever its status."""
+        if not (d.san and d.status != "joined" and not tok.forced
+                and self.letter_lost(tok, d)):
+            return False
+        _, check, _ = _strip_suffix("".join((tok.raw or "").split()))
+        return not (check and d.san[-1] in "+#")
+
     def letter_lost(self, tok, d):
         """True when the decoder read the piece letter of the notation that
         token tok prints ("Ba4", "Qf2") as another piece or a pawn
@@ -4062,18 +4085,28 @@ class _Builder:
         bishop's figurine, which the print shows), and the print does not
         name the square the piece comes from (Brunthaler's text layer sets
         "K" for the bishop in "Kd2-f4#", which the origin square tells), nor
-        did the reader name the piece."""
-        if not d.glyph_lost or not d.glyph or not d.uci or self.named_piece(tok, d):
+        did the reader name the piece. The letter may stand with the file or
+        the rank its piece leaves, which the decoder took with it for a glyph
+        it does not know (gpa p93 "Rahl", Rab1, read as Kh1)."""
+        if not d.glyph or not d.uci or self.named_piece(tok, d):
             return False
         if self.letter_table is None:
             self.letter_table = _resolve_letters(self.dec.decode_letters)
-        piece = self.letter_table.get(d.glyph)
+        glyph = d.glyph
+        if not d.glyph_lost:
+            if not (len(glyph) == 2 and glyph[0] in "KQRBN" and glyph[1] in "abcdefgh12345678"):
+                return False
+            glyph = glyph[0]
+            moved = ("K" if d.san.startswith("O-O") else d.san[0]) if d.san else None
+            if moved is None or (moved in "KQRBN" and moved == glyph):
+                return False
+        piece = self.letter_table.get(glyph)
         if piece is None:
             return False
         model = self.dec.glyphs
-        if model is None or not len(model) or not model.strong(d.glyph):
+        if model is None or not len(model) or not model.strong(glyph):
             return False
-        pri = model.prior(d.glyph)
+        pri = model.prior(glyph)
         if max(pri, key=pri.get) != chess.piece_symbol(piece).upper():
             return False
         raw = (tok.raw or "").replace(" ", "")
@@ -4806,10 +4839,11 @@ class _Builder:
 
     def insert_decoded(self, L, parent, run, decs):
         out = []
-        merging = True
+        merging, doubt = True, False
         for t, d in zip(run.moves, decs):
             new, reused = self.add_decoded(L, parent, t, d, False, merge=merging,
-                                           branch=merging)
+                                           branch=merging, doubt=doubt)
+            doubt = doubt or self.other_piece(t, d)
             merging = merging and reused
             parent = new[-1]
             out.extend(new)

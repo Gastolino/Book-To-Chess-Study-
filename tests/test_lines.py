@@ -1189,3 +1189,28 @@ def test_a_note_run_after_a_capital_is_no_continuation_of_the_run_before(tmp_pat
     assert len(marks) == 2 and all(m["status"] == "ok" for m in marks)
     assert not book["unattached"]
 
+
+@pytest.mark.parametrize("rook", ["Rh8", "Rah8"])
+def test_moves_after_a_move_read_as_another_piece_are_no_certain_moves(tmp_path, rook):
+    """"Black might try 7.Qc2 Rh8 8.Bd3 Rg8": no rook reaches h8 (the king
+    stands on g8), so OCR's text is read as the king's move, Kh8, a guess
+    that names another piece than the print. The book's board after it is
+    not the program's (gpa p93 "14 Rab1 Rg8", read Kh1 for "Rahl"): the
+    moves printed after it in the run read on the program's board only, so
+    they are guesses too, not green. (A check sign that the move gives bears
+    it out, "7.Bf3+" read as Qf3+: then the moves after it read as before,
+    test_assemble.py test_piece_letter_read_as_another_piece_is_not_certain.)
+    The letter may stand with the file its piece leaves ("Rah8", gpa p93
+    "Rahl"), which the decoder takes with it for a glyph it does not know:
+    the print names the rook all the same."""
+    b = _bare_book([f"Black might try 7.Qc2 {rook} 8.Bd3 Rg8 which is unclear.",
+                    "Both sides are fine."])
+    b.doc.set_metadata({"producer": "ABBYY FineReader 11"})
+    book = _build(tmp_path, b)
+    nodes = book["nodes"]
+    kh8 = nodes[_var(book, *QGD, "Qc2", "Kh8")]
+    assert kh8["status"] == "guessed"
+    after = [nodes[_var(book, *QGD, "Qc2", "Kh8", *sans)] for sans in (["Bd3"], ["Bd3", "Rg8"])]
+    assert [n["status"] for n in after] == ["guessed", "guessed"]
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
