@@ -130,7 +130,7 @@ class _Writer:
 
 
 def make_book(path, game=GAME_EN, note7="The king has to walk into the open.", second=False,
-              ocr=False, tail=(), note5="Safer is 5...Na5 6.Bb5+ c6", box=False):
+              ocr=False, tail=(), note5="Safer is 5...Na5 6.Bb5+ c6", box=False, lone=None):
     """The little test book: one chapter, or with second a second chapter
     after it (pages 10 and 11) that holds another game. Set in type, its text
     is exact (pdftext.exact_text); with ocr, its producer is an OCR program,
@@ -139,7 +139,9 @@ def make_book(path, game=GAME_EN, note7="The king has to walk into the open.", s
     the game or note5 may be a list of (text, bold) parts, for a line set in
     both fonts. note7 may be a list of lines. box: a shaded box across the
     column (a picture, as a scan prints a question's background) right under
-    the last line of the game's moves."""
+    the last line of the game's moves. lone: the label of a diagram printed
+    in the second column of page 9, which no line starts from or reaches and
+    whose caption gives no side to move."""
     w = _Writer()
 
     def put(text, bold, indent=0):
@@ -218,12 +220,14 @@ def make_book(path, game=GAME_EN, note7="The king has to walk into the open.", s
     w.col(1)
     w.prose(until=H - 60)
     # pages 8-9: more text, so that the statistics have enough to learn from
-    for _ in range(2):
+    for k in range(2):
         w.page()
         w.prose(n=10)
         w.line("1.d4 d5 2.c4 e6 3.Nc3 Nf6", bold=True)
         w.prose(until=H - 60)
         w.col(1)
+        if lone and k:
+            w.picture(lone, caption="A position to study")
         w.prose(until=H - 60)
     if second:
         w.page(head=False)

@@ -335,7 +335,8 @@ function shownFen(){
   // the position the board shows (the board of a diagram, a preview, a move, the position
   // before a gap, the start of the line), or null when it shows no position
   if (PZ.id) return PZ.fen;
-  if (S.diagram) { const [, d] = diagramInfo(S.diagram); return d && d.fen ? d.fen : null; }
+  // (the diagram panel: the position its board takes moves from, with the side to move the reader plays)
+  if (S.diagram) return S.dfen || null;
   if (TH.on && TH.fen) return TH.fen;
   if (S.preview) return S.preview.fen;
   const n = S.node ? D.nodes[S.node] : null;

@@ -26,6 +26,7 @@ selection (selection.py), and in the browser under
                     "202:40,610:Rd1":  [{"san": ["Qe4", "Kd7"], "page": 202,
                                          "rect": [310.2, 66.5, 352.8, 79.8],
                                          "text": "Qe4 Kd7", "main": true}]},
+     "own":        {"p37-2": {"turn": "b", "lines": [["Kf8", "Rd8+", "Ke7"], ["Kh7"]]}},
      "note": "Corrections made in the book reader."}
 
 diagrams     a diagram id (selection.py) and the position it shows; it wins
@@ -127,6 +128,24 @@ added        the key of a move of a line and the variations the reader added
              box of its printed word when the section prints as many moves
              as it gives, else one box, the section's, for its first move.
 
+own          a diagram id and the reader's own line from its position: moves
+             played on the board from a diagram that no line of the book
+             starts from (a picture the program placed on no sequence, left
+             out, or could not read until the reader set the position up).
+             "turn" is the side to move the reader played with ("w" or
+             "b"); without it the diagram's reading gives it (its caption, a
+             marker beside the board, or the position the reader gave).
+             "lines" holds the reader's variations from that position, each a
+             list of moves in SAN; the first is the line's main line, and
+             variations that begin alike share their first moves, as in
+             "added". An entry with "turn" alone keeps the side the reader
+             chose before the first move. The program plays the moves while
+             they are legal from the diagram's position (the position the
+             reader gave wins over the reading); the rest of a variation is
+             left out, with the reason. The line is the reader's, not the
+             book's: it counts as moves the reader added, never as a line or
+             move of the book.
+
 The corrections are applied after the book is assembled, by replaying the
 lines they touch (assemble._Builder.apply_fix), so that the browser app can
 apply each one at once and a fresh build gives the same result.
@@ -143,7 +162,7 @@ from .selection import BOOKS_DIR, ID_RE, _FENCE_RE, _objects
 
 VERSION = 1
 PARTS = ("diagrams", "moves", "unattached", "glyphs", "connect", "disconnect", "gaps", "added",
-         "declined")
+         "declined", "own")
 PIECES = "KQRBNP"
 KEY_RE = re.compile(r"^(\d+):(-?\d+),(-?\d+):(.*)$", re.S)
 TOLERANCE = 2.5             # points a token may move between builds and keep its key
@@ -187,7 +206,7 @@ def normalise(data):
     if not isinstance(data, dict):
         raise ValueError("Corrections must be a JSON object.")
     out = {"version": VERSION, "diagrams": {}, "moves": {}, "unattached": {}, "glyphs": {},
-           "connect": {}, "disconnect": {}, "gaps": {}, "added": {}, "declined": {}}
+           "connect": {}, "disconnect": {}, "gaps": {}, "added": {}, "declined": {}, "own": {}}
     for did, v in (data.get("diagrams") or {}).items():
         if not ID_RE.match(str(did)):
             raise ValueError(f"{did!r} is not a diagram id such as 'p201-1'.")
@@ -284,9 +303,45 @@ def normalise(data):
                 kept.append(entry)
         if kept:
             out["added"][key] = kept
+    for did, v in (data.get("own") or {}).items():
+        entry = _own(str(did), v)
+        if entry:
+            out["own"][str(did)] = entry
     if data.get("note"):
         out["note"] = str(data["note"])
     return out
+
+
+def _own(did, v):
+    """An "own" entry in canonical form: {"turn"?, "lines"?}, in the order
+    the browser writes them; None when it holds neither."""
+    if not ID_RE.match(did):
+        raise ValueError(f"{did!r} is not a diagram id such as 'p201-1'.")
+    if isinstance(v, list):
+        v = {"lines": v}
+    if not isinstance(v, dict):
+        raise ValueError(f"The line you played from {did} is not a side and a list of moves.")
+    turn = v.get("turn")
+    if turn not in (None, "", "w", "b"):
+        raise ValueError(f"{turn!r} is not a side to move (w or b) for {did}.")
+    kept = []
+    for sans in v.get("lines") or []:
+        if isinstance(sans, dict):
+            sans = sans.get("san")
+        if isinstance(sans, str):
+            sans = sans.split()
+        if not isinstance(sans, list) or not sans or \
+                not all(isinstance(x, str) and x.strip() for x in sans):
+            raise ValueError(f"A line you played from {did} is not a list of moves.")
+        sans = [x.strip() for x in sans]
+        if sans not in kept:
+            kept.append(sans)
+    out = {}
+    if turn:
+        out["turn"] = turn
+    if kept:
+        out["lines"] = kept
+    return out or None
 
 
 def _section(key, e, moves, before):
@@ -394,7 +449,7 @@ def parse_corrections_text(text):
                 return normalise(obj)
     raise ValueError("The text holds no corrections: no JSON object with \"diagrams\", "
                      "\"moves\", \"unattached\", \"glyphs\", \"connect\", \"disconnect\", "
-                     "\"gaps\" or \"added\" was found.")
+                     "\"gaps\", \"added\" or \"own\" was found.")
 
 
 class TokenIndex:

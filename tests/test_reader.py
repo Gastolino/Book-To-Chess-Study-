@@ -585,6 +585,51 @@ def test_board_moves_in_chromium(tmp_path):
         assert (screens / name).stat().st_size > 10000, name
 
 
+@pytest.mark.skipif(not _browser_ready(), reason="node, Playwright or Chromium is missing")
+def test_free_play_from_a_diagram_in_chromium(tmp_path):
+    """Playing from a diagram that no line starts from or reaches (tests/freeplay_e2e.js):
+    the panel asks who is to move, its board starts the reader's own line, which goes on,
+    branches, steps with the arrows, survives a reload and is removed; an unread board is
+    set up with the corrector and then played from; on a desktop and an iPhone 14. The
+    patch is the one the browser app's worker makes (chessbook/live.py) for the line."""
+    from chessbook import live
+    from test_corrections import LONE_FENS
+    pdf = make_book(tmp_path / "lone.pdf", lone="3")
+    state = {}
+    book = build_book(pdf, output_dir=tmp_path / "read", books_dir=tmp_path / "books", state=state,
+                      diagram_fens=LONE_FENS)
+    out = tmp_path / "read" / "lone" / "reader"
+    reader.build_reader(book, pdf, out)
+    ch = book["chapters"][1]
+    data = reader.chapter_data(book, ch, "")
+    live.apply(state, book, {"own": {"p9-1": {"turn": "w", "lines": [["h3", "h6", "Ra8+"]]}}})
+    patch, _ = live.chapter_patch(book, ch, data)
+    (tmp_path / "patches.json").write_text(json.dumps([patch]), encoding="utf-8")
+    # the same diagram, which board reading read without a white king
+    kingless = {"fen": "6k1/5ppp/8/8/8/8/5PPP/R7 w - - 0 1", "status": "read", "confidence": 0.5,
+                "doubtful": ["g1"], "turn": "w", "turn_from": None, "flipped": False}
+    unread = build_book(pdf, output_dir=tmp_path / "unread", books_dir=tmp_path / "books",
+                        diagram_fens={"p5-1": LONE_FENS["p5-1"]}, readings={"p9-1": kingless})
+    out2 = tmp_path / "unread" / "lone" / "reader"
+    reader.build_reader(unread, pdf, out2)
+    screens = ROOT / "output" / "screens"
+    env = dict(os.environ, NODE_PATH=NODE_PATH)
+    proc = subprocess.run([NODE, str(ROOT / "tests" / "freeplay_e2e.js"), str(out / ch["file"]),
+                           str(out2 / ch["file"]), str(tmp_path / "patches.json"), str(screens)],
+                          capture_output=True, text=True, env=env, timeout=600)
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("{")]
+    assert lines, proc.stdout + proc.stderr
+    res = json.loads(lines[-1])
+    failed = [c for c in res["checks"] if not c["ok"]]
+    assert res["ok"], (res.get("failure"), failed, res["errors"])
+    assert res["errors"] == []
+    for stage in ("question", "before", "three", "corrector"):
+        for size in ("1280", "390"):
+            for scheme in ("light", "dark"):
+                name = f"freeplay_{stage}_{size}_{scheme}.png"
+                assert (screens / name).stat().st_size > 10000, name
+
+
 # the diagram on page 5 as a mate in one for White, and the first exercise diagram on page 6 as a
 # position where White, in check, can only block (1.Rb1) and is mated next move, for the
 # analysis test (the book's solution gives White the move there)

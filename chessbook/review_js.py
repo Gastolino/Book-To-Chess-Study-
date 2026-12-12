@@ -7,7 +7,9 @@ chapter's uncertainties, and its editors correct a diagram, a move, a
 sequence that found no place, or a piece symbol that the text recognition
 could not name; a piece moved on the board goes on with the line, or
 corrects the main line or a variation, or adds a variation of the reader's
-own (corrections.py "added"); with the pencil, the move printed in a box is
+own (corrections.py "added"); on a diagram that no line starts from or
+reaches, the moves played on the board form a line of the reader's own from
+its position (corrections.py "own"), shown at once; with the pencil, the move printed in a box is
 made on the board, and the line is woven on from it through what the
 program could not read (the thread). REVIEW_CSS styles both, following
 DESIGN.md.
@@ -18,7 +20,7 @@ function makeCorrections(applied, opts){
   // applied: the corrections the build used ({diagrams, moves, unattached, glyphs}).
   const key = "chessbook-corrections:" + opts.pdf + ":" + opts.pageCount;
   const PARTS = ["diagrams", "moves", "unattached", "glyphs", "connect", "disconnect", "gaps", "added",
-    "declined"];
+    "declined", "own"];
   function canon(src){
     const o = {version: 1};
     for (const p of PARTS) {
@@ -405,6 +407,10 @@ function buildItems(){
     const i = D.pages[n.page].marks.findIndex(m => m.key === key);
     out.push({kind: "added", key, page: n.page, order: i >= 0 ? i + 0.5 : 1e5, y: 0});
   }
+  // the reader's own lines from diagrams, at their diagram
+  for (const p in D.pages) for (const d of D.pages[p].diagrams)
+    if (D.lines[ownLineId(d.id)] && D.nodes[D.lines[ownLineId(d.id)].root].children.length)
+      out.push({kind: "own", id: d.id, page: parseInt(p, 10), order: -0.5, y: d.rect[1]});
   out.sort((a, b) => a.page - b.page || a.order - b.order);
   return symbolsHere().concat(out);
 }
@@ -435,6 +441,10 @@ function itemState(it){
       return ["failed", "The moves you gave are not legal here"];
     if (g.hole) return ["failed", "The book's text lacks " + (g.missing === 1 ? "this move" : words(g.missing) + " moves here")];
     return ["corrected", "Given by you"];
+  }
+  if (it.kind === "own") {
+    const L = D.lines[ownLineId(it.id)];
+    return L && L.start_note ? ["failed", L.start_note] : ["corrected", "Played by you"];
   }
   if (it.kind === "added") {
     const f = FIX.get("added", it.key), at = nodeByKey(it.key);
@@ -473,6 +483,7 @@ function itemLabel(it){
   if (it.kind === "move") return moveLabel(it.node);
   if (it.kind === "gap") return esc(gapTitle(it.key, true));
   if (it.kind === "added") return esc(addedTitle(it.key));
+  if (it.kind === "own") return esc("Your line from " + diagramLabel(it.id));
   const u = seqInfo(it.key);
   return "“<span class=n>" + shownHtml(u ? u.text : "") + "</span>”";
 }
@@ -525,6 +536,12 @@ function openItem(i){
   else if (it.kind === "seq") { openSeq(it.key); }
   else if (it.kind === "gap") { openGap(it.key); }
   else if (it.kind === "added") { openAddedAt(it.key); }
+  else if (it.kind === "own") {
+    // the first move of the reader's line, with its sheet
+    const L = D.lines[ownLineId(it.id)], first = L ? cont(L.root) : null;
+    if (S.page !== it.page && (it.page in D.pages)) showPage(it.page);
+    if (first) openOwn(first); else showDiagram(it.id);
+  }
   else openSymbol(it.sym);
 }
 
@@ -904,8 +921,11 @@ function openDiagramFix(id){
   $("fixsave").addEventListener("click", () => {
     const bad = positionProblem(ed.rows);
     if (bad) { setMsg(bad, "bad"); return; }
+    // (a diagram that no line starts from or reaches: the reader plays from the position saved)
+    const free = !!freeInfo(id);
     FIX.set("diagrams", id, {fen: rowsFen(ed.rows, ed.turn)});
     afterFix();
+    if (free) { showDiagram(id); say("The position is saved. Make a move on the board to play from it."); return; }
     setMsg("The position is saved. " + applyWords() + " Lines that start from this diagram then start from it.", "good");
   });
   $("fixagain").addEventListener("click", () => {
@@ -1110,8 +1130,10 @@ function openSymMenu(btn){
 function closeSymMenu(){ const m = $("symmenu"); if (m) { m.hidden = true; m.innerHTML = ""; } }
 
 function afterFix(readFrom){
-  // (the reader opened from a file shows the sections read on its pages at once)
+  // (the reader opened from a file shows the sections read on its pages at once; the reader's own lines
+  // from diagrams show at once everywhere)
   regionRefresh();
+  ownRefresh();
   // (a correction of the thread is read on from, in the app: the request's id)
   const ro = readFrom != null && inApp() ? readOn(readFrom) : 0;
   if (!ro) liveApply();
@@ -2266,6 +2288,8 @@ function applyPatch(p){
   for (const k of ["unattached", "dismissed", "symbols", "pgn"]) if (p[k] !== undefined) D[k] = p[k];
   for (const k of ["puzzles", "puzzleBook", "solNodes", "solMarks"]) if (p[k] !== undefined) D[k] = p[k];
   if (p.corrections) { D.corrections = p.corrections; FIX.rebase(p.corrections); }
+  // (the reader's own lines from diagrams that the store holds and the book not yet, or not as they are)
+  ownSync();
   // a new reading of the chapter while the app reads the book (see progressive.py)
   const reread = p.reading !== undefined;
   if (reread) { D.reading = p.reading; readingState(); }
@@ -2381,10 +2405,16 @@ function moveSource(box){
   if (PZ.id) return PZ.fen && box.id !== "dpanel" ? {puzzle: true, id: null, at: null, fen: PZ.fen, gap: null} : null;
   if (S.preview || (RV.edit && RV.edit.kind === "diagram")) return null;
   if (box.id === "dpanel") {
-    // the diagram view: its position, when it starts the line the panel names
+    // the diagram view: its position, when it starts the line the panel names (the reader's own line
+    // from it always does)
     const L = S.diagram && S.line ? D.lines[S.line] : null, d = S.diagram ? diagramInfo(S.diagram)[1] : null;
     const fen = L ? nodeFen(L.root) : null;
-    return fen && d && d.fen && d.fen.split(" ")[0] === fen.split(" ")[0] ? {id: L.root, at: L.root, fen, gap: null} : null;
+    if (fen && L.own && L.diagram === S.diagram) return {id: L.root, at: L.root, fen, gap: null};
+    if (fen && d && d.fen && d.fen.split(" ")[0] === fen.split(" ")[0]) return {id: L.root, at: L.root, fen, gap: null};
+    // a diagram that no line starts from or reaches: the reader plays from its position, once the side
+    // to move is known
+    const f = !L && S.diagram ? freeInfo(S.diagram) : null;
+    return f && f.fen ? {free: S.diagram, id: null, at: null, fen: f.fen, gap: null} : null;
   }
   if (S.diagram) return null;
   const id = S.node || (S.line && D.lines[S.line] ? D.lines[S.line].root : null);
@@ -2401,7 +2431,7 @@ function moveSource(box){
 function boardBoxes(){ return [$("board"), $("minibox"), $("dpanel")].filter(Boolean); }
 // (the thread's position keeps a piece chosen while the book applies a move: a new reading changes the
 // move it follows, not the position)
-function srcSig(src){ return !src ? "" : src.thread ? "thread|" + src.fen : src.at + "|" + src.fen; }
+function srcSig(src){ return !src ? "" : src.thread ? "thread|" + src.fen : src.free ? "free|" + src.fen : src.at + "|" + src.fen; }
 function squareAt(svg, x, y){
   const r = svg.getBoundingClientRect(), H = TOP + 8 * SQ + M;
   if (!r.width) return null;
@@ -2496,6 +2526,8 @@ function anchorOf(at){
   // where a new variation from the position after node at is stored, or null
   const n = D.nodes[at];
   if (n.corrected === "added") return addedPath(at);
+  // the start of the reader's own line from a diagram: stored under the diagram's id
+  if (n.parent == null && ownOf(at)) return {key: ownOf(at), before: false, san: []};
   if (n.key && n.parent != null && n.fen) return {key: n.key, before: false, san: []};
   // no printed move here (the start of the line, or a move given for a gap): before the next printed move
   const c = n.children.find(x => D.nodes[x].key && D.nodes[x].main) || n.children.find(x => D.nodes[x].key);
@@ -2516,7 +2548,14 @@ function storeAdded(key, entries){
     if (out.some(o => !!o.before === before && section(o) === section(e) && o.san.join(" ") === e.san.join(" "))) continue;
     out.push(e);
   }
+  if (ownKey(key)) { ownStore(key, out.map(e => e.san)); return; }
   FIX.set("added", key, out.length ? out : null);
+}
+// the variations stored at a key of "added", or of the reader's own line from a diagram (its id)
+function addedEntries(key){
+  if (!ownKey(key)) return FIX.get("added", key) || [];
+  const o = FIX.get("own", key);
+  return o && o.lines ? o.lines.map(san => ({san: san.slice()})) : [];
 }
 function entry(san, before, note){
   const e = {san};
@@ -2527,7 +2566,7 @@ function entry(san, before, note){
 function addVariation(anchor, san){
   // a new variation, or the one it goes on from made longer
   const path = anchor.san.concat([san]);
-  const list = (FIX.get("added", anchor.key) || []).map(e => Object.assign({}, e));
+  const list = addedEntries(anchor.key).map(e => Object.assign({}, e));
   // (a section read on the page keeps its own moves: a move played after them is a variation of the reader's)
   const i = list.findIndex(e => !e.rect && !!e.before === anchor.before && isPrefix(e.san, path));
   if (i >= 0) list[i].san = path; else list.push(entry(path, anchor.before));
@@ -2536,7 +2575,7 @@ function addVariation(anchor, san){
 function changeAdded(next, san){
   // a move the reader added, replaced by another: the variations through it now play that move
   const p = addedPath(next), path = p.san.slice(0, -1).concat([san]);
-  const list = (FIX.get("added", p.key) || []).map(e => Object.assign({}, e));
+  const list = addedEntries(p.key).map(e => Object.assign({}, e));
   let done = false;
   const out = [];
   for (const e of list) {
@@ -2552,7 +2591,7 @@ function changeAdded(next, san){
 function removeAdded(id){
   // the moves the reader added from node id to the end of every variation through it
   const p = addedPath(id), cut = p.san.slice(0, -1);
-  const list = (FIX.get("added", p.key) || []).map(e => (!!e.before === p.before && isPrefix(p.san, e.san)) ?
+  const list = addedEntries(p.key).map(e => (!!e.before === p.before && isPrefix(p.san, e.san)) ?
     Object.assign({}, e, {san: cut}) : e);
   storeAdded(p.key, list);
 }
@@ -2589,6 +2628,7 @@ function openAddedAt(key){
 function openAdded(id){
   const n = D.nodes[id];
   if (!n) return;
+  if (ownOf(id)) { openOwn(id); return; }
   // a move read from a section of the page: the sheet of that section
   if (n.region && openRegionNode(id)) return;
   if (S.node !== id) selectNode(id, {scrollPage: false});
@@ -2640,9 +2680,11 @@ function boardMove(src, m){
   if (src.thread) { threadMove(m); return; }
   // a puzzle's answer: the move is noted, and no correction is asked for
   if (src.puzzle) { puzzleMove(m); return; }
-  // Hide next moves: the move is judged against the book's hidden move
+  // the first move from a diagram that no line starts from: the reader's own line begins
+  if (src.free) { freeMove(src, m); return; }
+  // Hide next moves: the move is judged against the book's hidden move (the reader's own line has none)
   clearTimeout(HM.timer);
-  if (HM.on && !src.gap && hideMove(src, m)) return;
+  if (HM.on && !src.gap && !ownOf(src.at) && hideMove(src, m)) return;
   const at = D.nodes[src.at];
   // the move the line holds here: a step, as the arrow makes it
   const hit = at.children.find(c => D.nodes[c].uci === m[1] && decoded(D.nodes[c]));
@@ -2660,6 +2702,8 @@ function offBook(src, m){
     chooseGap(src.gap, m);
     return;
   }
+  // the reader's own line from a diagram: the move makes it longer or adds a variation, at once
+  if (ownOf(src.at)) { ownMove(src, m); return; }
   const text = playedText(src, m);
   // the end of a variation the reader added: it goes on
   if (at.corrected === "added" && !at.children.length) {
@@ -2905,6 +2949,257 @@ function initBoardMoves(){
     }, {passive: false});
   }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && BM.pick) { BM.pick = null; paintBoards(); } });
+}
+
+/* ---------------- the reader's own line from a diagram (corrections.py "own") */
+// A diagram that no line starts from or reaches (the program placed it on no sequence, the selection
+// left it out, or the reader set up a board the program could not read) takes moves on the panel's
+// board. The moves form a line of the reader's own from its position, "own-" and the diagram's id,
+// whose moves are "Added by you" with the diagram's id as their key ("added"): it goes on, branches
+// and is removed as the reader's variations are. The store keeps it with the book's other
+// corrections; the page builds it at once, as the program does (assemble._Builder.add_own, with the
+// same ids), until the book holds it as the store has it.
+const OWN = {built: {}};    // diagram id -> true: the line shown was built here, not by the program
+function ownKey(key){ return /^p\d+-\d+[a-z]?$/.test(String(key || "")); }
+function ownLineId(did){ return "own-" + did; }
+// the diagram whose own line node id belongs to, or null
+function ownOf(id){
+  const n = id != null ? D.nodes[id] : null, L = n ? D.lines[n.line] : null;
+  return L && L.own ? L.diagram : null;
+}
+// the side to move the book gives with a diagram (its caption, a marker beside the board), or that the
+// reader gave with its position; null when neither says
+function printedSide(did){
+  const fixed = FIX.get("diagrams", did);
+  if (fixed && fixed.fen) return fixed.fen.split(" ")[1] || "w";
+  const [, d] = diagramInfo(did);
+  if (!d) return null;
+  if (d.corrected && d.fen) return d.fen.split(" ")[1] || "w";
+  const R = d.reading || {};
+  return d.side || ((R.turn_from === "caption" || R.turn_from === "marker") && R.turn) || null;
+}
+// the position of a diagram the reader can play from: the one the reader gave, else the reading's,
+// when it holds one king a side (and no pawn on the first or last rank); else null
+function diagramFen(did){
+  const fixed = FIX.get("diagrams", did), [, d] = diagramInfo(did);
+  const fen = (fixed && fixed.fen) || (d && d.fen) || null;
+  return fen && !positionProblem(fenRows(fen)) ? fen : null;
+}
+function ownTurn(did){ const o = FIX.get("own", did); return (o && o.turn) || printedSide(did); }
+// the position the reader's own line starts from, with the side to move turn, as the program sets it
+// (no en passant square, move one)
+function ownStart(did, turn){
+  const fen = diagramFen(did);
+  if (!fen || !turn) return null;
+  const f = fen.split(" ");
+  return [f[0], turn, f[2] || "-", "-", "0", "1"].join(" ");
+}
+function ownName(did){
+  const [p, d] = diagramInfo(did);
+  return d && d.label ? "Diagram " + d.label + " on " + pageName(p) :
+    "the unnumbered diagram " + String(did).split("-")[1] + " on " + pageName(p);
+}
+// a diagram the reader plays from on the panel's board: {pos: its position (null until the reader sets
+// it up), turn: the side to move (null until the reader chooses one), fen: the position to play from,
+// printed: the side the book gives}; null for a diagram that a line starts from or reaches
+function freeInfo(did){
+  const [, d] = diagramInfo(did);
+  if (!d || (d.lines || []).some(l => D.lines[l]) || (d.after_node && D.nodes[d.after_node])) return null;
+  const pos = diagramFen(did), turn = ownTurn(did);
+  return {pos, turn, fen: pos && turn ? ownStart(did, turn) : null, printed: printedSide(did)};
+}
+// the store's entry: the side to move and the variations ({turn, lines}, in the order the program
+// writes them); none once it holds neither
+function ownStore(did, lines, turn){
+  const o = FIX.get("own", did) || {}, v = {};
+  const t = turn === undefined ? o.turn : turn;
+  if (t) v.turn = t;
+  if (lines === undefined ? o.lines && o.lines.length : lines.length) v.lines = lines === undefined ? o.lines : lines;
+  FIX.set("own", did, v.turn || v.lines ? v : null);
+}
+// the moves of the store's entry, played from the diagram's position as the program plays them
+function ownBuild(did){
+  const o = FIX.get("own", did), [p, d] = diagramInfo(did), lid = ownLineId(did);
+  if (!o || !o.lines || !o.lines.length || !d) return false;
+  const start = ownStart(did, o.turn || printedSide(did));
+  if (!start) return false;
+  let seq = 0;
+  const node = (f) => {
+    const id = lid + "." + (++seq);
+    D.nodes[id] = Object.assign({id, san: null, fen: null, parent: null, children: [], number: null, black: null,
+      page: p, bbox: null, status: "ok", raw: "", comment: "", main: false, assumed: null, uci: null, line: lid}, f);
+    if (f.parent != null) D.nodes[f.parent].children.push(id);
+    return id;
+  };
+  const root = node({fen: start, main: true}), mains = [root], stale = [], name = ownName(did);
+  o.lines.forEach((sans, k) => {
+    let parent = root, fen = start;
+    for (let i = 0; i < sans.length; i++) {
+      const legal = CJ.legalMoves(fen), m = legal.find(x => x[0] === sans[i]) || matchSan(sans[i], legal);
+      if (!m) {
+        const why = "which is not a legal move for " + (fen.split(" ")[1] === "b" ? "Black" : "White") + " there";
+        stale.push(i ? "Your line from " + name + " goes on with " + sans[i] + ", " + why +
+          ", so the program leaves out the moves from it on." : (k ? "A variation of your line" : "Your line") +
+          " from " + name + " starts with " + sans[i] + ", " + why + ", so the program leaves it out.");
+        break;
+      }
+      const hit = D.nodes[parent].children.find(c => D.nodes[c].san === m[0]);
+      if (hit) { parent = hit; fen = D.nodes[hit].fen; continue; }
+      const f = fen.split(" "), next = CJ.after(fen, m[1]), main = parent === mains[mains.length - 1];
+      const id = node({san: m[0], fen: next, parent, number: parseInt(f[5], 10), black: f[1] === "b", main, uci: m[1],
+        corrected: "added", added: did});
+      if (main) mains.push(id);
+      parent = id; fen = next;
+    }
+  });
+  D.lines[lid] = {id: lid, title: d.label ? "Your line from Diagram " + d.label : "Your line from the diagram on " +
+      pageName(p), kind: "fragment", page: p, end_page: p, start_fen: start, root, status: mains.length > 1 ? "ok" : "failed",
+    diagram: did, section: "", result: null, moves: mains.length - 1, event: null, header: false,
+    start_note: [...new Set(stale)].join(" "), chapter: D.chapter.index, own: true};
+  if (D.lineOrder.indexOf(lid) < 0) D.lineOrder.push(lid);
+  d.lines = [lid].concat((d.lines || []).filter(l => l !== lid));
+  return true;
+}
+// the reader's own line from a diagram, gone from the page's data
+function ownDrop(did){
+  const lid = ownLineId(did), [, d] = diagramInfo(did);
+  for (const id of Object.keys(D.nodes)) if (D.nodes[id].line === lid) delete D.nodes[id];
+  delete D.lines[lid];
+  D.lineOrder = D.lineOrder.filter(l => l !== lid);
+  if (d && d.lines) d.lines = d.lines.filter(l => l !== lid);
+}
+// the book's own line, once it holds the store's: the moves built here that its tree no longer holds go
+function ownPrune(did){
+  const lid = ownLineId(did), L = D.lines[lid];
+  if (!L || !D.nodes[L.root]) { ownDrop(did); return; }
+  const keep = new Set(), todo = [L.root];
+  while (todo.length) {
+    const id = todo.pop();
+    if (keep.has(id) || !D.nodes[id]) continue;
+    keep.add(id);
+    D.nodes[id].children = D.nodes[id].children.filter(c => D.nodes[c]);
+    todo.push(...D.nodes[id].children);
+  }
+  for (const id of Object.keys(D.nodes)) if (D.nodes[id].line === lid && !keep.has(id)) delete D.nodes[id];
+}
+// the moves from the start of the reader's own line to node id, by their SAN
+function ownPath(id){
+  const out = [];
+  for (let cur = id; cur != null && D.nodes[cur] && D.nodes[cur].parent != null; cur = D.nodes[cur].parent)
+    out.unshift({san: D.nodes[cur].san});
+  return out;
+}
+// The own lines of this chapter's diagrams: where the store holds one the book does not hold (or not as
+// the store has it, or from another position), the page builds it now; where the book holds it as the
+// store does, the book's stands. The reader's place in such a line stays on the same moves. True when
+// a line changed.
+function ownSync(){
+  const place = S.node && ownOf(S.node) ? {did: ownOf(S.node), steps: ownPath(S.node)} : null;
+  const edit = RV.edit && RV.edit.node && ownOf(RV.edit.node) ? {did: ownOf(RV.edit.node), steps: ownPath(RV.edit.node)} : null;
+  let changed = false;
+  for (const p in D.pages) for (const d of D.pages[p].diagrams) {
+    const did = d.id, mine = FIX.get("own", did);
+    const pend = FIX.pending("own", did) || (!!(mine && mine.lines) && FIX.pending("diagrams", did));
+    if (pend) {
+      ownDrop(did);
+      if (ownBuild(did)) OWN.built[did] = true; else delete OWN.built[did];
+      changed = true;
+    } else if (OWN.built[did]) {
+      delete OWN.built[did];
+      ownPrune(did);
+      changed = true;
+    }
+  }
+  if (!changed) return false;
+  const find = (at) => {
+    const L = D.lines[ownLineId(at.did)];
+    if (!L) return null;
+    let cur = L.root;
+    for (const st of at.steps) {
+      const c = D.nodes[cur].children.find(x => D.nodes[x].san === st.san);
+      if (!c) break;
+      cur = c;
+    }
+    return cur;
+  };
+  if (place) {
+    const id = find(place);
+    S.node = id; S.at = null;
+    S.line = id ? D.nodes[id].line : null;
+  }
+  if (edit) RV.edit.node = find(edit);
+  if (S.line && !D.lines[S.line]) S.line = null;
+  return true;
+}
+// after a change of the store: the lines and the move list as the store has them
+function ownRefresh(){
+  if (!ownSync()) return false;
+  renderTree(); renderChips();
+  return true;
+}
+// the first move from a diagram that no line starts from: the line begins with it
+function freeMove(src, m){
+  const did = src.free, text = playedText(src, m);
+  ownStore(did, [[m[0]]], src.fen.split(" ")[1]);
+  // (the board keeps the side it was played from: the side the book shows the diagram from)
+  const [, d] = diagramInfo(did), flip = !!(d && d.reading && d.reading.flipped);
+  if (flip !== S.flip) { S.flip = flip; viewChanged(); }
+  afterFix();
+  const id = nodeAt(ownLineId(did), [{san: m[0]}]);
+  if (id) selectNode(id, {at: null});
+  else renderBoard();
+  say("Your line from " + diagramLabel(did) + " starts with " + text + ". It is kept with the book.");
+}
+// a move on the board in the reader's own line that the line does not hold: it goes on at the end of a
+// variation, and makes a new variation elsewhere
+function ownMove(src, m){
+  const at = D.nodes[src.at], text = playedText(src, m), end = !at.children.length;
+  addVariation(anchorOf(src.at), m[0]);
+  afterFix();
+  const id = nodeAt(at.line, ownPath(src.at).concat([{san: m[0]}]));
+  if (id) selectNode(id, {at: null});
+  else renderBoard();
+  say(end ? "Your line goes on with " + text + "." : "You added " + text + " as a variation of your line.");
+}
+// the reader's own line, from one of its moves: what it holds, and the ways to remove it
+function openOwn(id){
+  const n = D.nodes[id], did = ownOf(id);
+  if (S.node !== id) selectNode(id, {scrollPage: false});
+  RV.edit = {kind: "added", node: id};
+  const L = D.lines[n.line];
+  let moves = [], cur = cont(L.root);
+  while (cur) { moves.push(moveText(cur, cur === cont(L.root) || !D.nodes[cur].black)); cur = cont(cur); }
+  const alone = D.nodes[L.root].children.length === 1 && D.nodes[L.root].children[0] === id;
+  let h = "<div class=fh><h3>Your line</h3></div>";
+  h += "<p class='small muted'>You played <span class=n>" + esc(moves.join(" ")) + "</span> from " +
+    esc(diagramLabel(did)) + ". A move on the board from one of its positions makes it longer or adds a variation.</p>";
+  h += "<p class='fixmsg small' id=fixmsg role=status></p>";
+  h += "<div class=fixacts><button class=tb id=ownrm>Remove your line</button>" +
+    (!alone ? "<button class=tb id=ownrmhere>Remove from <span class=n>" + esc(moveText(id, true)) + "</span> on</button>" : "") +
+    "</div>";
+  showFix(h, "added");
+  const gone = (what, all) => {
+    const back = ownPath(n.parent);
+    if (all) ownStore(did, []); else removeAdded(id);
+    afterFix();
+    closeFix();
+    const L2 = D.lines[ownLineId(did)];
+    const par = L2 ? nodeAt(L2.id, back) : null;
+    if (par) selectNode(par, {scrollPage: false}); else showDiagram(did);
+    say(what);
+  };
+  $("ownrm").addEventListener("click", () => gone("Your line is removed. A move on the board starts it again.", true));
+  if ($("ownrmhere")) $("ownrmhere").addEventListener("click", () =>
+    gone("Your line is removed from " + moveText(id, true) + " on.", false));
+}
+// the side to move the reader chose on the panel, before the first move: kept with the book, unless it
+// is the side the book gives
+function setOwnTurn(did, turn){
+  const f = freeInfo(did);
+  if (!f) return;
+  ownStore(did, undefined, turn === f.printed ? null : turn);
+  afterFix();
+  showDiagram(did);
 }
 
 function initReview(){
