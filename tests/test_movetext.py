@@ -905,6 +905,10 @@ def test_long_notation_split_after_a_figurines_junk_and_a_file():
                     ("number", "3."), ("move", "ab 3xf7#")], toks
     assert [t.raw for t in tokenize("2 dc dc 3 Bxg6", dotless=True) if t.kind == "move"] == [
         "dc", "dc", "Bxg6"]
+    # nor is a move number that OCR sets as a letter ("S" for 5, Dvoretsky
+    # p118 "4 f4+ gf 5 gf+") a rank of it
+    assert [t.raw for t in tokenize("4 f4+ gf S gf+", dotless=True) if t.kind == "move"] == [
+        "f4+", "gf", "gf+"]
     board = chess.Board("6k1/5p2/8/3p4/8/1B6/8/6K1 w - - 0 1")
     seqs = find_sequences("1.ab 3xd5 Kh8")
     assert [d.san for s in seqs for d in decode(board, s.tokens)] == ["Bxd5", "Kh8"]

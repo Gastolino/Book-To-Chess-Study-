@@ -1957,10 +1957,11 @@ def tokenize(text: str, lenient: bool = False, dotless: bool = False,
         core, _, ann = _strip_suffix(prev)
         if not re.search(r"[a-h£]$", core) or ann:
             return False        # (a "?" or "!" ends its move: "cd? 2 c5")
-        if _FILES_CAPTURE_RE.fullmatch(core) and re.fullmatch(r"[1-8]", w):
+        if _FILES_CAPTURE_RE.fullmatch(core) and not re.fullmatch(r"[1-8][-–x:][a-h£].*", w):
             return False        # a capture printed by its files names no rank ("dc 3
-                                # Bxg6"); the rest of a long move does follow a
-                                # figurine's junk and a file: "ab 3xd5" for Bb3xd5
+                                # Bxg6", "gf S" for "gf 5"); the rest of a long move
+                                # does follow a figurine's junk and a file: "ab 3xd5"
+                                # for Bb3xd5
         if not re.fullmatch(r"[1-8]", w):
             if exact or not re.fullmatch(r"[1-8lSB](?:[-–x:][a-h£].*|[+#!?]*)", w):
                 return False
