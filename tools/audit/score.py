@@ -453,6 +453,9 @@ def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
     return not ("x" in raw[max(0, pos - 2):pos] and "x" not in san)
 
 
+POSSESSIVE = re.compile(r"[A-Za-z]{2,}['’]s[:.,;!?]*")
+
+
 def borne_out(raw, san):
     """The print bears the move san out a second time: it shows a check sign
     and san gives check."""
@@ -466,7 +469,11 @@ def agrees_here(raw, san, fen, glyphs=None):
     table gives the figurine's junk, where it gives one, and giving check
     where the print shows a check sign). The twin file letters b and h
     count only for a move that the print bears out a second time (borne_out),
-    and that is the one such move."""
+    and that is the one such move. A possessive word ("White's") is prose,
+    which no twin makes a move of (Silman p466 prints "16.Bf6 White's now a
+    piece up": its "es" is no e8)."""
+    if POSSESSIVE.fullmatch(_norm(raw).strip()):
+        return False
     lig = ligature_move(raw, glyphs)
     if lig is not None:
         # junk for a piece and its file, and a rank: that piece's move to

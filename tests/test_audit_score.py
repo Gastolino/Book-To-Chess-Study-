@@ -166,3 +166,13 @@ def test_clearscan_signs_for_f3():
     assert not score.agrees("B", "f3")
     assert not score.agrees("NB", "Nf6")
 
+
+def test_a_possessive_word_is_no_twin_of_a_move():
+    # Silman p466 prints "16.Bf6 White's now a piece up", which the reading
+    # took for a green 16...Re8: with the apostrophe dropped, its "es" would
+    # read as e8 in a scanned book. Silman's text layer is ClearScan's, whose
+    # twins the score was not shown to read as printed: no scanned book.
+    fen = "r5k1/8/8/8/8/8/8/4R1K1 b - - 0 1"
+    assert not score.agrees_here("White's", "Re8", fen)
+    assert not score.agrees_here("Black's.", "Re8", fen)
+    assert "silman" not in score.TWIN_BOOKS
