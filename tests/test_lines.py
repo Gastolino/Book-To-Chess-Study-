@@ -776,7 +776,6 @@ def test_moves_after_a_diagram_in_a_run_that_starts_nowhere(tmp_path):
     assert [nodes[c]["san"] for c in kh7["children"]] == ["h3"]
 
 
-
 def test_a_run_that_replaces_only_the_last_move_is_no_variation_across_a_diagram():
     """After a diagram printed among the moves of the line, a run of the main
     font that reads where its numbering puts it is a variation there when it
@@ -1149,3 +1148,44 @@ def test_a_note_run_read_only_as_a_guess_is_not_hung_under_a_later_game_move(tmp
     nbd7 = _var(book, *QGD, "Bd3", "Nbd7")
     assert [nodes[c]["san"] for c in nodes[nbd7]["children"]] == ["Qc2"]
     assert [u["text"] for u in book["unattached"]] == ["8.Rc1 c6 9.Qc2 Qe7 10.h3"]
+
+
+def test_a_note_run_that_goes_on_from_a_run_in_no_line_is_not_hung_under_a_later_game_move(
+        tmp_path):
+    """"Simpler would have been 7.Rc1 followed by 8.Nf3 and 8...Re8", printed
+    before the game's 7.Bd3 Nbd7 8.Qc2 Re8: one idea, Black's seventh move
+    left out. 7.Rc1 is a variation of the game's move 7, and 8.Nf3 does not go
+    on from it as printed, so it stands in no line. 8...Re8 reads after the
+    game's 8.Qc2, printed further on (the game's own move there), but it is
+    the note's move, after 8.Nf3 on another board: it is not hung under the
+    game's move."""
+    book = _build(tmp_path, _bare_book([
+        "Simpler would have been 7.Rc1 followed by 8.Nf3 and 8...Re8 with",
+        "a quiet game."]))
+    nodes = book["nodes"]
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+    assert nodes[_var(book, *QGD, "Rc1")]["status"] == "ok"
+    marks = [m for p in book["pages"] for m in p["marks"] if m["raw"].startswith("Re8")]
+    assert len(marks) == 2
+    note = min(marks, key=lambda m: m["bbox"][1])
+    assert note["status"] != "ok"
+    assert sorted(u["text"] for u in book["unattached"]) == ["8...Re8", "8.Nf3"]
+
+
+def test_a_note_run_after_a_capital_is_no_continuation_of_the_run_before(tmp_path):
+    """"White may play 7.Rc1 Position after 8.Qc2 Re8 ...": a word with a
+    capital after a move begins another sentence (the text layer joins the
+    captions of two diagrams printed side by side, gpa p92 "Black plays
+    6...Nxd5!?" and "Position after 8 d4"), so 8.Qc2 Re8 does not go on
+    from 7.Rc1: it is the game's move printed further on."""
+    book = _build(tmp_path, _bare_book([
+        "White may play 7.Rc1 Position after 8.Qc2 Re8 is the game."]))
+    nodes = book["nodes"]
+    game = _line_with(book, "Bg5")
+    assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+    assert nodes[_var(book, *QGD, "Rc1")]["status"] == "ok"
+    marks = [m for p in book["pages"] for m in p["marks"] if m["raw"].startswith("Qc2")]
+    assert len(marks) == 2 and all(m["status"] == "ok" for m in marks)
+    assert not book["unattached"]
+

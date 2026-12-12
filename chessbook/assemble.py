@@ -363,6 +363,8 @@ READ_ON_CHECK = 4
 READ_ON_TAIL = 3
 SQUARE_COST = 0.6
 BARE_INSIDE_SPAN = 1500     # characters of comment searched for a reply printed without its number
+KIN_PLIES = 4               # plies a note run's number may go on from the run before it in its sentence
+KIN_SPAN = 60               # characters of words between the two (see kin_before)
 
 _EXERCISE_RE = re.compile(r"^(\d{1,3}[a-d]?)\.(?= )")
 # What may follow a solution number: a move number ("1.Qa1", "2...Rh3+",
@@ -4455,13 +4457,14 @@ class _Builder:
             reach = self.node_ply(L.main_tok[block - 1][2])
             if reach is not None and run.ply > reach + 1:
                 run = self.other_reading(L, run, block, state["vars"][block], reach + 1) or run
+        kin = None if follows else self.kin_before(run, state)
         placed = self.place(L, run, block, state["vars"][block],
-                            only=state["last"] if follows else None)
+                            only=state["last"] if follows else None, kin=kin)
         if placed is not True and not follows:
             alt = self.other_reading(L, run, block, state["vars"][block])
             if alt is not None:
                 run = alt
-                placed = self.place(L, run, block, state["vars"][block])
+                placed = self.place(L, run, block, state["vars"][block], kin=kin)
         if placed is True:
             L.variations += 1
             state["last"] = state["vars"][block][-1]
@@ -4589,17 +4592,70 @@ class _Builder:
                         add(v["last"], "deeper")
         return out
 
+    def leads_to(self, nid, target):
+        """Whether the node nid is target or one of the moves before it."""
+        cur = target
+        while nid is not None and cur is not None:
+            if cur == nid:
+                return True
+            cur = self.nodes[cur]["parent"] if cur in self.nodes else None
+        return False
+
     def node_ply(self, nid):
         n = self.nodes[nid]
         if n["number"] is None:
             return None
         return (n["number"] - 1) * 2 + int(bool(n["black"]))
 
-    def place(self, L, run, block, vars_, only=None):
+    def kin_before(self, run, state):
+        """Where the note run printed just before run in its sentence ends,
+        when run's numbering goes on from it ("Simpler would have been 39.Qh5
+        followed by 40.Bg5+ and 41.Bh6+": the moves of one idea, Black's
+        replies left out): ("var", node), the node where the variation it
+        became ends, or ("none", None) where it stands in no line. None when
+        no such run stands before run (another sentence, a bracket or a move
+        of the game between, a number that does not go on from it)."""
+        if run.ply is None:
+            return None
+        # (found as the chapter is read, and kept for the line's replays,
+        # which run where the chapter's runs are no longer at hand)
+        known = self.__dict__.setdefault("kin_prev", {})
+        key = (run.ci, run.start)
+        k = bisect.bisect_left(self.run_starts, run.start) if self.all_runs else 0
+        if not self.replaying and run.ci == self.ci and any(
+                r.start == run.start and r.end == run.end for r in self.all_runs[k:k + 3]):
+            prev, end = self.prev_run(run), None
+            if prev is not None and prev.kind != "main" and prev.moves:
+                last = self.token_ply(prev.moves[-1])
+                between = self.st.orig_text[prev.end:run.start]
+                word = re.search(r"[^\W\d_]+", between)
+                if (last is not None and 0 < run.ply - last <= KIN_PLIES
+                        and len(between) <= KIN_SPAN and "\n\n" not in between
+                        and not re.search(r"[()\[\]]", between)
+                        and not _SENTENCE_END_RE.search(between + " ")
+                        and not (word and word.group()[0].isupper())):
+                    # (a capital after the move begins another sentence or a
+                    # caption: "Black plays 3...d5   Black plays 4...a6"
+                    # under two diagrams side by side)
+                    end = prev.end
+            known[key] = end
+        end = known.get(key)
+        if end is None:
+            return None
+        for recs in state["vars"].values():
+            for rec in recs:
+                if rec.get("end") == end:
+                    return ("var", rec["last"])
+        return ("none", None)
+
+    def place(self, L, run, block, vars_, only=None, kin=None):
         """Place a note run in L: True when placed, (False, reason or None) when
         no candidate place reads cleanly, None when the line has no place for
         it at all. With only (a variation record), the run may only continue
-        that variation ("..., followed by 15...Nxb4")."""
+        that variation ("..., followed by 15...Nxb4"). kin (kin_before) says
+        where the run before it in its sentence, whose numbering it goes on
+        from, ends: a move of the game printed after the note is no place for
+        it unless that run's moves lead there."""
         if L.waiting and run.ply is None:
             return None             # nothing to check a number-less note against
         if only is not None:
@@ -4614,7 +4670,7 @@ class _Builder:
             parent, how = cands[0]
             nodes = self.insert_waiting(L, parent, run)
         else:
-            best, tried, deep, older = None, None, [], None
+            best, tried, deep, older, kin_refused = None, None, [], None, False
             for parent, how in cands:
                 fen = self.nodes[parent]["fen"]
                 if fen is None or (how in ("resume", "deeper") and best is not None):
@@ -4630,10 +4686,19 @@ class _Builder:
                     if f[0] == 0 and all(d.status == "ok" for d in decs):
                         deep.append((f, parent, decs))
                     continue
+                ahead = how in ("main", "end") and any(
+                    n == parent and s_ > run.start for s_, _, n in L.main_tok)
+                if ahead and kin is not None and not self.leads_to(kin[1], parent):
+                    # the run goes on from the moves printed before it in its
+                    # sentence, which stand in no line or in a variation that
+                    # does not lead to this move of the game: it is that
+                    # idea's next move, not a variation of the game's move
+                    # printed further on, even where it reads there
+                    kin_refused = True
+                    continue
                 if how == "main" and not self.learning and any(
                         d.status in ("failed", "guessed", "ambiguous") or d.lone_slip
-                        for d in decs) and any(
-                        n == parent and s_ > run.start for s_, _, n in L.main_tok):
+                        for d in decs) and ahead:
                     # a move of the game printed further on than the note: the
                     # run is no variation of it where a move of it fails there
                     # or reads only as a guess (once the glyphs are learnt: in a
@@ -4660,6 +4725,10 @@ class _Builder:
                                               for _, p, _ in deep}) == 1:
                 best = deep[0]
             if best is None:
+                if kin_refused:
+                    return False, ("its numbering goes on from the moves printed before it in its "
+                                   "sentence, which do not lead to the move of the line where it "
+                                   "would branch off")
                 return False, self.unread_reason(L, run, tried)
             _, parent, decs = best
             if not self.replaying:
