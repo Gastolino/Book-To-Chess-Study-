@@ -225,21 +225,22 @@ other than 400 and 500. The reader in its frame keeps the rest of the guide.
 - **The small actions** (the bookmarks with their pages, Save a copy, Remove)
   stand in 13px in the block's lower left, clear of the corner, each a
   finger's height (44px); a bookmark's page is as wide to tap as the number
-  with 3.5px to either side, all that two pages a comma apart leave, and 3px
-  of room either side of the number keeps its ring off the comma. No two of
-  them overlap. Their underline shows under a pointer that hovers only. The
-  question of Remove shows in the block, above them, with "Remove the book"
-  underlined; Keep it gives the focus back to Remove, and after a removal it
-  goes to the next book.
+  with 3.5px to either side and at least 24px (WCAG 2.5.8), for which the
+  pages stand 6.5px further apart after their commas, and 3px of room either
+  side of the number keeps its ring off the comma. No two of them overlap.
+  Their underline shows under a pointer that hovers only. The question of
+  Remove shows in the block, above them, with "Remove the book" underlined;
+  Keep it gives the focus back to Remove, and after a removal it goes to the
+  next book.
 - **Focus.** A clip-path cuts an outline off with the corners, so keyboard
   focus on a block shows as a 2px ring in the text colour 3px outside the
   block, following its cut corners. A small action in focus has a 2px ring
   round its words, 5px to either side, not round the whole finger's height,
   which the cut corner would clip; a bookmark's page has its ring close round
-  the number, clear of the words and the comma beside it. With forced colours the blocks
-  lose their colour, so each is drawn in a 1px hairline of the system's text
-  colour along its cut shape, and the block in focus in the 2px ring 3px
-  outside it.
+  the number, clear of the words and the comma beside it. With forced colours
+  the blocks lose their colour, so each is drawn in a 1px hairline of the
+  system's text colour along its cut shape, and the block in focus in the 2px
+  ring 3px outside it.
 - **Adding a book.** After the books, a block of the same shape, unfilled and
   drawn in a 1px hairline in the secondary text colour (2px in the accent
   colour while a file is dragged over it), holds a plus, "Add a book" in the

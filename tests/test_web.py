@@ -586,6 +586,8 @@ def test_the_library_page_is_a_stack_of_coloured_blocks(tmp_path):
     # the whole block opens the book: the rows of small actions let a tap through but on their buttons
     assert ".book .bms,.book .acts{pointer-events:none}" in page
     assert ".book .bms .tb,.book .acts .tb{pointer-events:auto}" in page
+    # a bookmark's page at least 24 px wide to tap (WCAG 2.5.8), the pages apart enough for it
+    assert ".book .bms .tb{padding:0 2px;margin:0 1px 0 6.5px}" in page and "width:max(calc(100% + 7px),24px)}" in page
     assert "min-height:44px" in page and "env(safe-area-inset-top)" in page
     # the books follow the heading: the note for an iPhone's Home Screen comes after them
     assert page.index('<ul id="books">') < page.index('id="drop"') < page.index('<p id="libhint" hidden>')

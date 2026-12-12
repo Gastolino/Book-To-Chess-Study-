@@ -190,11 +190,13 @@ body.library #start{max-width:1040px}
 /* a bookmark's page: 3 px of room to either side of the number, which its ring takes, clear of the
    comma after it; and a finger's room to tap (::before), 44 px high, its room above and below the
    line taken from the gap to the line before (the block's button) and the gap to the actions after,
-   and as wide as the number with 3.5 px to either side, which a page beside it leaves free (", "
-   and the room of both is 8 px), so that it overlaps no other small button */
+   and as wide as the number with 3.5 px to either side, at least 24 px (WCAG 2.5.8), reaching left
+   into the room before the number: 6.5 px of it after a comma leave a page of one digit 24 px
+   between its neighbours, so that it overlaps no other small button */
 .book .bms{display:block;margin:0 0 10px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
-.book .bms .tb{padding:0 2px;margin:0 1px}
-.book .bms .tb::before{content:"";position:absolute;top:-16px;bottom:-10px;left:-3.5px;right:-3.5px}
+.book .bms .tb{padding:0 2px;margin:0 1px 0 6.5px}
+.book .bms .tb::before{content:"";position:absolute;top:-16px;bottom:-10px;right:-3.5px;
+  width:max(calc(100% + 7px),24px)}
 .book .acts{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;min-height:44px;margin-right:104px}
 .book .acts .tb,.book .confirm .tb{min-height:44px;padding:0 2px;margin:0 -2px}
 .book .confirm{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin-top:6px;font-size:13px}

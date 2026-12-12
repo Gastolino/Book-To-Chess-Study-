@@ -535,6 +535,12 @@ async function run() {
     }, one.id);
     check("the library on the other device lists the bookmark under the book",
       bmLine === "Bookmark on page " + mark.page, bmLine);
+    // its page a finger's room to tap (the button's ::before): 44 px high and at least 24 px wide
+    const bmTap = await b.page.evaluate((id) => {
+      const cs = getComputedStyle(document.querySelector("#books li.book[data-id='" + id + "'] .bms .tb"), "::before");
+      return { w: parseFloat(cs.width), h: parseFloat(cs.height) };
+    }, one.id);
+    check("a bookmark's page in the library is a finger's room to tap", bmTap.w >= 24 && bmTap.h >= 44, bmTap);
     await b.instrument();
     await b.page.click("#books li.book[data-id='" + one.id + "'] .bms .tb");
     const atMark = await b.waitFrame((p) => window.READER && window.READER.chapter.file === p.chapter &&
