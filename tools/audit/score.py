@@ -146,11 +146,11 @@ def squares(raw):
 # ClearScan's signs for a whole square, after a figurine's junk: "tLlo",
 # "'bO", "tLlfJ" for f3 and "tLln" for f1. They count only after a short
 # prefix (the figurine) and where the token shows no other square.
-WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"))
+WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"), ("B", "f3"))
 
 
 def whole_square(raw):
-    core = raw.rstrip("!?+#t ")
+    core = raw.rstrip("!?+#t .,")
     for sign, sq in WHOLE_SQUARE:
         if core.endswith(sign) and 1 <= len(core) - len(sign) <= 4:
             return sq
@@ -190,11 +190,19 @@ def junk_piece(raw, glyphs):
     return None
 
 
+FILES_CAPTURE = re.compile(r"ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg")
+
+
 def agrees(raw, san, glyphs=None):
     """The move san agrees with the printed token raw."""
     raw, san = _joined(_norm(raw)), _norm(san)
     if not san:
         return False
+    files = re.sub(r"[!?+#†‡t.,;:)]+$", "", raw)
+    if FILES_CAPTURE.fullmatch(files):
+        return bool(re.match(files[0] + "x" + files[1] + "[1-8]", san))
+    if re.fullmatch(r"8[.,]?", files):
+        return re.sub(r"[+#]$", "", san) == "f3"
     if san.startswith("O-O"):
         m = CASTLE.search(raw)
         long_ = bool(re.search(r"[0Oo]-?[0Oo]-?[0Oo]", raw))
@@ -222,7 +230,7 @@ def agrees(raw, san, glyphs=None):
 
 # The scanned books, whose text layer is OCR's: only there may a letter be
 # another letter's twin.
-TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler"}
+TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler", "silman"}
 
 # OCR's slips that change a square's letter into another square's letter
 # (b/h and c/e in ClearScan, "t" for f, "C" for c, "fl" for f1, f2 or f7): such a
@@ -451,7 +459,7 @@ def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
         # where the print names the square the bishop comes from (frm)
         if not (raw[0] == "K" and san[:1] == "B" and frm and raw[1:4] in (frm + "-", frm + "x")):
             return False
-    core = raw.rstrip("!?+#t ")
+    core = raw.rstrip("!?+#t .,")
     if not squares(core) and re.search(r"[1-8]$", core):
         # a lost f-file letter: a bare rank ("5", "ex5") is a pawn's move,
         # a rank after a figurine's junk a piece's
@@ -618,7 +626,7 @@ def print_moves(raw, fen, glyphs=None, twins=False):
     if not twins:
         # a typeset print shows its capture mark and the file or rank that
         # tells two pieces apart
-        if not re.search(r"[x:×]", core):
+        if not re.search(r"[x:×]", core) and not FILES_CAPTURE.fullmatch(core):
             lit = [m for m in lit if "x" not in m]
         dis = re.fullmatch(r"[KQRBN]([a-h1-8])[x:]?[a-h][1-8].*", core)
         if dis:
@@ -875,7 +883,8 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         if why is None and n.get("san") and n.get("raw"):
             raw, san = n["raw"], n["san"]
             core = re.sub(r"[!?+#t†‡ ]+$", "", _joined(_norm(raw)))
-            if typeset and "x" in san and not re.search(r"[x:×]", raw):
+            if typeset and "x" in san and not re.search(r"[x:×]", raw) \
+                    and not FILES_CAPTURE.fullmatch(re.sub(r"[!?+#†‡t.,;:)]+$", "", _joined(_norm(raw)))):
                 why = "capture"
             elif typeset and PAWN_FORM.fullmatch(core) and piece_of(san) != "P":
                 why = "piece"
