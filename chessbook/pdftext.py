@@ -509,12 +509,68 @@ def _raw_page(doc, i):
             for group in _split_gaps(chars, spans, bridges):
                 rl = _make_line(group, spans, ln["bbox"])
                 if rl:
+                    rl["_src"] = (group, spans, ln["bbox"])
                     lines.append(rl)
+    _picture_dots(page, lines)
+    for rl in lines:
+        rl.pop("_src", None)
     tds = [pymupdf.Rect(t.rect) for t in textdiagram.find_text_diagrams(whole)]
     raw = {"w": page.rect.width, "h": page.rect.height, "lines": lines,
            "pics": _pictures(page, tds), "text_diagrams": tds}
     cache[i] = raw
     return raw
+
+
+_BARE_NUMBER_RE = re.compile(r"\d{1,3}")
+
+
+def _picture_dots(page, lines):
+    """ClearScan prints the dots of Black's move ("11 ... i..a6!") as a
+    picture: a small one, wider than tall, between the move number and the
+    move, or part of the board's picture where the number stands under the
+    board. A bare number with a move beside it on its row (nothing else
+    between), and between them a small picture, or a picture covering the
+    space where the move stands at Black's tab (more than three line heights
+    off, stage1_inspect.BLACK_TAB), is read with the dots: "..." is added to
+    the number's line (lines, from _raw_page, are changed in place)."""
+    area = abs(page.rect)
+    pics = []
+    for info in page.get_image_info():
+        r = pymupdf.Rect(info["bbox"]) & page.rect
+        if not r.is_empty and abs(r) / area < FULL_PAGE:
+            pics.append(r)
+    if not pics:
+        return
+    for k, rl in enumerate(lines):
+        if not _BARE_NUMBER_RE.fullmatch(rl["raw_text"]):
+            continue
+        r = rl["raw_bbox"]
+        h = r.y1 - r.y0
+        row = [o for j, o in enumerate(lines) if j != k and o["raw_bbox"].x0 >= r.x1
+               and min(r.y1, o["raw_bbox"].y1) - max(r.y0, o["raw_bbox"].y0) > 0.5 * h]
+        if not row:
+            continue
+        o = min(row, key=lambda o: o["raw_bbox"].x0)
+        words = o["raw_text"].split()
+        gap = o["raw_bbox"].x0 - r.x1
+        if not words or not _s1._move_shaped(words[0]) or gap > _s1.BLACK_TAB * h:
+            continue
+        cy = (r.y0 + r.y1) / 2
+        small = [d for d in pics if d.width <= 20 and d.height <= 6 and d.width >= 1.8 * d.height
+                 and d.y0 <= cy + h / 2 and d.y1 >= cy - h / 2
+                 and d.x0 >= r.x1 - 1 and d.x1 <= o["raw_bbox"].x0 + 1]
+        mid = pymupdf.Point((r.x1 + o["raw_bbox"].x0) / 2, cy)
+        covered = gap > 3 * h and any(mid in d for d in pics if d.width > 20)
+        if not (small or covered):
+            continue
+        d = small[0] if small else pymupdf.Rect(mid.x - 5, cy - 1, mid.x + 5, cy + 1)
+        group, spans, bbox = rl["_src"]
+        si = group[-1][3]
+        step = d.width / 3
+        extra = [(" ", r.x1, d.x0, si)] + [
+            (".", d.x0 + n * step, d.x0 + (n + 1) * step, si) for n in range(3)]
+        lines[k] = _make_line(list(group) + extra, spans, bbox)
+        lines[k]["_src"] = (list(group) + extra, spans, bbox)
 
 
 def _split_gaps(chars, spans, bridges=()):
@@ -1317,6 +1373,23 @@ def page_lines(doc, page_index, fonts=None):
                             for pc in pics)
                 and not continues_as_move(r, row_texts)):
             labels.append((m.group(1), r, k))
+    # The move that a bare move number continues on its row (continues_as_move:
+    # "11" and "i..a6!" under a board, the dots between a picture) is a move,
+    # never a coordinate or the caption of the board it stands by.
+    number_moves = set()
+    at = {id(r): k for k, (_, r) in enumerate(row_texts)}
+    for k, rl in enumerate(rls):
+        t, r = rl["raw_text"].strip(), rl["raw_bbox"]
+        dotted = bool(re.fullmatch(r"\d{1,3}\s+\.\.\.", t))      # dots read from a picture
+        if role[k] or not (dotted or (len(t) <= 4 and LABEL_RE.match(t.replace(" ", "")))) or any(
+                len(t) == 1 and pc.y0 <= (r.y0 + r.y1) / 2 <= pc.y1
+                and (abs(r.x1 - pc.x0) <= 16 or abs(r.x0 - pc.x1) <= 16) for pc in pics):
+            continue
+        hit = _s1.move_beside(r, row_texts)
+        if hit is not None:
+            number_moves.add(at[id(hit[1])])
+            if dotted:
+                number_moves.add(k)
     used, unlabelled = set(), []
     for j, pic in enumerate(pics):
         li = label_for(pic, [(a, b) for a, b, _ in labels], used)
@@ -1352,7 +1425,7 @@ def page_lines(doc, page_index, fonts=None):
     # number, unless it is a rank digit at the board's edge.
     if pics:
         for k, rl in enumerate(rls):
-            if role[k]:
+            if role[k] or k in number_moves:
                 continue
             f = feats[k]
             short = all(len(w["text"]) <= 2 for w in rl["words"]) and not f["kinds"]["move"]
@@ -1406,7 +1479,7 @@ def page_lines(doc, page_index, fonts=None):
                 continue
             ref = pic.y1 if last is None else last
             limit = 3.5 * bs if last is None else 0.8 * bs
-            if y0 - ref > limit:
+            if y0 - ref > limit or k in number_moves:
                 break
             f = feats[k]
             if (role[k] is None and f["real"] and len(rls[k]["words"]) <= 8

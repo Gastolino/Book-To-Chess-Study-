@@ -7,6 +7,7 @@ belong here and nowhere in the library code.
 """
 import io
 import json
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -1323,6 +1324,275 @@ def test_line_ignores_a_sure_diagram_its_moves_do_not_read_from(tmp_path):
                                                         "Nxe5", "d4", "Nc6"]
     for raw in ("Nc6", "a6", "Bxf7+", "Kxf7", "Nxe5+", "d4"):
         assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+
+
+# a book that sets the game's moves as a table: each move apart from its
+# number, a tab away ("15 ...      e4"), the notes in the body font between,
+# as the Art of Planning prints its games
+def _table_book(rows, opening=True):
+    """A page whose game is printed as a table (rows: ("15 ...", "e4") for a
+    move, "#12" for a board labelled 12, "#12s" for one with no caption, "-"
+    for a line of notes); with opening, a game in the move font first, so
+    that the book's move font is known."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=2)
+    if opening:
+        w.mixed([("Brown - Green, ", True), ("Paris 1900", False)])
+        w.line("1 e4 e5 2 Nf3 Nc6 3 Bc4 Bc5 4 c3 Nf6", bold=True)
+        w.line("5 d4 exd4 6 cxd4 Bb4+ 7 Nc3 d5 1-0", bold=True)
+        w.prose(n=2)
+    for row in rows:
+        if row == "-":
+            w.prose(n=1)
+        elif isinstance(row, str):
+            w.picture(row.strip("#s"), caption="" if row.endswith("s") else "White to move")
+        else:
+            w.pg.insert_text((w.x0 + 30, w.y), row[0], fontname="tibo", fontsize=10)
+            w.pg.insert_text((w.x0 + 90, w.y), row[1], fontname="tibo", fontsize=10)
+            w.y += 13
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    return w
+
+
+def _marks(book, page=1):
+    """The page's marks by their print, the last of each (the table's, after
+    the opening game)."""
+    return {m["raw"]: m for m in book["pages"][page]["marks"]}
+
+
+# the Ruy Lopez after 3.Bb5 (Black to move; a board reading gives White), and
+# after 3...a6 4.Ba4 Nf6, which the table does not print before 4...Nf6
+BB5_FEN = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1"
+BA4_FEN = "r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1"
+
+
+def test_table_move_does_not_start_from_a_board_a_sure_board_after_it_contradicts(tmp_path):
+    """A move of a table ("4 ... Nf6", then "5 O-O" and the rest) that would
+    start from the last board printed before it (the Ruy Lopez after 3.Bb5,
+    read doubtfully) does not, when a board read surely and printed after
+    it, among the table's moves, shows another position than they reach
+    from there (3...a6 and 4.Ba4 stand between, unprinted), while the moves
+    after that board read cleanly from it (planning p51: "15 ... e4" read
+    from the board before 14...Re8 and 15 Qd1). The moves after the sure
+    board start from it, and 4...Nf6 is not shown green on the first board."""
+    w = _table_book(["#12", "-", "-", ("4 ...", "Nf6"), "-", "#13s", ("5", "O-O"), "-",
+                     ("5 ...", "Be7"), ("6", "Re1"), ("6 ...", "d6")])
+    w.save(tmp_path / "little.pdf")
+    readings = _sure(("p2-2", BA4_FEN))
+    readings["p2-1"] = dict(_sure(("p2-1", BB5_FEN))["p2-1"], confidence=0.0, doubtful=["b5"])
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books",
+                      diagram_fens={"p2-1": BB5_FEN, "p2-2": BA4_FEN}, readings=readings)
+    nodes = book["nodes"]
+    marks = _marks(book)
+    starts = {x["id"]: x["start_fen"].split(" ")[0] for x in book["lines"]}
+    m = marks["Nf6"]
+    assert m["status"] != "ok" or starts[m["line"]] != BB5_FEN.split(" ")[0], m
+    for raw in ("Be7", "Re1", "d6"):
+        m = marks[raw]
+        assert m["status"] == "ok" and m["node"], m
+        assert starts[m["line"]] == BA4_FEN.split(" ")[0], (raw, m, book["lines"])
+    assert nodes[marks["Be7"]["node"]]["number"] == 5
+
+
+def test_a_board_is_no_start_for_a_run_after_game_moves_printed_after_it(tmp_path):
+    """A board shows the position before the first move of the game that
+    the move font prints after it and that is legal there: a later run of
+    the game's moves does not start from it where such a move, two plies or
+    more before the run's, stands between them, whatever became of it
+    (planning p182: "32 Na5" read as Na8 from the board after 30...Qd6,
+    before "31 Nc4?"; p51: "15 ... e4" from the board before "14 ... Re8").
+    A move that is no legal play on the board (it led to the position the
+    board shows: gpa p150-151, "9 axb3 Bb7" printed after Diagram 6) leaves
+    the board a start."""
+    w = _table_book(["#12", "-", "#13", "-", ("3 ...", "a6"), ("4", "Ba4"), "-", "-",
+                     ("4 ...", "Nf6"), ("5", "O-O"), ("5 ...", "Be7"), ("6", "Re1")])
+    w.save(tmp_path / "little.pdf")
+    after_ba4 = "r1bqkbnr/1ppp1ppp/p1n5/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 1"
+    state = {}
+    build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+               books_dir=tmp_path / "books", state=state,
+               diagram_fens={"p2-1": BB5_FEN, "p2-2": after_ba4})
+    b = state["builder"]
+    runs = [r for r in b.all_runs if r.kind == "main" and r.ply and r.ply > 4]
+    assert runs and runs[0].ply == 5, [(r.ply, [t.raw for t in r.tokens]) for r in runs]
+    later = next((r for r in runs if r.ply == 7), None)
+    if later is None:               # (the table's moves may stand in one run)
+        run = runs[0]
+        k = next(i for i, t in enumerate(run.tokens) if t.raw == "4 ...")
+        later = replace(run, tokens=run.tokens[k:], moves=[t for t in run.moves if
+                                                           t.start > run.tokens[k].start],
+                        start=run.tokens[k].start, ply=7)
+    assert b.table_run(later)
+    assert b.game_moves_between("p2-1", later)
+    # the second board, printed before 3...a6 4.Ba4, shows the position after
+    # them: 3...a6 is no legal play there
+    assert not b.game_moves_between("p2-2", later)
+
+
+# the Ruy Lopez after 5.O-O Be7 6.Re1
+RE1_FEN = "r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQR1K1 w kq - 0 1"
+
+
+def test_table_move_goes_on_from_a_board_that_shows_its_next_move_played(tmp_path):
+    """Table moves that find no start ("4 ... Nf6", "5 O-O", "5 ... Be7", no
+    board before them) are taken up at the board printed among them; where
+    that board already shows the move printed right after it ("6 Re1", the
+    rook on e1: the board is set before the move it shows played), the moves
+    after that one start from the board (planning p174-175: the board after
+    25 h5, printed before "25 h5", then 25...Nc7 and the rest)."""
+    w = _table_book([("4 ...", "Nf6"), ("5", "O-O"), ("5 ...", "Be7"), "#12s", ("6", "Re1"),
+                     ("6 ...", "b5"), ("7", "Bb3"), ("7 ...", "d6"), ("8", "c3"),
+                     ("8 ...", "O-O"), ("9", "h3")])
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": RE1_FEN},
+                      readings=_sure(("p2-1", RE1_FEN)))
+    nodes = book["nodes"]
+    marks = _marks(book)
+    for raw in ("b5", "Bb3", "d6", "c3", "h3"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], (raw, marks[raw])
+    first = nodes[marks["b5"]["node"]]
+    assert first["parent"] and nodes[first["parent"]]["fen"].split(" ")[0] == \
+        RE1_FEN.split(" ")[0]
+    assert marks["Re1"]["status"] != "ok" or not marks["Re1"]["node"]
+
+
+# a Colle game after 10.Rad1 (both rooks may go to d1; the book prints "Rd1"),
+# and after 10.Rad1 Rad8 ("10 Rd1", "10 ... Rd8")
+COLLE = "1 d4 d5 2 Nf3 Nf6 3 e3 e6 4 Bd3 Bd6 5 O-O O-O 6 Nbd2 Nbd7 7 Qe2 Qe7 8 b3 b6 9 Bb2 Bb7"
+RAD1_FEN = "r4rk1/pbpnqppp/1p1bpn2/3p4/3P4/1P1BPN2/PBPNQPPP/3R1RK1 w - - 0 1"
+RAD8_FEN = "3r1rk1/pbpnqppp/1p1bpn2/3p4/3P4/1P1BPN2/PBPNQPPP/3R1RK1 w - - 0 1"
+
+
+def _colle_table(rows):
+    """The Colle game in the move font to 9...Bb7, then its moves as a table."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=2)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    words = COLLE.split(" ")
+    w.line(" ".join(words[:18]), bold=True)
+    w.line(" ".join(words[18:]), bold=True)
+    w.prose(n=1)
+    for row in rows:
+        if row == "-":
+            w.prose(n=1)
+        elif isinstance(row, str):
+            w.picture(row)
+        else:
+            w.pg.insert_text((w.x0 + 30, w.y), row[0], fontname="tibo", fontsize=10)
+            w.pg.insert_text((w.x0 + 90, w.y), row[1], fontname="tibo", fontsize=10)
+            w.y += 13
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    return w
+
+
+def test_table_game_goes_on_from_a_sure_board_after_a_doubtful_move(tmp_path):
+    """A game whose moves are set as a table, holding a doubtful move ("10
+    Rd1", which either rook may play: read as one of them, orange), goes on
+    from the board printed after it, read surely, where that board shows
+    another position than the line reaches and the moves after it read
+    cleanly from it, even though they read from the line as well (planning
+    p170: "15 Rac1", its square lost, read as Bd6, then 15...Bxe2 16 Qxe2 and
+    the board after them, read surely, with the rook on c1): the moves after
+    the board are green on the board the book shows, never on the line's."""
+    w = _colle_table([("10", "Rd1"), "-", "#12", "-", ("10 ...", "Rfe8"), ("11", "c4"),
+                      ("11 ...", "c5"), ("12", "cxd5"), ("12 ...", "exd5"), ("13", "dxc5"),
+                      ("13 ...", "bxc5")])
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": RAD1_FEN},
+                      readings=_sure(("p2-1", RAD1_FEN)))
+    nodes = book["nodes"]
+    marks = _marks(book)
+    for raw in ("Rfe8", "c4", "cxd5", "exd5", "dxc5", "bxc5"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    first = nodes[marks["Rfe8"]["node"]]
+    before = nodes[first["parent"]]["fen"] if first["parent"] else None
+    assert before and before.split(" ")[0] == RAD1_FEN.split(" ")[0], (before, book["lines"])
+    for raw in ("d4", "Nbd2", "Bb7"):
+        assert marks[raw]["status"] == "ok", marks[raw]
+
+
+def test_table_game_goes_on_from_a_doubtful_board_after_two_doubtful_moves(tmp_path):
+    """Where two of the line's last moves before a board are doubtful ("10
+    Rd1", "10 ... Rd8", which either rook of each side may play), the board
+    printed after them is a start for the table's moves after it even
+    though it was read doubtfully, where it shows another position than the
+    line reaches and those moves read cleanly from it (planning p219-220: "20
+    Red1!" read as Rad1 and "21 Qa3!" as Ra1, then the board after 21 Qa3,
+    read doubtfully, from which 21...Qc6 and the rest read as printed)."""
+    w = _colle_table([("10", "Rd1"), ("10 ...", "Rd8"), "-", "#12", "-", ("11", "c4"),
+                      ("11 ...", "c5"), ("12", "cxd5"), ("12 ...", "exd5"), ("13", "dxc5"),
+                      ("13 ...", "bxc5")])
+    w.save(tmp_path / "little.pdf")
+    readings = _sure(("p2-1", RAD8_FEN))
+    readings["p2-1"].update(confidence=0.0, doubtful=["h2"])
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": RAD8_FEN},
+                      readings=readings)
+    nodes = book["nodes"]
+    marks = _marks(book)
+    for raw in ("c4", "cxd5", "exd5", "dxc5", "bxc5"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    first = nodes[marks["c4"]["node"]]
+    before = nodes[first["parent"]]["fen"] if first["parent"] else None
+    assert before and before.split(" ")[0] == RAD8_FEN.split(" ")[0], (before, book["lines"])
+
+
+def test_one_doubtful_move_keeps_the_table_game_past_a_doubtful_board(tmp_path):
+    """With one doubtful move before it ("10 Rd1"), a board read doubtfully
+    does not take the line over: the game goes on, as printed."""
+    w = _colle_table([("10", "Rd1"), "-", "#12", "-", ("10 ...", "Rfe8"), ("11", "c4"),
+                      ("11 ...", "c5"), ("12", "cxd5"), ("12 ...", "exd5"), ("13", "dxc5"),
+                      ("13 ...", "bxc5")])
+    w.save(tmp_path / "little.pdf")
+    readings = _sure(("p2-1", RAD1_FEN))
+    readings["p2-1"].update(confidence=0.0, doubtful=["h2"])
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": RAD1_FEN},
+                      readings=readings)
+    game = line_titled(book, "Smith - Jones")
+    assert sans(book, main_line(book, game))[19:] == ["Rfe8", "c4", "c5", "cxd5", "exd5",
+                                                      "dxc5", "bxc5"]
+
+
+def test_inline_game_keeps_its_line_past_a_sure_board_after_a_doubtful_move(tmp_path):
+    """The rules for a table's moves leave a game printed inline alone: its
+    line goes on past a board read surely that shows another position after
+    a doubtful move, where the moves after the board read from the line."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    words = COLLE.split(" ")
+    w.line(" ".join(words[:12]), bold=True)
+    w.line(" ".join(words[12:]) + " 10 Rd1", bold=True)
+    w.picture("12")
+    w.line("10 ... Rfe8 11 c4 c5 12 cxd5 exd5 13 dxc5 bxc5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": RAD1_FEN},
+                      readings=_sure(("p2-1", RAD1_FEN)))
+    game = line_titled(book, "Smith - Jones")
+    assert sans(book, main_line(book, game))[19:] == ["Rfe8", "c4", "c5", "cxd5", "exd5",
+                                                      "dxc5", "bxc5"]
 
 
 ADAMS_GAME = ["1.e4 c5 2.Nf3 d6 3.d4 cxd4 4.Nxd4 Nf6", "5.Nc3 a6 6.Be3 e6 7.Be2 Qc7",

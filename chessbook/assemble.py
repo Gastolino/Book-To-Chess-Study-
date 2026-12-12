@@ -2887,13 +2887,46 @@ class _Builder:
         cut = (self.diagram_cut(run) if born == "main" and self.deferred is None
                and not self.replaying else None)
         if cut is not None and not self.reads_from_diagram(cut[1], cut[2]):
-            cut = None
+            cut = self.cut_reached(cut)
         if cut is None:
             self.unplaced(run, reason)
             return
         head, tail, off = cut
         self.unplaced(head, reason)
         self.deferred = (off, tail)
+
+    def cut_reached(self, cut):
+        """A run cut at a diagram (diagram_cut) whose first move after the
+        diagram does not read as printed there, while the moves after it read
+        cleanly from it (reads_from_diagram): the diagram shows the position
+        that move reaches (as choose_start's shows_reached), printed before
+        it (planning p174-175: the board after 25 h5 printed before "25 h5",
+        then 25...Nc7). The cut moves past that move: (head, tail, offset),
+        or None."""
+        head, tail, off = cut
+        if len(tail.moves) < 3:
+            return None
+        did = next((d for o, _, kind, d in self.st.events if kind == "diagram" and o == off
+                    and self.diagram_selected(d)), None)
+        fen = self.diagram_fen(did, tail) if did is not None else None
+        if not fen:
+            return None
+        first = tail.moves[0]
+        decs = self.dec.run(fen, _first_moves(tail.tokens, 1))
+        if not decs or (decs[0].status == "ok" and decs[0].cost <= 1.0
+                        and not (decs[0].slip or decs[0].lone_slip)):
+            return None             # the move reads as printed there
+        toks = [t for t in tail.tokens if t.start > first.end]
+        ply = _ply(tail.moves[1])
+        if not toks or ply is None or ply != _ply(first) + 1:
+            return None
+        rest = replace(tail, tokens=toks, moves=tail.moves[1:], start=toks[0].start, ply=ply)
+        if not self.table_run(rest) or not self.reads_from_diagram(rest, off):
+            return None
+        lead = [t for t in tail.tokens if t.end <= first.end]
+        head = replace(head, tokens=head.tokens + lead, moves=head.moves + [first],
+                       end=first.end)
+        return head, rest, off
 
     def reads_from_diagram(self, run, off):
         """True when the first two moves of the run (and of the runs that
@@ -3046,6 +3079,118 @@ class _Builder:
         return sum(1 for d in decs if d.fen and placements.get(d.fen.split(" ")[0]) not in
                    (None, own))
 
+    def sure_reading(self, did):
+        """True when the diagram's board was read surely: no doubtful square,
+        and the confidence that lets it overrule a line (RESYNC_CONFIDENCE)."""
+        reading = self.readings.get(did) or {}
+        return not reading.get("doubtful") and \
+            (reading.get("confidence") or 0) >= RESYNC_CONFIDENCE
+
+    def table_run(self, run):
+        """True when the run's first move stands on a line of its own after
+        its number: a book that sets the game's moves as a table, the number
+        and the move a tab apart under or beside the boards ("15 ..." and
+        "e4", planning p51). Each such move is printed where the text about
+        it begins, so the boards between them show where the game stands."""
+        mv = run.moves[0] if run.moves else None
+        num = next((t for t in reversed(run.tokens) if t.kind == "number" and mv is not None
+                    and t.end <= mv.start), None)
+        if num is None or "\n" not in self.st.orig_text[num.end:mv.start]:
+            return False
+        # (the number alone on its line, not one that ends a line of prose
+        # or of moves, "... Bxf6 14" / "Nf3 ...")
+        before = self.st.orig_text[max(0, num.start - 80):num.start].rstrip(" ")
+        return not before or before.endswith("\n")
+
+    def refuted_start(self, run, toks, decs, did):
+        """Why the book shows that the run is not played from the start that
+        decs read it from (the diagram did, or a line's position): words for
+        the reader, or None. A board read surely among a table's moves
+        (table_run; contradicting_diagram), or the table's moves printed
+        between the board and the run (game_moves_between), show it."""
+        other = self.contradicting_diagram(toks, decs, did) if self.table_run(run) else None
+        if other is not None:
+            return (f"{self.diagram_name(other)}, printed among these moves, shows another "
+                    "position than they reach from "
+                    f"{self.diagram_name(did) if did else 'the line before them'}, so the "
+                    "position they start from is unknown")
+        if did is not None and self.game_moves_between(did, run):
+            return (f"moves of the game printed between {self.diagram_name(did)} and these "
+                    "moves stand before them, so the position they start from is unknown")
+        return None
+
+    def game_moves_between(self, did, run):
+        """True when a table of the game's moves (table_run) prints a move,
+        two plies or more before the run's first move (the run a move of the
+        game or of the notes), between the diagram and the run: the diagram
+        shows the position before that move, not the one the run starts from
+        (planning p182: "31 Nc4?" stands between the board after 30...Qd6 and
+        "32 Na5"; p51: "14 ... Re8" between the board after 14 a3 and "15 ...
+        e4"). A move the line could not read still names its place in the
+        game, where it is legal play on the board: one that is not led to the
+        position the board shows. (The move just before the run's may stand
+        after the diagram in the text when the board is printed under it, as
+        the position after it: planning p213, "34 Ne8" over the board, then
+        "34 ... Ra7!".)"""
+        doff = self.diagram_at.get(did, (None, None))[1]
+        fen = self.diagram_fens.get(did)
+        if doff is None or run.ply is None or doff >= run.start or not fen:
+            return False
+        k = bisect.bisect_left(self.run_starts, run.start)
+        first = None
+        for r in self.all_runs[:k]:
+            if r.kind != "main" or r.end <= doff or r is run or not self.table_run(r):
+                continue
+            for t in r.moves:
+                p = _ply(t)
+                if doff < t.start and t.end <= run.start and p is not None and p < run.ply - 1 \
+                        and (first is None or t.start < first.start):
+                    first = t
+        if first is None:
+            return False
+        # the move is legal play on the board (else the board shows the
+        # position after it: gpa p150-151, "9 axb3 Bb7" after Diagram 6)
+        b = chess.Board(fen)
+        b.turn = chess.BLACK if _ply(first) % 2 else chess.WHITE
+        b.ep_square = None
+        decs = self.dec.run(b.fen(), [first])
+        return bool(decs) and decs[0].status != "failed" and decs[0].cost <= 1.5
+
+    def contradicting_diagram(self, toks, decs, own=None):
+        """The diagram, read surely (sure_reading), printed among the moves
+        toks (after the first of them) that shows another position than the
+        moves decs, read from a start, reach where it stands, while the moves
+        printed after it read cleanly from it: the book shows that the start
+        is not the position these moves are played from (planning p51: "15
+        ... e4" read from the board before 14...Re8 and 15 Qd1, which the
+        board printed after 15...e4 contradicts). None when there is none."""
+        moves = [t for t in toks if t.kind == "move"]
+        if len(moves) < 3:
+            return None
+        for doff, _, kind, did in self.st.events:      # (boards ahead of the loop too)
+            if kind != "diagram" or did == own or not moves[0].end <= doff < moves[-1].start:
+                continue
+            shown = self.diagram_fens.get(did)
+            if not shown or not self.diagram_selected(did) or not self.sure_reading(did):
+                continue
+            before = [d for d in decs if d.end <= doff]
+            if not before or not before[-1].fen or len(before) == len(decs) \
+                    or before[-1].fen.split(" ")[0] == shown.split(" ")[0]:
+                continue
+            tail = [t for t in toks if t.start >= doff]
+            tm = [t for t in tail if t.kind == "move"]
+            ply = _ply(tm[0]) if tm else None
+            if len(tm) < 2 or ply is None:
+                continue
+            b = chess.Board(shown)
+            b.turn = chess.BLACK if ply % 2 else chess.WHITE
+            b.ep_square = None
+            there = self.dec.run(b.fen(), _first_moves(tail, 4))
+            if len(there) >= 2 and all(d.status == "ok" and d.cost <= 1.0 and not _vanished(d)
+                                       for d in there):
+                return did
+        return None
+
     def choose_start(self, run, default):
         """Choose the position a run that needs one starts from.
 
@@ -3112,10 +3257,17 @@ class _Builder:
             sc, decs = self.start_score(fen, toks)
             hits = self.checkpoint_hits(decs, placements, did)
             scored.append({"order": order, "did": did, "line": line, "fen": fen, "score": sc,
-                           "hits": hits, "decs": decs})
+                           "hits": hits, "decs": decs,
+                           "refuted": self.refuted_start(run, toks, decs, did)})
         base = scored[0] if scored[0]["order"] == 0 else None
         if base is None and default is not None and self.diagram_fen(default, run) is not None:
             return None             # the default is left out by the selection
+        refuter = base["refuted"] if base is not None else None
+        if refuter is not None:
+            # a board read surely among the moves shows that they are not
+            # played from the default: another start serves only as one with
+            # no default would
+            base = None
         best = base
 
         def better(c, b):
@@ -3140,7 +3292,7 @@ class _Builder:
             return cp >= bp + 3 and cf < bf and cc <= bc + 0.5
 
         for c in scored:
-            if c is base or not better(c, base):
+            if c is base or c["refuted"] is not None or not better(c, base):
                 continue
             if best is base or (bool(c["hits"]), c["score"][0], -c["score"][1], -c["score"][2],
                                 -c["order"]) > (bool(best["hits"]), best["score"][0],
@@ -3163,6 +3315,8 @@ class _Builder:
             if fixed is not None:
                 best, extra = fixed
                 note = (note + " " + extra).strip()
+        if best is None and refuter is not None:
+            return {"skip": True, "reason": refuter}
         if best is not None and base is not None and (
                 best["score"][0] == 0 or (best is base and _misplaced(best["decs"][:1]))) \
                 and self.shows_reached(run, toks, default):
@@ -3484,7 +3638,12 @@ class _Builder:
             L2 = self.chapter_join(run) or self.from_diagram(run, "main")
         if L2 is not None:
             self.active = L2
-            self.extend(L2, run)
+            if self.table_run(run):
+                # (a board printed among the table's moves may show that the
+                # new line went wrong before it, as for a line going on)
+                self.extend_or_defer(L2, run)
+            else:
+                self.extend(L2, run)
             self.adopt_pre_notes(L2)
 
     def hand_on_at(self, L, run):
@@ -3547,33 +3706,97 @@ class _Builder:
         resync). None otherwise."""
         if L.waiting or L.broken or not L.last_fen:
             return None
-        return self.resync_cut_at(L.last_fen, run)
+        return self.resync_cut_at(L.last_fen, run, self.line_doubts(L))
 
-    def resync_cut_at(self, fen, run):
-        """resync_cut for a run read from fen."""
+    def line_doubts(self, L, plies=SLIP_DOUBT_PLIES):
+        """How many of the line's last plies moves are doubtful (failed,
+        assumed, guessed or ambiguous), one more where it starts from a
+        diagram's position fewer moves before (doubt_before)."""
+        n, nid = 0, L.main_nodes[-1] if L.main_nodes else None
+        for _ in range(plies):
+            node = self.nodes.get(nid)
+            if node is None:
+                break
+            if node["parent"] is None:
+                n += bool(L.diagram)
+                break
+            n += node["status"] in ("failed", "guessed", "ambiguous") or bool(
+                node.get("assumed")) or node.get("corrected") == "assumed"
+            nid = node["parent"]
+        return n
+
+    @staticmethod
+    def decs_doubts(decs):
+        """line_doubts for decoded moves: failed, guessed or ambiguous, read
+        through a lone slip (Decoded.lone_slip), or dearly (RESYNC_STRETCH)."""
+        return sum(d.status in ("failed", "guessed", "ambiguous") or d.lone_slip
+                   or d.cost >= RESYNC_STRETCH for d in decs)
+
+    def resync_cut_at(self, fen, run, doubt=0):
+        """resync_cut for a run read from fen, at the first diagram printed
+        among its moves where the line would go on wrong. doubt: how many of
+        the line's last moves before the run are doubtful (line_doubts). Besides
+        diagram_reads_better, a line that may have gone wrong (doubtful
+        moves among its last plies before the diagram) is cut where the
+        diagram shows another position and the moves after it read cleanly
+        from it (overrules_doubt), as a held line is (diagram_overrules):
+        with one doubtful move where the diagram is read surely (planning
+        p170: "15 Rac1", its square lost, read as Bd6, which the board after
+        16 Qxe2 contradicts), with two where it is read doubtfully as well
+        (planning p219-220: "20 Red1!" read as Rad1 and "21 Qa3!" as Ra1, the
+        board after 21 Qa3)."""
         if self.replaying or self.deferred is not None:
             return None
-        cut = self.diagram_cut(run)
-        if cut is None:
-            return None
-        head, tail, off = cut
-        did = next((d for o, _, kind, d in self.st.events if kind == "diagram" and o == off
-                    and self.diagram_selected(d)), None)
-        decs = self.dec.run(fen, head.tokens)
-        if did is None or not decs or not decs[-1].fen:
-            return None
-        return cut if self.diagram_reads_better(did, decs[-1].fen, tail) else None
+        for k, (head, tail, off) in enumerate(self.diagram_cuts(run)):
+            table = self.table_run(tail)
+            if k and not table:
+                break               # (a run of inline moves: its first diagram only)
+            did = next((d for o, _, kind, d in self.st.events if kind == "diagram" and o == off
+                        and self.diagram_selected(d)), None)
+            decs = self.dec.run(fen, head.tokens)
+            if did is None or not decs or not decs[-1].fen:
+                return None
+            if self.diagram_reads_better(did, decs[-1].fen, tail):
+                return head, tail, off
+            doubtful = self.decs_doubts(decs[-SLIP_DOUBT_PLIES:]) + (
+                doubt if len(decs) < SLIP_DOUBT_PLIES else 0)
+            if table and doubtful and self.overrules_doubt(did, decs[-1].fen, tail,
+                                                           sure=doubtful < 2):
+                return head, tail, off
+        return None
+
+    def overrules_doubt(self, did, fen, run, sure=True):
+        """True when the diagram, read surely (sure_reading; with sure False,
+        however it was read), shows another position than fen, the position
+        a line that may have gone wrong reaches before the run, and the run's
+        first moves read cleanly from it, with the side to move their
+        numbering gives: the book shows the position the run goes on from
+        (diagram_overrules)."""
+        shown = self.diagram_fens.get(did)
+        if not shown or not fen or shown.split(" ")[0] == fen.split(" ")[0] \
+                or (sure and not self.sure_reading(did)) or run.ply is None:
+            return False
+        b = chess.Board(shown)
+        b.turn = chess.BLACK if run.ply % 2 else chess.WHITE
+        b.ep_square = None
+        there = self.dec.run(b.fen(), _first_moves(run.tokens, 4))
+        return len(there) >= 2 and all(d.status == "ok" and d.cost <= 1.0 and not _vanished(d)
+                                       for d in there)
 
     def diagram_resync(self, L, run):
         """The diagram printed between the line's last move and the run that
-        the run goes on from instead of the line (diagram_reads_better), or
-        None."""
+        the run goes on from instead of the line (diagram_reads_better, or
+        overrules_doubt where the line may have gone wrong, as resync_cut_at
+        judges it), or None."""
         if L.broken or not L.last_fen or not L.main_nodes or self.replaying:
             return None
         dids = [did for off, did in self.diagram_events
                 if L.last_token_end <= off <= run.start and self.diagram_selected(did)]
         if dids and self.diagram_reads_better(dids[-1], L.last_fen, run):
             return dids[-1]
+        doubt = self.line_doubts(L) if dids and self.table_run(run) else 0
+        if doubt and self.overrules_doubt(dids[-1], L.last_fen, run, sure=doubt < 2):
+            return dids[-1]         # a line that may have gone wrong (resync_cut_at)
         return None
 
     def diagram_reads_better(self, did, fen, run):
@@ -3607,7 +3830,18 @@ class _Builder:
         return (len(here) == len(there) and cost(here) - cost(there) >= RESYNC_MARGIN
                 and any(d.status == "failed" or d.cost >= RESYNC_STRETCH for d in here))
 
-    def diagram_cut(self, run):
+    def diagram_cuts(self, run):
+        """diagram_cut at each diagram of the selection printed among the
+        run's moves, in order."""
+        out = []
+        for off, _, kind, did in self.st.events:
+            if kind == "diagram" and run.start < off < run.end and self.diagram_selected(did):
+                cut = self.diagram_cut(run, off)
+                if cut is not None:
+                    out.append(cut)
+        return out
+
+    def diagram_cut(self, run, at=None):
         """(head, tail, offset): the run cut at the first diagram of the
         selection printed among its moves, when moves stand on both sides and
         the tail starts at a numbered move; else None."""
@@ -3615,7 +3849,7 @@ class _Builder:
                 if kind == "diagram" and run.start < off < run.end and self.diagram_selected(did)]
         if not cuts:
             return None
-        off = cuts[0]
+        off = cuts[0] if at is None else at
         head = [t for t in run.tokens if t.end <= off]
         tail = [t for t in run.tokens if t.start >= off]
         hm = [t for t in head if t.kind == "move"]

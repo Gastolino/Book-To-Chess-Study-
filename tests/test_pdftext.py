@@ -451,3 +451,77 @@ def test_move_numbers_beside_a_board_are_no_label(tmp_path):
         _, diagrams, numbers, _ = s1.inspect_page(doc, i)
         assert [d["label"] for d in diagrams] == (["12"] if i % 2 == 0 else [None])
         assert [n["label"] for n in numbers] == (["12"] if i % 2 == 0 else [])
+
+
+def test_a_move_at_blacks_tab_under_a_board_is_a_move(tmp_path):
+    """ClearScan prints the dots of Black's move as a picture, so that under a
+    board the number and the move stand a tab apart with nothing between in
+    the text ("11" and "i..a6!", junk for the bishop), and OCR reads a rank as
+    a letter ("exfS" for exf5, "tiJel" for Ne1): the number is a move number,
+    not the board's label or a coordinate, and the move a move, not a
+    coordinate or the board's caption. A word that only ends like a square
+    ("label") makes no move number."""
+    doc = pymupdf.open()
+    W, H = 420, 600
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 64, 64), False)
+    pix.clear_with(255)
+    dots = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 12, 4), False)
+    dots.clear_with(0)
+    word = 0
+    for pno in range(1, 7):
+        page = doc.new_page(width=W, height=H)
+        page.insert_text((40, 30), "The Art of Planning", fontname="tiro", fontsize=9)
+        y = 60
+        for k in range(8):
+            out = []
+            while len(" ".join(out)) < 60:
+                out.append(PROSE[word % len(PROSE)])
+                word += 1
+            page.insert_text((40, y), " ".join(out), fontname="tiro", fontsize=10)
+            y += 13
+        rect = pymupdf.Rect(60, y + 30, 180, y + 150)
+        page.insert_image(rect, pixmap=pix)
+        page.insert_text((70, rect.y1 + 8), "11", fontname="tibo", fontsize=10)
+        page.insert_image(pymupdf.Rect(100, rect.y1 + 4, 110, rect.y1 + 7), pixmap=dots)
+        page.insert_text((140, rect.y1 + 8), "i..a6!", fontname="tibo", fontsize=10)
+        rect2 = pymupdf.Rect(230, 60, 350, 180)
+        page.insert_image(rect2, pixmap=pix)
+        page.insert_text((240, rect2.y1 + 20), "12" if pno % 2 else "13", fontname="tibo",
+                         fontsize=10)
+        page.insert_text((265, rect2.y1 + 20), "exfS" if pno % 2 else "tiJel !",
+                         fontname="tibo", fontsize=10)
+        # Black's move at its tab on the board's picture, White's move near its number
+        page.insert_text((240, rect2.y1 - 3), "14", fontname="tibo", fontsize=10)
+        page.insert_text((310, rect2.y1 - 3), "'ifb2?", fontname="tibo", fontsize=10)
+        page.insert_text((240, rect2.y1 - 20), "15", fontname="tibo", fontsize=10)
+        page.insert_text((262, rect2.y1 - 20), "d6!", fontname="tibo", fontsize=10)
+        page.insert_text((240, rect2.y1 + 60), "9", fontname="tiro", fontsize=10)
+        page.insert_text((305, rect2.y1 + 60), "label", fontname="tiro", fontsize=10)
+        page.insert_text((W / 2 - 5, H - 25), str(pno + 10), fontname="tiro", fontsize=9)
+    path = tmp_path / "tabs.pdf"
+    doc.save(path)
+    doc = pymupdf.open(path)
+    fonts = pt.book_fonts(doc)
+    import stage1_inspect as s1
+    for i in (2, 3):
+        lines = pt.page_lines(doc, i, fonts)
+        roles = {ln["text"].strip(): ln["role"] for ln in lines}
+        move = "exfS" if i % 2 == 0 else "tiJel !"
+        # the dots between, a picture, are read as the dots of Black's move
+        for t in ("11 ...", "i..a6!", "12" if i % 2 == 0 else "13", move, "14 ...", "'ifb2?"):
+            assert roles[t] not in ("label", "coord", "caption"), (t, roles)
+        assert "15" in roles and "15 ..." not in roles
+        assert s1.continues_as_move(pymupdf.Rect(70, 300, 81, 311),
+                                    [("i..a6!", pymupdf.Rect(140, 300, 163, 311))])
+        assert not s1.continues_as_move(pymupdf.Rect(240, 300, 251, 311),
+                                        [("label", pymupdf.Rect(305, 300, 330, 311))])
+    assert all(s1._move_shaped(w) for w in ("exfS", "tiJel", "Itel!", "cst?", "dxes", "i..a6!"))
+    assert not any(s1._move_shaped(w) for w in ("label", "feel", "as", "is", "has"))
+    # a capitalised word of prose ends like a square no more than a small one
+    # ("Was" for a5, "Kings" for g5); figurine junk set as letters keeps no
+    # vowel before its square ("Itel" for Re1, "Wbl" for Qb1)
+    assert not any(s1._move_shaped(w) for w in (
+        "Was", "Has", "Moves", "Kings", "Ideas", "Lines", "Pieces", "Rules", "Yes", "Does"))
+    assert all(s1._move_shaped(w) for w in ("Itel", "Itbfl", "Wbl", "NgS"))
+    assert not s1.continues_as_move(pymupdf.Rect(240, 300, 251, 311),
+                                    [("Kings are", pymupdf.Rect(300, 300, 330, 311))])
