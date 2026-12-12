@@ -461,13 +461,6 @@ _NUMBER_LINE_RE = re.compile(r"^[0-9lIOS]{1,3}(?: [0-9lIOS])?(?: ?[.…•·]+)*
 _DOTS_RE = re.compile(r"^[.…•·]+$")
 # A move number at the end of a stretch of the notes ("... Perhaps I S ... ").
 _NOTE_NUMBER_END_RE = re.compile(r"(?:^|\s)[0-9lIOS]{1,3}(?: [0-9lIOS])?\s*(?:[.…•·]\s*){1,3}$")
-# Two dots, not three, at the end of a move number ("18 .."): they may be a
-# figurine's, glued to its move, as well as Black's dots.
-_TWO_DOTS_END_RE = re.compile(r"(?<![.…•·])[.•·]{2}$")
-# A word of the notes that names a place, at the end of a stretch of them ("the
-# way for ", "which here is on "): a square after it is named, not played.
-_PLACE_WORD_END_RE = re.compile(r"(?:^|\s)(?:on|for|to|at|of|from|towards?|into|onto|via|"
-                                r"against)\s+$", re.I)
 _RESULT_NORM = {"1-0": "1-0", "l-0": "1-0", "1:0": "1-0", "1-o": "1-0", "l-o": "1-0",
                 "0-1": "0-1", "0-l": "0-1", "0:1": "0-1", "o-1": "0-1", "o-l": "0-1"}
 
@@ -2065,44 +2058,14 @@ class _Builder:
         last move directly, and find_sequences would take it for the next
         move. It starts a run of its own (a note, see inline_run) that ends
         where a move number begins a new line."""
-        out, cur, inline, named, back = [], [], False, None, 0
+        out, cur, inline = [], [], False
         for t in toks:
             line = self.line_index(st, t.start)
             new_line = bool(cur) and self.line_index(st, cur[-1].start) != line
-            if named is not None and line != named:
-                # the square the sentence names stands alone: the main line
-                # goes on with the next printed line, its moves in the places
-                # the numbering gave them before the square took one
-                out.append(cur)
-                cur, named, new_line = [], None, False
-            if back and t.kind in ("move", "number") and t.number is not None:
-                p = (t.number - 1) * 2 + int(bool(t.black)) - back
-                if t.kind == "move" or (p // 2 + 1 == t.number and (
-                        not t.side_known or _TWO_DOTS_END_RE.search(t.raw))):
-                    # (a number whose dots name no side sure, two dots glued
-                    # to the move: "18 ..txc5", the dots a figurine's, is the
-                    # side's that the slot gives)
-                    t = replace(t, number=p // 2 + 1, black=bool(p % 2))
-                else:
-                    back = 0
-            before = st.note_text[max(0, t.start - 40):t.start]
             if new_line and t.kind == "move" and self.inline_at(st, t.start) \
-                    and _NOTE_NUMBER_END_RE.search(before):
+                    and _NOTE_NUMBER_END_RE.search(st.note_text[max(0, t.start - 40):t.start]):
                 out.append(cur)
                 cur, inline = [], True
-            elif new_line and t.kind == "move" and not inline and self.inline_at(st, t.start) \
-                    and _PLACE_WORD_END_RE.search(before.replace(NOTE_BREAK, " ")):
-                # a square that a sentence of the notes names as a place, set
-                # in the move font ("clears the way for f2-" / "f4", "which
-                # here is on f2: this is"): a run of its own, a note's. The
-                # side of the moves before it, where their number has no dots
-                # ("18 Bxc5", Black's), is no longer the one the square's
-                # place in the numbering settled
-                if cur and cur[0].kind == "number" and cur[0].dotless:
-                    cur[0] = replace(cur[0], side_known=False)
-                out.append(cur)
-                cur, named = [], line
-                back += t.kind == "move" and t.number is not None
             elif new_line and inline and t.kind == "number":
                 out.append(cur)
                 cur, inline = [], False
