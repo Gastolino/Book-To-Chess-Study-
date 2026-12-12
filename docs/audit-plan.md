@@ -130,6 +130,67 @@ squares and piece letters with the text layer, and these text layers
 have slips the score was not taught (Silman's ClearScan sets f3 as "B" or
 "8": "NB" prints Nf3).
 
+**The score on these books, checked on the page.** Silman's ClearScan
+sets f3 as "B" after a piece letter ("NB" prints Nf3, pp. 195, 476, 488,
+512, 643, 650) and as "8" alone for a pawn (pp. 359, 483, 549, 553, 577),
+and Tal's text layer is OCR's, whose twins ("rs" for f5, pp. 129, 178,
+229, 267, 275, 302, 350, 401) show the printed move: the score learnt
+both and counts Silman and Tal among the scanned books. Dvoretsky prints
+a pawn's capture by its two files ("2 ef gf 3 g4!", p71), which the score
+now reads as that capture. Dvoretsky stays out of the scanned books: its
+twins let wrong moves pass (p333, p359). Super-GM's figurine font reads as
+piece letters and needs nothing; its puzzle tables are pictures (p120),
+whose moves have no box and are not counted. With this score the base
+reading gives Dvoretsky 15.9%, Silman 85.1%, Tal 37.1% (the first column
+below).
+
+**After the fixes of cycle 6** (branch `audit/c6-unseen-books`, read on
+2026-12-12, digest 143d0d049e36), scored with the branch's `score.py`;
+misplaced by the path check of `audit/c6-path-check` with the same
+allowances (`audit/c6-unseen-score-wip`):
+
+| book | cycle 5 (fe861637a9ec) | after (143d0d049e36) | wrong | misplaced |
+|---|---|---|---|---|
+| `dvoretsky` | 15.9% (6,658 / 41,959) | 27.0% (11,504 / 42,640) | 144 to 127 | 1,485 to 1,291 |
+| `silman` | 85.1% (25,416 / 29,882) | 87.5% (26,155 / 29,885) | 8 to 8 | 387 to 379 |
+| `tal` | 37.1% (7,821 / 21,083) | 44.1% (9,302 / 21,095) | 57 to 57 | 332 to 238 |
+| `supergm` | the reading fails | 75.8% (11,800 / 15,561) | 1 | 798 |
+| the eight books | 82.6% (52,809 / 63,899) | 82.7% (52,840 / 63,902) | 73 to 72 | 1,114 to 1,116 |
+
+By cause, each read on its own step:
+
+| cause | where | gain |
+|---|---|---|
+| a superscript digit ("²") at the margin taken for a page number: `ValueError` | `pdftext._page_number` | Super-GM 0 to 11,788 read |
+| a pawn's capture printed by its two files ("dc") | `movetext` | Dvoretsky +1,254, Tangborn +4, Brunthaler +1 |
+| a small square picture of a whole board taken for part of one; a clear outline outvoted by the games' squares; both queens of a book in one group of drawings | `selection`, `stage1_inspect`, `boards` | Dvoretsky +3,504, Tal +1,481, Silman +739, KIA +25, Super-GM +12 |
+| an endgame manual's boards turned round by the games' squares; the rest of a long move after a figurine's junk and a file | `boards`, `movetext` | Dvoretsky +88, Brunthaler +1 |
+
+Losses looked at on the page: KIA p52 (the book prints "7...Nc6" twice;
+the doubtful move of that line moved from move 7 to move 6 when the book's
+glyph counts grew, so 6...Nc6 and 7.Bd3 are no longer read and the path
+check counts two more misplaced moves); Tal pp. 358-359 (the board now
+read right meets "13...Re8", which the text layer lacks, and 33 moves of
+p359 are left unplaced).
+
+What is left, by `why.py` on the head (with the allowances above):
+- Dvoretsky (31,804 unread): lines that start after a heading or other
+  moves (6,916), failed moves (3,456), moves not legal where the numbering
+  puts them (3,318), a diagram's line that does not reach the move's number
+  (4,701); its figurines are control characters per font ("\x03b7" for
+  Kb7), read through the glyph table.
+- Tal (11,896): moves not legal where the numbering puts them (1,767),
+  failed moves (1,765), lines from a diagram the selection leaves out (785),
+  after a heading (1,265).
+- Super-GM (4,472): moves not legal where the numbering puts them (1,329),
+  after a heading (991), misplaced after a doubtful move (367) or on a board
+  the next diagram contradicts (266). Its main line is printed at the margin
+  and its notes indented; a margin move after a note ("3.Nb4!" after
+  "2...Nxd4", p157) is hung from the note's move, not from the main line's.
+- Silman (3,927): moves not legal where the numbering puts them (933),
+  lines from a diagram the selection leaves out (279), a first move
+  without a number (264).
+
 ## Where things are
 
 - The auditor: `tools/audit/`, `.claude/workflows/book-audit.js`,
