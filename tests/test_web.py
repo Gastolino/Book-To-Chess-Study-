@@ -2,6 +2,7 @@
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -377,7 +378,6 @@ def test_the_app_takes_an_epub(tmp_path):
     """An EPUB chosen or dropped is laid out into a PDF by the worker (driver.convert) and
     then added or read as a PDF named <name>.epub.pdf; the library knows it again by its
     PDF's id or by the EPUB's own hash."""
-    import zipfile
     page = build(tmp_path)
     assert ('accept="application/pdf,.pdf,application/epub+zip,.epub,.chessbook,application/zip,.zip"'
             in page)
@@ -544,7 +544,11 @@ def test_the_library_page_is_a_stack_of_coloured_blocks(tmp_path):
     alone, the four colours of the blocks and their greys in the dark scheme,
     the corners cut by a clip-path, and a focus ring drawn outside the cut
     shape (an outline would be cut off with it). The words on every block keep
-    WCAG AA contrast in both schemes: 4.5:1, which the small type needs."""
+    WCAG AA contrast in both schemes: 4.5:1, which the small type needs, and
+    in the dark scheme two neighbouring greys stay apart. A tap in a block's
+    rows of small actions goes through to its button but for their own
+    buttons; with forced colours every block keeps its edge. The browser's
+    Python archive does not carry the serif, which only this page uses."""
     from chessbook import style
     page = build(tmp_path)
     assert style.library_css() in page and page.count("src:url(data:font/woff2;base64,") == 5
@@ -558,15 +562,39 @@ def test_the_library_page_is_a_stack_of_coloured_blocks(tmp_path):
         # dark: greys, each a step above the page
         r, g, b = (int(dark[i:i + 2], 16) for i in (1, 3, 5))
         assert max(r, g, b) - min(r, g, b) <= 4 and _luminance(dark) > _luminance(style.TOKENS["bg"][1]), (k, dark)
+    darks = [dark for light, dark in style.LIBRARY_TOKENS.values()]
+    assert all(_contrast(a, b) >= 1.2 for a, b in zip(darks, darks[1:])), darks
+    # the blue: the picture's hue and saturation, lightened
+    import colorsys
+    rgb = [int(style.LIBRARY_TOKENS["block-4"][0][i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    h, lum, sat = colorsys.rgb_to_hls(*rgb)
+    assert abs(h * 360 - 227) < 3 and abs(sat - 0.40) < 0.03 and lum > 0.49, (h, lum, sat)
     assert ".book:nth-child(4n+2) .face{background:var(--block-2)}" in page
     assert "clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%," in page
     assert ".book:has(.open:focus-visible)::before" in page and "clip-path:polygon(evenodd," in page
-    # a small action's ring round its words, clear of the cut corner; the ring kept with forced colours;
+    # a small action's ring round its words, clear of the cut corner, and a bookmark's round its number;
+    # the ring kept with forced colours, and every block's edge drawn in a hairline then;
     # the hover underline only where a pointer hovers (a tap on a phone would leave it behind)
-    assert ".book .face .tb:focus-visible::after{" in page and "forced-color-adjust:none;--ring:CanvasText" in page
-    hover = page[page.index("@media (hover:hover){"):]
+    assert ".book .acts .tb:focus-visible::after," in page and ".book .bms .tb:focus-visible span{outline:" in page
+    forced = page[page.index("@media (forced-colors:active){"):]
+    forced = forced[:forced.index("\n}\n")]
+    assert "forced-color-adjust:none;--ring:CanvasText" in forced and ".book::before{display:block;--o:0px;--t:1px;z-index:2}" in forced
+    hover = page[page.index("@media (hover:hover){\n"):]
     assert ".book .open:hover .title" in hover[:hover.index("\n}\n")]
+    assert ".book .face .tb:not(.yes):hover{text-decoration:none}" in page
+    assert "@media (hover:hover){.book .face .tb:not(.yes):hover{text-decoration:underline}}" in page
+    # the whole block opens the book: the rows of small actions let a tap through but on their buttons
+    assert ".book .bms,.book .acts{pointer-events:none}" in page
+    assert ".book .bms .tb,.book .acts .tb{pointer-events:auto}" in page
+    # a bookmark's page at least 24 px wide to tap (WCAG 2.5.8), the pages apart enough for it
+    assert ".book .bms .tb{padding:0 2px;margin:0 1px 0 6.5px}" in page and "width:max(calc(100% + 7px),24px)}" in page
     assert "min-height:44px" in page and "env(safe-area-inset-top)" in page
+    # the books follow the heading: the note for an iPhone's Home Screen comes after them
+    assert page.index('<ul id="books">') < page.index('id="drop"') < page.index('<p id="libhint" hidden>')
+    assert '<input id="file" tabindex="-1"' in page
+    names = zipfile.ZipFile(tmp_path / "site" / "app.zip").namelist()
+    assert "chessbook/assets/fonts/dm-sans-latin-opsz-normal.woff2" in names
+    assert not [n for n in names if "erif" in n], names
 
 
 KIND_JS = r"""
@@ -575,13 +603,14 @@ const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: 
 const META = "chessbook-library:";
 __FUNCS__
 store[META + "b2"] = JSON.stringify({ position: { data: { chapter: "ch03.html", page: 57 }, updated: 2000 } });
+const now = Date.now(), reading = { version: "v" };
 const books = [
-  { id: "b1", fileName: "primer.pdf", scanned: true, position: null },
-  { id: "b2", fileName: "supergm.pdf", scanned: false, position: { page: 12, updated: 1000 } },
-  { id: "b3", fileName: "kasparov.epub.pdf", scanned: false, position: { page: 31, updated: 1000 } },
-  { id: "b4", fileName: "old.pdf", position: null },
+  { id: "b1", fileName: "primer.pdf", scanned: true, position: null, pages: 402, added: now, reading },
+  { id: "b2", fileName: "supergm.pdf", scanned: false, position: { page: 12, updated: 1000 }, pages: 700, opened: now, reading },
+  { id: "b3", fileName: "kasparov.epub.pdf", scanned: false, position: { page: 31, updated: 1000 }, opened: now, reading },
+  { id: "b4", fileName: "old.pdf", position: null, added: now, reading: null },
 ];
-console.log(JSON.stringify(books.map((b) => [kindOf(b), placeWords(b)])));
+console.log(JSON.stringify(books.map((b) => [kindOf(b), placeWords(b), describe(b)])));
 """
 
 
@@ -590,7 +619,9 @@ def test_the_block_says_what_kind_of_book_and_where_the_reader_is(tmp_path):
     set in type, "EPUB" for an EPUB and the format alone ("PDF") for a book
     kept before its reading said; in its corner, the page the reader is at (the
     newer of this browser's place and the store's), or Start for a book with no
-    place yet."""
+    place yet. The block's button is named by its words as shown, in their
+    order, the corner's first in its detail (WCAG 2.5.3, the label in the
+    name)."""
     import json
     import shutil
     node = shutil.which("node") or "/opt/node22/bin/node"
@@ -598,15 +629,19 @@ def test_the_block_says_what_kind_of_book_and_where_the_reader_is(tmp_path):
         pytest.skip("node is missing")
     build(tmp_path)
     lib = (tmp_path / "site" / "library.js").read_text(encoding="utf-8")
-    funcs = "\n".join(_js_function(lib, n) for n in ("meta", "placeOf", "kindOf", "placeWords"))
+    funcs = "\n".join(_js_function(lib, n) for n in ("meta", "placeOf", "kindOf", "placeWords", "day", "describe"))
     js = tmp_path / "kind.js"
     js.write_text(KIND_JS.replace("__FUNCS__", funcs), encoding="utf-8")
     out = json.loads(subprocess.run([node, str(js)], capture_output=True, text=True, check=True).stdout)
-    assert out == [["Scanned", "Start"], ["Digital", "p. 57"], ["EPUB", "p. 31"], ["PDF", "Start"]]
+    assert out == [["Scanned", "Start", "Start, 402 pages, added today"],
+                   ["Digital", "p. 57", "p. 57 of 700, opened today"],
+                   ["EPUB", "p. 31", "p. 31, opened today"],
+                   ["PDF", "Start", "Start, added today. Not read yet"]]
     # the block: one button over the whole of it, and the other buttons beside it, not in it
     render = lib[lib.index("  function render() {"):lib.index("  // One quiet line under the books")]
     assert 'open.className = "open"' in render and "face.appendChild(open)" in render
     assert "face.appendChild(acts)" in render and "open.append(place)" in render
+    assert 'open.setAttribute("aria-label", titleOf(b) + ". " + kind + ". " + describe(b) + "." +' in render
     assert "cover" not in render
     # the reading's word on the scan goes to the store with the title and the pages
     assert 'if (typeof m.scanned === "boolean" && m.scanned !== b.scanned) {' in lib

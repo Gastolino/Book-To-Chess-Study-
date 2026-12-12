@@ -131,8 +131,9 @@ iframe.view{flex:1;border:0;width:100%}
 body.library #start{max-width:1040px}
 #books{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 /* a block: the colour of its turn (orange, sage, stone, blue; four greys in the dark scheme) and
-   its corners cut at the top right and the bottom left (--cut) */
-.book,#drop{--cut:26px;position:relative}
+   its corners cut at the top right and the bottom left (--cut): 8.5% of a book's block wide, as in
+   the picture, which is 30 px on a phone 390 px wide (the window less the page's 16 px margins) */
+.book,#drop{--cut:clamp(24px,calc((100vw - 32px) * .085),40px);position:relative}
 .book{display:flex}
 .book .face{flex:1;min-width:0;position:relative;display:flex;flex-direction:column;min-height:172px;
   padding:18px 20px 8px;
@@ -166,19 +167,36 @@ body.library #start{max-width:1040px}
 }
 @media (prefers-reduced-motion:reduce){.book .place svg{transition:none}}
 /* the bookmarks, the small actions and a question about the book (Remove), in small type in the
-   block's lower left, each button a finger's height, clear of the corner */
+   block's lower left, each button a finger's height, clear of the corner. A tap in the rows of the
+   bookmarks and the actions beside their buttons goes through to the block's button: the whole
+   block opens the book. (A tap on the question does not.) */
 .book .bms,.book .acts,.book .confirm{position:relative;z-index:1}
+.book .bms,.book .acts{pointer-events:none}
+.book .bms .tb,.book .acts .tb{pointer-events:auto}
 .book .face .tb{color:inherit;font-size:13px}
+/* (the underline under a pointer that hovers only: on a phone the tap would leave it behind) */
 .book .face .tb:hover{color:inherit}
+.book .face .tb:not(.yes):hover{text-decoration:none}
+@media (hover:hover){.book .face .tb:not(.yes):hover{text-decoration:underline}}
 .book .open:focus-visible{outline:none}
 /* keyboard focus on a small action: a ring round its words, not round the finger's height it takes
-   (that would be a heavy box, and the block's cut corner would clip it) */
+   (that would be a heavy box, and the block's cut corner would clip it); on a bookmark's page, a
+   ring round the number, clear of the words beside it */
 .book .face .tb{position:relative}
 .book .face .tb:focus-visible{outline:none}
-.book .face .tb:focus-visible::after{content:"";position:absolute;inset:9px -5px;border:2px solid currentColor;
-  pointer-events:none}
-.book .bms{display:block;margin-bottom:4px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
-.book .bms .tb{padding:13px 2px;margin:-13px -2px}
+.book .acts .tb:focus-visible::after,.book .confirm .tb:focus-visible::after{content:"";position:absolute;
+  inset:9px -5px;border:2px solid currentColor;pointer-events:none}
+.book .bms .tb:focus-visible span{outline:2px solid currentColor;outline-offset:0}
+/* a bookmark's page: 3 px of room to either side of the number, which its ring takes, clear of the
+   comma after it; and a finger's room to tap (::before), 44 px high, its room above and below the
+   line taken from the gap to the line before (the block's button) and the gap to the actions after,
+   and as wide as the number with 3.5 px to either side, at least 24 px (WCAG 2.5.8), reaching left
+   into the room before the number: 6.5 px of it after a comma leave a page of one digit 24 px
+   between its neighbours, so that it overlaps no other small button */
+.book .bms{display:block;margin:0 0 10px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
+.book .bms .tb{padding:0 2px;margin:0 1px 0 6.5px}
+.book .bms .tb::before{content:"";position:absolute;top:-16px;bottom:-10px;right:-3.5px;
+  width:max(calc(100% + 7px),24px)}
 .book .acts{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;min-height:44px;margin-right:104px}
 .book .acts .tb,.book .confirm .tb{min-height:44px;padding:0 2px;margin:0 -2px}
 .book .confirm{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px;margin-top:6px;font-size:13px}
@@ -204,6 +222,9 @@ body.library #start{max-width:1040px}
    the text's colour */
 @media (forced-colors:active){
   .book::before,#drop::before,#drop::after{forced-color-adjust:none;--ring:CanvasText}
+  /* (over the block's face, which the browser fills with the page's colour) */
+  .book::before{display:block;--o:0px;--t:1px;z-index:2}
+  .book:has(.open:focus-visible)::before{--o:5px;--t:2px}
 }
 /* the place to add a book (or, before the library shows, to choose one) */
 #drop{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:12px;align-content:start;
@@ -214,15 +235,16 @@ body.library #start{max-width:1040px}
 #drop .big{font-family:var(--serif);font-size:25px;line-height:1.2;letter-spacing:-0.01em;color:var(--fg)}
 #drop .small{grid-column:2;font-size:13px;color:var(--muted);margin-top:6px;max-width:46em}
 #libempty{color:var(--muted);padding:4px 0 8px}
-#libhint{font-size:13px;color:var(--muted);margin:0 0 12px}
+#start #libhint{font-size:13px;color:var(--muted);margin:12px 0 0}
 #libhint button{display:block;min-height:44px;font-size:13px;color:var(--fg);padding:0}
 #start #libspace{font-size:13px;color:var(--muted);margin:20px 0 0;font-variant-numeric:tabular-nums}
-body.resuming #libspace{display:none}
+body.resuming #libspace,body.resuming #libhint{display:none}
 @media (min-width:720px){
   #start{padding:16px 32px 48px}
   #start h1{font-size:64px;margin:44px 0 36px}
   #books{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  .book,#drop{--cut:32px}
+  /* (two columns, 16 px apart, in a page up to 1040 px wide with 32 px margins: 41 px at 1280) */
+  .book,#drop{--cut:clamp(28px,calc((min(100vw,1040px) - 80px) * .0425),44px)}
   .book .face{min-height:212px;padding:24px 26px 8px}
   .book .title{font-size:28px}
   #drop{margin-top:16px;padding:24px 26px 20px}
@@ -245,7 +267,6 @@ live board that follows the moves and variations.</p>
 <p>Your book stays on this device. The page reads it here and sends it nowhere.</p>
 </div>
 <section id="lib" hidden aria-label="Your library">
-<p id="libhint" hidden><span></span><button class="tb" type="button">Hide this note</button></p>
 <ul id="books"></ul>
 <p id="libempty" hidden>Your library holds no books yet. Add a chess book below: the program
 reads it once, and every device you sign in on opens it at once.</p>
@@ -255,7 +276,8 @@ reads it once, and every device you sign in on opens it at once.</p>
 <div class="big">Drop a chess book here</div>
 <div class="small">or click to choose a PDF or EPUB file</div></div>
 <p id="libspace" hidden></p>
-<input id="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub,.chessbook,application/zip,.zip">
+<p id="libhint" hidden><span></span><button class="tb" type="button">Hide this note</button></p>
+<input id="file" tabindex="-1" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub,.chessbook,application/zip,.zip">
 <p id="resume" hidden><span></span><button type="button">Library</button></p>
 <div id="loader" class="on">__BOOK__<div id="bar" class="on" role="progressbar" aria-label="Progress"><i></i><b></b></div></div>
 <div id="status">Preparing the reader. The first visit downloads about 40 MB; later visits
@@ -1147,11 +1169,16 @@ ICONS = ("icon-32.png", "icon-180.png", "icon-192.png", "icon-512.png", "icon-ma
          "favicon.svg")
 
 
+# Files of chessbook/ that the browser's Python never reads: the start page's serif (and its
+# licence), which this script embeds in the page itself (style.library_css()).
+NOT_IN_APP_ZIP = ("source-serif-4-", "LICENSE-SourceSerif4")
+
+
 def app_zip(dest):
-    """The project's Python code (and fonts) as one archive for the browser."""
+    """The project's Python code (and the reader's fonts) as one archive for the browser."""
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted((ROOT / "chessbook").rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts:
+            if path.is_file() and "__pycache__" not in path.parts and not path.name.startswith(NOT_IN_APP_ZIP):
                 z.write(path, path.relative_to(ROOT).as_posix())
         z.write(ROOT / "stage1_inspect.py", "stage1_inspect.py")
         z.write(ROOT / "web" / "driver.py", "web/driver.py")

@@ -66,6 +66,8 @@ const IPAD = Object.assign({}, devices["iPad Pro 11 landscape"]);
 delete PHONE.defaultBrowserType;
 delete IPAD.defaultBrowserType;
 const DESK = { viewport: { width: 1280, height: 900 } };
+// while the test has cut the network off (the library's question to the server cannot go out then)
+let offline = false;
 
 // A browser on a profile directory (kept between launches) or a fresh one.
 async function device(name, opts, profile) {
@@ -87,8 +89,10 @@ async function device(name, opts, profile) {
   const page = ctx.pages()[0] || await ctx.newPage();
   page.on("console", (m) => {
     // (the manifest is fetched while the page goes to the library again: a fetch cut short reads
-    // as an empty manifest; tests/test_device_library.py checks the manifest itself)
+    // as an empty manifest; tests/test_device_library.py checks the manifest itself. Offline, the
+    // library's question to the server, api/books, fails as a 404 does on a static site.)
     if (m.type() === "error" && !/Failed to load resource: the server responded with a status of 404/.test(m.text()) &&
+        !(offline && /^Failed to load resource: net::ERR_(FAILED|INTERNET_DISCONNECTED)$/.test(m.text())) &&
         !/^Manifest: Line: 1, column: 1, Syntax error\.$/.test(m.text()) && !/icon from the Manifest/.test(m.text()))
       out.errors.push("[" + name + "] " + m.text());
   });
@@ -214,12 +218,14 @@ async function addBook(d, file) {
   return { id, rec, contents, read, saved, took };
 }
 
-// Open a book of the library from its stored reading; returns the seconds
-// until the contents page and until the chapter at the stored place.
-async function openStored(d, id, place) {
+// Open a book of the library from its stored reading (with a click on its
+// block, or at the point given); returns the seconds until the contents page
+// and until the chapter at the stored place.
+async function openStored(d, id, place, point) {
   await d.instrument();
   const t = now();
-  await d.page.click("#books li.book[data-id='" + id + "'] .open");
+  if (point) await d.page.mouse.click(point.x, point.y);
+  else await d.page.click("#books li.book[data-id='" + id + "'] .open");
   await d.page.waitForFunction(() => document.body.dataset.book === "opened",
                                null, { timeout: 600000 });
   const contents = now() - t;
@@ -442,8 +448,29 @@ async function run() {
     const space = await a.page.evaluate(() => document.getElementById("libspace").hidden ? null : document.getElementById("libspace").textContent);
     check("the library says how much room it takes", space && /^The library takes [\d.]+ MB on this device\.$/.test(space), space);
     note("space line: " + space);
+    // the whole block opens the book: a tap in the empty part of the actions' row (between the last
+    // small action and the corner) or on the words of the bookmarks' line reaches the block's button
+    const through = await a.page.evaluate(() => Array.from(document.querySelectorAll("#books li.book"), (li) => {
+      const open = li.querySelector(".open"), last = li.querySelector(".acts").lastElementChild.getBoundingClientRect();
+      const corner = li.querySelector(".place").getBoundingClientRect();
+      const strip = { x: Math.round((last.right + corner.left) / 2), y: Math.round(last.top + last.height / 2) };
+      const at = (p) => { const el = document.elementFromPoint(p.x, p.y); return el ? (el.closest(".open") === open ? "open" : el.className || el.tagName) : null; };
+      const bms = li.querySelector(".bms");
+      let words = null;
+      if (bms) {
+        const r = document.createRange();
+        r.setStart(bms.firstChild, 0);
+        r.setEnd(bms.firstChild, 4);
+        const w = r.getBoundingClientRect();
+        words = { x: Math.round(w.left + w.width / 2), y: Math.round(w.top + w.height / 2) };
+      }
+      return { id: li.dataset.id, strip, wide: corner.left - last.right, hit: at(strip), words: words && at(words) };
+    }));
+    check("a tap in the empty part of a block's actions' row, or on its bookmarks' words, opens the book",
+          through.every((x) => x.wide > 20 && x.hit === "open" && (x.words === null || x.words === "open")) &&
+          through.some((x) => x.words === "open"), through);
     await whenReady(a);
-    const re = await openStored(a, one.id, placed);
+    const re = await openStored(a, one.id, placed, through.find((x) => x.id === one.id).strip);
     timing("opening " + path.basename(book1) + " from the library: until the contents (s)", re.contents);
     timing("opening " + path.basename(book1) + " from the library: until the chapter at the place (s)", re.chapter);
     note("the driver opened the stored reading in " + (await a.page.evaluate(() => LIB.last && LIB.last.seconds)) + " s; " +
@@ -508,6 +535,12 @@ async function run() {
     }, one.id);
     check("the library on the other device lists the bookmark under the book",
       bmLine === "Bookmark on page " + mark.page, bmLine);
+    // its page a finger's room to tap (the button's ::before): 44 px high and at least 24 px wide
+    const bmTap = await b.page.evaluate((id) => {
+      const cs = getComputedStyle(document.querySelector("#books li.book[data-id='" + id + "'] .bms .tb"), "::before");
+      return { w: parseFloat(cs.width), h: parseFloat(cs.height) };
+    }, one.id);
+    check("a bookmark's page in the library is a finger's room to tap", bmTap.w >= 24 && bmTap.h >= 44, bmTap);
     await b.instrument();
     await b.page.click("#books li.book[data-id='" + one.id + "'] .bms .tb");
     const atMark = await b.waitFrame((p) => window.READER && window.READER.chapter.file === p.chapter &&
@@ -627,6 +660,7 @@ async function run() {
       check("a stored book draws no thumbnails again", !got.includes("thumbs"), got);
       check("and is not saved again", !(await c.page.evaluate(() => window.__sent)).includes("save"));
       // offline: the app and the book open from the device (sw.js and the library)
+      offline = true;
       await c.ctx.setOffline(true);
       await openLibrary(c);
       await whenReady(c);
@@ -636,6 +670,7 @@ async function run() {
         document.getElementById("pageimg").naturalWidth > 0 && window.readerState.page, null, 300000);
       check("offline, the app opens and the book shows its page", offPage > 0, offPage);
       await c.ctx.setOffline(false);
+      offline = false;
       await c.close();
     }
 
@@ -679,7 +714,9 @@ async function run() {
           await addFile(s, f);
           await s.page.waitForFunction(() => document.body.dataset.book === "opened",
                                        null, { timeout: 600000 });
-          await s.page.click("#another");
+          // (the button's own click: on a phone the top bar slides away as the book scrolls to its
+          // place, perhaps between a tap's aim and the tap)
+          await s.page.dispatchEvent("#another", "click");
           await s.page.waitForFunction(() => document.body && document.body.classList.contains("library"));
         }
         await s.page.waitForFunction(() => document.querySelectorAll("#books li.book").length === 2 &&
