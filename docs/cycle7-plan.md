@@ -925,3 +925,156 @@ score back (at least 389 in Alekhine, Tangborn, Grand Prix and
 Brunthaler, unmeasured in KIA, the Primer and Planning), and S3 gives
 about 980. Planning stays the book furthest from 85%, and needs the
 pictures (cause 3) and most of its other causes in the cycles after.
+
+## Critic's notes
+
+A completeness check of this plan against the cached reading of
+fe861637a9ec: `why.py` on all seven books with every label listed (the
+tool prints only the top 14), each unread move traced to its first bad move
+or run, `audit/c6-path-check` (be5e113) scored on the same readings, and the
+lane table checked against `chessbook/`. Pages looked at: Primer p150 and
+p306, Alekhine p13, KIA p274 and p347, Grand Prix p172 (the listing). The
+scripts are under `/tmp/survey-critic/` on the audit machine.
+
+### 1. S1 moves the target, by more than the plan says
+
+- Scored by `audit/c6-path-check` (be5e113), the same readings give all
+  books 81.5% (52,079 of 63,899; 74 wrong, 1,114 misplaced), 730 read
+  fewer: Grand Prix 88.9% (8,667, -79), Planning 48.0% (2,607, -101),
+  Alekhine 92.4% (14,076, -202), KIA 71.1% (6,979, -165), Primer 79.3%
+  (9,908, -59), Brunthaler 77.8% (2,139, -8), Tangborn 91.3% (7,551, -116).
+  KIA, the Primer and Planning, "unmeasured" in the aims, are measured
+  here. Tangborn and Grand Prix fall below the careful counts of the first
+  table (92.3%, 89.1%).
+- On that measure 85% needs 2,236 more read moves, not 1,506.
+- S1 says "a failed or ambiguous move breaks its line"; the branch it names
+  replays through a failed move and takes the moves after it only where the
+  print shows another move. The two differ by much. Moves counted read
+  today with a failed move on their path: Alekhine 210, Tangborn 267, Grand
+  Prix 142, Brunthaler 42, KIA 342, Primer 280, Planning 258 (1,541); with
+  only an ambiguous move on their path, 248 more (KIA 139, Primer 44,
+  Planning 37, Tangborn 15, Grand Prix 7, Alekhine 6). Taken literally, S1
+  removes up to 1,789 read moves and 85% needs up to 3,295 more. The careful
+  counts of the first table mix the two: Alekhine's 92.3% takes away all
+  210, Tangborn's and Brunthaler's only the moves seen wrong on the page,
+  and KIA's, the Primer's and Planning's none.
+- The branch's 202 for Alekhine are not the plan's 210. Its `why.py` gives
+  55 "after a doubtful move whose print shows another move", 142 hung from a
+  wrong parent (78 inside brackets that close before them, 64 from a move
+  the print does not put before them) and 5 captures the print does not
+  show. So the branch also takes score fault 5 (green moves in a wrong
+  position), which no S family names.
+- Before lane S starts: choose break or replay, write it into S1, add fault 5
+  to a family, and restate the first table, the aims and "needs 1,506" on
+  the chosen measure.
+
+### 2. Code that no lane owns
+
+The lanes split `assemble.py` by function, but the functions where the
+rules of several causes would go are in neither list:
+
+| function | what it does | causes whose rule needs it |
+|---|---|---|
+| on_main | a main-font run: goes on past a held diagram, renumbers a misnumbered run (misnumbered, `_renumbered`), resumes a suspended line | 4, 13, 14 (the misprinted numbers), 18 |
+| do_note, attach_note | place a note run, or say why it has no place | 2 |
+| extend | appends a run to the main line, with the reply printed without its number between the run's moves | 10 |
+| bare_tail, bare_parent | the numberless move that ends a variation; the bracket depth at it | 10, and 2's bracket rule |
+| suspend, resumable | a heading interrupts the line; a run continues an earlier line | 4, 13 |
+| chapter_steps | the chapter's loop (9 of its lines handle headings) | 13 |
+| word_classes | main line or notes for each word, by its font | 18 |
+| add_decoded | the nodes of a decoded move | 2 ("never take a twin to fit a parent") |
+
+Both P and B will need on_main and chapter_steps. Files no lane owns, all
+in the code digest: `pdftext.py` (word gaps, font roles, pictures: cause 5's
+wide spaces in Brunthaler, 18, and 3's bitmaps; `audit/c6-planning-letters`,
+which S3 follows for ClearScan, edits its `square_glyphs` and adds
+`letterglyphs.py`), `selection.py` (the default selection, which leaves out
+the picture kinds in `EXCLUDED_KINDS`, "partial" among them: cause 11's
+partial boards, 107 Primer moves, and cause 9's boards the selection leaves
+out, 26 Planning runs), `figurines.py`, `textdiagram.py`.
+
+Causes across two lanes with no split stated:
+
+- 18 is B's, but "Tangborn's part needs the gap path of place" (fill_gap is
+  P's).
+- 4 is B's, but its rule "a one-ply gap before a diagram that reads is filled
+  as a doubtful move" is fill_gap, P's.
+- 10 and 17 are P's, but "give the word a box" is the tokenizer, in D's file.
+  Cycle 6 shows the pattern: `audit/c6-place-salvage` edits movetext's
+  `_pieces`, `_glue_cut` and `_decode`, and `audit/c6-threats-rest` edits
+  `_decode` and `_BANG_RE`.
+- 12 (D) and S3 apply one witness to the same amber moves. A guess D turns
+  green whose print S3's table refuses becomes "green wrong" and raises the
+  silent errors, so cause 12 should use S3's table, not a copy of it.
+
+### 3. Counts that do not add up
+
+- Cause 4, Planning: the count is 527, but its six parts (217, 127, 105, 69,
+  67, 7) sum to 592. The verifier's script
+  (`/tmp/survey-planning/sceptic/lnr.py`), run again, prints these six and
+  180 more after a picture, so 592 is the recount without pictures and 527
+  the survey's older figure.
+- Causes 4 and 7 in Planning: on the four pages cause 7 names, the recount
+  behind cause 4 holds 56 moves (p241 23, p198 17, p36 9, p22 7). If they
+  are the moves cause 7 means, Planning's 78-80% counts them twice (+250,
+  +80).
+- `why.py`'s label "the program could not read its move" (on the two pages
+  looked at: no reading of the run's first move is legal where its number
+  puts it): Primer 242 moves in
+  101 runs, Brunthaler 153 in 66, Planning 252 in 94, KIA 409 in 140, Grand
+  Prix 32, Alekhine 6. The plan places Planning's (177 of 252 behind a wrong
+  position) and leaves KIA's out with no lane; the Primer's 242 are in no
+  cause. The label reads like a decode fault, but on the page it need not
+  be one. Primer p150 (16 moves) prints "If the white king moves along the
+  g- and h-files ... For example: 2.Kg4 Ke4 3.Kh4 Kd4 4.Kh5 Kd5 ..." after
+  Diagram 253, skipping White's first move and Black's reply; the same
+  glyph "'tt>" reads K on that page (L225's 2.Kf4). Played out with
+  python-chess, the run reads after 1.Kg3 or 1.a5, each with 1...Kd5 or
+  1...Kd4: Black's replies transpose, White's two moves do not, so cause 3's
+  gap search as written leaves it, and only the prose picks 1.Kg3. It is a
+  plan with moves skipped, out of reach, not a misread glyph. On p306 the
+  run "39.Kb5 Kd7 40.c4
+  Kc8 41.Kc6 Kd8 42.c5 dxc5 43.Kxc5 Kd7" is violet while "i>d3" on the same
+  page reads 30.Kd3: the glyph is read, the place is not. The Primer's 242
+  need sorting into the causes before its aim of 85.6% is relied on, and
+  KIA's 409 (+125) need a lane.
+
+### 4. Out of reach that a page contradicts
+
+- The Primer's count keeps in reach the prose moves that are legal one-move
+  variations from the position (about 3 in 10). Alekhine's 340, Tangborn's 55
+  and Grand Prix's 58 prose moves are counted out of reach whole. A rough
+  test, each word parsed at the last move placed before it on its page: of
+  Alekhine's 330 unplaced words with no move number, 105 are legal for the
+  side to move there, 124 only for the other side, 80 for neither, and 21
+  have no placed move before them on the page; Tangborn 14 of 48 legal for
+  the side to move, Grand Prix 17 of 47. The test is crude: the last move
+  placed on the page is not always the position the prose means.
+- On the page, Alekhine p13: after 5.Nxe5 the ANSWER prints "1. Black may
+  play ...g6, ...Bg7 and then later undermine the e5-knight with ...c5. 2.
+  Black may play ...Nd7, intending ...Nxe5". ...g6 and ...Nd7 are legal
+  one-move variations after 5.Nxe5, in reach by the Primer's rule; ...Bg7 and
+  ...c5 skip White's moves, ...Nxe5 is a threat. That is one page, 2 of its 4
+  numberless words, so how far Alekhine's 340 is too high is not measured;
+  its ceiling (97.1%) is low by the same amount. One rule for all books.
+- KIA's prose could not be tested this way (its junk does not parse); its
+  240 prose moves are unchecked here.
+
+### 5. Labels in no cause
+
+Counted by `why.py`, named by no cause:
+
+- KIA: "the unnumbered diagram ... shows the position after ..., and the text
+  lacks the moves between", 89 moves. Cause 15 names p156's 53; the other 36
+  (p274 13, p37 6, p38 6, p200 5, p66 2, p248 2, p213 1, p238 1) are in no
+  cause. On p274 the game's own bold moves "10 e4 b5 11 Qe1 Ne8 12 h3" are
+  violet, their run tied to the board on p272 "after 9.a3". A guess, not
+  checked on p272: cause 9's KIA kind, a board taken one ply off.
+- Brunthaler p118: 6 moves from a diagram the selection leaves out. Primer
+  p199: 6 moves after a diagram whose move the text lacks.
+- Threats: the out-of-reach table counts more threats than `why.py`'s threat
+  label in Tangborn (79 against 48), Grand Prix (55 against 34) and
+  Brunthaler (25 against 13), and in Alekhine 94 out of reach plus 31
+  placeable under cause 17, against 103. The rest carry other reasons, so
+  cause 17's rule, which works through is_threat, does not reach them as it
+  stands.
