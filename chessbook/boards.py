@@ -1258,11 +1258,14 @@ def read_book_boards(pdf, diagrams, known=None, ids=None, progress=None, cells=N
         if g["kind"] == "follow":
             names[k], margins[k] = names[g["follow"]], margins[g["follow"]]
     # boards shown from Black's side without printed coordinates: the pieces
-    # stand far more plausibly the other way round
+    # stand far more plausibly the other way round (by the squares of the
+    # games, which tell nothing of a book of endgames: its rook endings, a
+    # rook before its pawn on the seventh rank and the other on the first,
+    # stand more plausibly the other way round, printed from White's side)
     _, _, prior = references()
     changed = False
     for bi, r in enumerate(boards):
-        if r["coords"] is not None:
+        if r["coords"] is not None or namer.endgames:
             continue
         ll = [0.0, 0.0]
         for sq in r["cells"]:
