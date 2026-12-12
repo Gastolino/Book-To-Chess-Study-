@@ -124,6 +124,7 @@ def test_device_library_end_to_end(tmp_path):
     assert lines, proc.stdout[-3000:] + proc.stderr[-3000:]
     res = json.loads(lines[-1])
     failed = [c for c in res["checks"] if not c["ok"]]
+    print(f"{len(res['checks']) - len(failed)} of {len(res['checks'])} checks passed; kinds {res.get('kinds')}")
     assert res["ok"], (res.get("failure"), failed, res["errors"])
     assert res["errors"] == []
     names = {c["name"] for c in res["checks"]}
@@ -154,7 +155,9 @@ def test_device_library_end_to_end(tmp_path):
             "the reading's word on whether the book was scanned is kept in its record",
             "each block names its book and says under its title whether it was scanned",
             "the library lists the book with its place, in the block's corner with the arrow",
-            "the blocks' corners are cut, and the title stands at the top"} <= names
+            "the blocks' corners are cut, and the title stands at the top",
+            "a tap in the empty part of a block's actions' row, or on its bookmarks' words, opens the book",
+            "a bookmark's page in the library is a finger's room to tap"} <= names
     if generated:
         # the book with OCR's text (its producer an OCR program) is a scan; the other is set in type
         assert res["kinds"] == ["Scanned", "Digital"], res["kinds"]

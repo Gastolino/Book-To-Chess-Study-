@@ -73,13 +73,14 @@ def font_face_css():
 
 # The library page's own colours (DESIGN.md, "The library page"): each book is a block in one of
 # four colours in turn, after the picture the owner chose (terracotta orange, sage green, warm stone
-# and a mid blue, the blue lightened so that the near-black text on it keeps 4.5:1), and in the dark
-# scheme four greys in the same order, under light text. token: (light, dark)
+# and a mid blue, the blue lightened in the picture's hue and saturation so that the near-black text
+# on it keeps 4.5:1), and in the dark scheme four greys in the same order, under light text, far
+# enough apart to tell two neighbours apart. token: (light, dark)
 LIBRARY_TOKENS = {
-    "block-1": ("#df6c40", "#4d4d4b"),
-    "block-2": ("#8a8c74", "#424240"),
-    "block-3": ("#c6baae", "#5a5a57"),
-    "block-4": ("#6d84d5", "#383836"),
+    "block-1": ("#df6c40", "#515150"),
+    "block-2": ("#8a8c74", "#434342"),
+    "block-3": ("#c6baae", "#636360"),
+    "block-4": ("#7788c5", "#353534"),
 }
 SERIF = '"Source Serif 4",Georgia,"Times New Roman",serif'
 
