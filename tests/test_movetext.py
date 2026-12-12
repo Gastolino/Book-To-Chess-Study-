@@ -392,6 +392,27 @@ def test_nested_parentheses():
                    (12, True, 0)]
 
 
+def test_a_bracket_closed_before_a_colon_or_a_full_stop_closes():
+    """A bracket that closes on a move or a word with a colon or a full stop
+    after it ("(instead of 39 ... Kh8?): 40 Bh5!", "(San Sebastian 1911): 1
+    e4", "16 Qc2 Kh8)."): the bracket closes there, and the moves after it
+    are a run of the depth outside it."""
+    text = ("39 ... b4! (instead of 39 ... Kh8?): 40 Bh5! a5 (or 40 ... Kh8 41 Bg4!) 41 Bg6 a4 "
+            "and Teichmann (San Sebastian 1911): 1 e4 e5 (1 ... d5 2 exd5 Qxd5). 2 Nf3")
+    got = [(s.first_number, s.black_first, s.depth, [t.raw for t in s.moves])
+           for s in find_sequences(text, dotless=True)]
+    assert got == [
+        (39, True, 0, ["b4!"]),
+        (39, True, 1, ["Kh8?"]),
+        (40, False, 0, ["Bh5!", "a5"]),
+        (40, True, 1, ["Kh8", "Bg4!"]),
+        (41, False, 0, ["Bg6", "a4"]),
+        (1, False, 0, ["e4", "e5"]),
+        (1, True, 1, ["d5", "exd5", "Qxd5"]),
+        (2, False, 0, ["Nf3"]),
+    ]
+
+
 def test_a_long_square_bracket_stays_open_and_a_colon_joins_moves():
     """A note in square brackets runs on for a page (alekhine p27: "[ Topalov
     may have been better off entering the firestorm with 13.dxc5!? : Nxc3!

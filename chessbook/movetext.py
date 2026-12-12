@@ -1433,7 +1433,10 @@ def _pieces(text: str) -> list[tuple[int, int]]:
                 e = s + mm.start()
             elif ch == ")" and "=" in w[:-1] and _open_parens(text, s) <= 0:
                 break           # "d8=lt)": the bracket is part of a promotion glyph
-            elif ch in ")]}" or (ch in ",;" and e - s >= 2):
+            elif ch in ")]}" or (ch in ",;" and e - s >= 2) or (
+                    ch in ".:" and e - s >= 2 and w[-2] in ")]}"):
+                # (a colon or a full stop after a closing bracket is the
+                # sentence's, so that the bracket closes: "Kh8?): 40 Bh5")
                 trail.append((e - 1, e))
                 e -= 1
             elif (ch == "." and e - s >= 2 and w[-2] in "12345678#+!?t"
