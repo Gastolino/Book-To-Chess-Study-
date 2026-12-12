@@ -1214,3 +1214,32 @@ def test_moves_after_a_move_read_as_another_piece_are_no_certain_moves(tmp_path,
     assert [n["status"] for n in after] == ["guessed", "guessed"]
     game = _line_with(book, "Bg5")
     assert _sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]
+
+
+@pytest.mark.parametrize("lead,main", [
+    ("is the decisive mistake.", True),
+    ("a pawn to take; for instance,", False),
+])
+def test_the_game_goes_on_after_a_sentence_set_in_the_move_font(tmp_path, lead, main):
+    """A text layer that sets the end of a note in the move font ("is the
+    decisive mistake. 23...Qb8 24.Bxe6", Tangborn p77) puts prose before the
+    game's next moves on their line. The sentence ended before them, their
+    number is the game's next move and they read there as printed: they go
+    on with the game, after the note's variations of that move ("If 7.Rc1
+    (or 7.Qc2)"), not beside them as one more variation. Moves named inside
+    a sentence ("for instance, 7.Bd3") stay a variation."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.line("1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.cxd5 exd5 5.Bg5 Be7 6.e3 O-O", bold=True)
+    b.line("6...O-O is natural. If 7.Rc1 (or 7.Qc2), then 8.Nf3 is fine.")
+    b.line(f"{lead} 7.Bd3 Nbd7 8.Qc2 Re8", bold=True)
+    b.prose(2)
+    book = _build(tmp_path, b)
+    nodes = book["nodes"]
+    game = _line_with(book, "Bg5")
+    re8 = nodes[_var(book, *QGD, "Bd3", "Nbd7", "Qc2", "Re8")]
+    assert re8["status"] == "ok"
+    assert bool(re8["main"]) is main
+    assert (_sans(book, game) == QGD + ["Bd3", "Nbd7", "Qc2", "Re8"]) is main

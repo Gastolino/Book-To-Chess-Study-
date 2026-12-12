@@ -363,6 +363,7 @@ READ_ON_CHECK = 4
 READ_ON_TAIL = 3
 SQUARE_COST = 0.6
 BARE_INSIDE_SPAN = 1500     # characters of comment searched for a reply printed without its number
+GAME_AFTER_PROSE_CHECK = 4  # moves of a run after prose in the move font that must read as printed
 KIN_PLIES = 4               # plies a note run's number may go on from the run before it in its sentence
 KIN_SPAN = 60               # characters of words between the two (see kin_before)
 
@@ -2052,6 +2053,30 @@ class _Builder:
         return any(re.fullmatch(r"(?=[a-z]*[aeiouy])[a-z]{3,}", w) and not _shape(w)
                    for w in re.split(r"[\s,;:.()]+", seg))
 
+    def game_after_prose(self, L, run):
+        """True when a run in the move font that has words of prose in the
+        move font before it on its printed line (main_prose_before) is the
+        game's next move all the same: the sentence of that prose ended before
+        the run ("is the decisive mistake. 23...Qb8 24.Bxe6", a text layer
+        that sets the prose of a note in the move font), the run's number is
+        the next move of the open line, and its first moves read there as
+        printed. Moves named inside a sentence ("pawn to take; for instance,
+        11 Qh4") stay the sentence's."""
+        if (L is None or L.waiting or L.broken or not L.last_fen or run.ply is None
+                or run.ply != L.next_ply or run.tokens[0].kind != "number"):
+            return False
+        i = self.line_index(self.st, run.start)
+        if i < 0:
+            return False
+        seg = self.st.main_text[self.st.lines[i].start:run.start]
+        words = [m for m in re.finditer(r"[^\s,;:.()]+", seg)
+                 if re.fullmatch(r"(?=[a-z]*[aeiouy])[a-z]{3,}", m.group()) and not _shape(m.group())]
+        if not words or not re.search(r"[.!?]", seg[words[-1].end():]):
+            return False
+        decs = self.dec.run(L.last_fen, run.tokens)[:GAME_AFTER_PROSE_CHECK]
+        return bool(decs) and _fit(decs)[0] == 0 and all(
+            d.status == "ok" and not d.cost for d in decs)
+
     def prose_line(self, off):
         """True when the printed line holding off has words of prose in it,
         whatever their font, or continues a sentence from the line before."""
@@ -3377,7 +3402,7 @@ class _Builder:
             run = _renumbered(run, L.next_ply) or self.misnumbered(L, run) or run
         P = run.ply
         first = run.tokens[0]
-        if self.main_prose_before(run.start) or (
+        if (self.main_prose_before(run.start) and not self.game_after_prose(L, run)) or (
                 first.kind == "number" and first.number is None and self.prose_line(run.start)) or (
                 L is not None and P is not None and P < L.next_ply and not L.waiting
                 and P - 1 in L.ply_node and self.prose_line(run.start)):
