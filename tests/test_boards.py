@@ -557,3 +557,22 @@ def test_primer_speed_and_partial_boards(corpus_reading):
     statuses = [r["status"] for r in res.values()]
     assert statuses.count("partial") >= 50
     assert statuses.count("read") >= 500
+
+
+def test_an_endgame_book_is_not_turned_round_by_the_games_squares(tmp_path):
+    """The squares where the games put each piece tell a board printed from
+    Black's side, but an endgame manual's boards are no fair draw from the
+    games: a rook ending with White's rook on a8 before its pawn and Black's
+    rook on a1 (Dvoretsky's Endgame Manual pp. 144, 158, 172, 195, 311, 362
+    print such boards from White's side, with no coordinates) stands far more
+    plausibly the other way round by the games' squares. In a book of
+    endgames, a board without coordinates is read as printed."""
+    lucena = ["R4K2/P6k/5p2/5P2/8/8/8/r7", "5K1k/2R2P2/8/7P/8/8/2p5/r7",
+              "4K3/R3P3/8/7k/8/8/p7/r7", "7R/8/8/PK6/1P6/6k1/7p/r7",
+              "R7/P5k1/8/2K2P2/8/8/8/r7", "4K3/5R2/2r5/8/6p1/8/1k6/8"]
+    fens = endgames(34) + lucena
+    pdf = tmp_path / "endings.pdf"
+    recs = make_pdf(pdf, fens)
+    res = boards.read_book_boards(pdf, recs)
+    got = [res[f"p{k // 4 + 1}-{k % 4 + 1}"]["fen"].split()[0] for k in range(34, 40)]
+    assert got == lucena, got
