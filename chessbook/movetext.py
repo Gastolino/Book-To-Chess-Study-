@@ -914,6 +914,23 @@ _BANG_RE = re.compile(r"[a-h£][1-8sSB][1lI]$")
 _TAIL_SQUARE_RE = re.compile(r"[a-h£][1-8sS]")
 
 
+def _failed_square_read(prs) -> tuple:
+    """The characters that prs, the reading through which a failed token's
+    move is assumed, read as the move's square, (file, rank), from which the
+    book learns how it prints its squares (GlyphModel.learn_run): (None, None)
+    where prs keeps a capture mark for a promotion's piece. Such a reading
+    read no square of the print, whose capture mark and square are the ones
+    left over ("1i'xb7", printed for Qxb7, read with the "i" of the figurine's
+    junk for the rank, no file, and "'xb7" left over; "'ifxdJ", Qxd1, with
+    "fxdJ" left over). The move assumed through it, whatever move the moves
+    after it allow, taught a file letter lost before a rank that the print
+    never lost (planning's assumed 13...Qxd1 taught the d-file, and its next
+    "1i'xb7" read as a queen's move to d7) and a rank read from the junk."""
+    if prs is None or (prs.promo and any(c in "xX×" for c in prs.promo)):
+        return (None, None)
+    return (prs.fch, prs.rch)
+
+
 def _square_unread(m, prs) -> bool:
     """True when the reading prs of move m leaves a square the print shows
     unread: the text after a first- or eighth-rank square, kept for a
@@ -3046,7 +3063,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
     offset, gmap, lag = offset0, {}, 0
 
     def failed(tok, parsed, alts=(), cost=C_FAIL, prs=None):
-        sq = (prs.fch, prs.rch) if prs is not None else (None, None)
+        sq = _failed_square_read(prs)
         return Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, None, None, None,
                        "failed", list(alts), round(cost, 3), None, _annotation(parsed, prs), sq)
 
