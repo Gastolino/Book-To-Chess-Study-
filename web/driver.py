@@ -281,7 +281,9 @@ def step():
     for ev in job.step():
         if ev["type"] == "index":
             ev["html"] = _index_html()
-            ev.update(title=job.plain["title"], pages=job.plain["page_count"], **_chapter_list(job.plain))
+            # (whether the book is a scan goes to the library with its title and pages)
+            ev.update(title=job.plain["title"], pages=job.plain["page_count"],
+                      scanned=job.plain.get("scanned"), **_chapter_list(job.plain))
         elif ev["type"] == "patch":
             STATE["data"][ev["chapter"]] = job.data[ev["chapter"]]
             # the reader holds the new reading; its file is written again when opened
@@ -884,8 +886,11 @@ def restore(path, reading_path, selection_json=None, corrections_json=None):
     reader.build_reader(book, pdf, STATE["out"], chapters=set(), app=True, thumbs=STATE["thumbs"])
     html = (STATE["out"] / "index.html").read_text(encoding="utf-8")
     _lighten(full=True)
+    # (a reading stored before the library knew whether a book is a scan holds no "scanned":
+    # the library shows the book's format until a new reading says)
     return json.dumps([dict({"type": "index", "html": html, "title": book["title"],
-                             "pages": book["page_count"], "restored": True, "outdated": outdated,
+                             "pages": book["page_count"], "scanned": book.get("scanned"),
+                             "restored": True, "outdated": outdated,
                              "seconds": round(time.perf_counter() - t0, 2)}, **_chapter_list(book))])
 
 

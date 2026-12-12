@@ -8,7 +8,7 @@
 //
 //   GET    /api/books                    the library
 //   PUT    /api/books/:id                the PDF (id: its SHA-256 in hex, checked by R2)
-//   PATCH  /api/books/:id                {title, pages, opened}
+//   PATCH  /api/books/:id                {title, pages, opened, scanned}
 //   DELETE /api/books/:id                the book and everything stored for it
 //   GET    /api/books/:id/pdf            the PDF
 //   PUT    /api/books/:id/reading        the finished reading (gzip; X-Reading-Version, X-Reading-Size)
@@ -63,8 +63,12 @@ async function bodyJson(request) {
   return JSON.parse(text);
 }
 
+// A book's row, with what the app learnt of it later (book_info in server/schema.sql).
+const BOOK = "SELECT books.*, book_info.scanned AS scanned FROM books LEFT JOIN book_info " +
+  "ON book_info.owner = books.owner AND book_info.id = books.id";
+
 async function record(env, user, id) {
-  return env.DB.prepare("SELECT * FROM books WHERE owner = ? AND id = ?").bind(user.email, id).first();
+  return env.DB.prepare(BOOK + " WHERE books.owner = ? AND books.id = ?").bind(user.email, id).first();
 }
 
 function publicBook(row) {
@@ -82,6 +86,9 @@ function publicBook(row) {
       updated: row.reading_updated,
     } : null,
     cover: row.cover_updated ? `api/books/${row.id}/cover?v=${row.cover_updated}` : null,
+    // true for a scan (its text OCR's, or pictures of its pages), false for a book set in type,
+    // null until the app has read the book and said
+    scanned: row.scanned === null || row.scanned === undefined ? null : !!row.scanned,
   };
 }
 
@@ -99,7 +106,7 @@ async function serve(env, request, objectKey, type, cache) {
 // them without opening the book).
 async function list(env, user) {
   const { results } = await env.DB.prepare(
-    "SELECT * FROM books WHERE owner = ? ORDER BY COALESCE(opened, added) DESC").bind(user.email).all();
+    BOOK + " WHERE books.owner = ? ORDER BY COALESCE(books.opened, books.added) DESC").bind(user.email).all();
   const marks = await env.DB.prepare(
     "SELECT id, data, updated FROM book_data WHERE owner = ? AND kind = 'bookmarks'").bind(user.email).all();
   const byId = {};
@@ -147,6 +154,12 @@ async function update(env, request, user, id) {
     await env.DB.prepare(`UPDATE books SET ${sets.join(", ")} WHERE owner = ? AND id = ?`)
       .bind(...values, user.email, id).run();
   }
+  if (typeof body.scanned === "boolean") {
+    await env.DB.prepare(
+      "INSERT INTO book_info (owner, id, scanned) VALUES (?, ?, ?) " +
+      "ON CONFLICT (owner, id) DO UPDATE SET scanned = excluded.scanned")
+      .bind(user.email, id, body.scanned ? 1 : 0).run();
+  }
   return json({ book: publicBook(await record(env, user, id)) });
 }
 
@@ -154,6 +167,7 @@ async function remove(env, user, id) {
   await env.BOOKS.delete(["book.pdf", "reading.gz", "cover.jpg"].map((f) => key(user, id, f)));
   await env.DB.batch([
     env.DB.prepare("DELETE FROM book_data WHERE owner = ? AND id = ?").bind(user.email, id),
+    env.DB.prepare("DELETE FROM book_info WHERE owner = ? AND id = ?").bind(user.email, id),
     env.DB.prepare("DELETE FROM books WHERE owner = ? AND id = ?").bind(user.email, id),
   ]);
   return json({ deleted: id });

@@ -37,3 +37,14 @@ CREATE TABLE IF NOT EXISTS book_data (
   updated INTEGER NOT NULL,
   PRIMARY KEY (owner, id, kind)
 );
+
+-- What the app learnt of a book after the table books was made, in a table of its own: this file
+-- runs on every deploy, and SQLite adds a column to a table only by a statement that fails the
+-- second time. scanned: 1 for a scan (its text OCR's, or pictures of its pages), 0 for a book set
+-- in type, NULL until the app has read the book and said.
+CREATE TABLE IF NOT EXISTS book_info (
+  owner TEXT NOT NULL,
+  id TEXT NOT NULL,
+  scanned INTEGER,
+  PRIMARY KEY (owner, id)
+);

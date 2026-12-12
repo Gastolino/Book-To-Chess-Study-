@@ -279,8 +279,9 @@ const LIB = (() => {
           const q = s.books.get(id);
           q.onsuccess = () => {
             if (q.result) { keep(q.result); return; }
-            const rec = { id, fileName, title: null, pages: null, size: buffer.byteLength, added: Date.now(),
-                          opened: null, position: null, reading: null, coverBlob: null, coverUpdated: null };
+            const rec = { id, fileName, title: null, pages: null, scanned: null, size: buffer.byteLength,
+                          added: Date.now(), opened: null, position: null, reading: null, coverBlob: null,
+                          coverUpdated: null };
             s.files.put(new Blob([buffer], { type: "application/pdf" }), id + ":pdf");
             s.books.put(rec);
             keep(rec);
@@ -291,6 +292,7 @@ const LIB = (() => {
         return change(id, (rec) => {
           if (typeof fields.title === "string") rec.title = fields.title.slice(0, 500);
           if (Number.isInteger(fields.pages)) rec.pages = fields.pages;
+          if (typeof fields.scanned === "boolean") rec.scanned = fields.scanned;
           if (Number.isFinite(fields.opened)) rec.opened = Math.max(rec.opened || 0, fields.opened);
         });
       },
@@ -551,7 +553,8 @@ const LIB = (() => {
     const marks = bookmarksOf(b), puzzles = localData(b, "puzzles");
     const info = {
       format: "chessbook", formatVersion: 1, saved: Date.now(), id: b.id, fileName: b.fileName,
-      title: b.title || null, pages: b.pages || null, size: pdf.length, added: b.added, opened: b.opened,
+      title: b.title || null, pages: b.pages || null, scanned: typeof b.scanned === "boolean" ? b.scanned : null,
+      size: pdf.length, added: b.added, opened: b.opened,
       position: position || null,
       reading: reading ? { version: b.reading.version, size: b.reading.size } : null,
       corrections: { data: corr.data, updated: corr.updated },
@@ -630,7 +633,7 @@ const LIB = (() => {
     no.textContent = "Cancel";
     no.addEventListener("click", () => box.remove());
     box.append(q, go, no);
-    li.appendChild(box);
+    ask(li, box);
     say("");
     go.focus();
   }
@@ -705,6 +708,51 @@ const LIB = (() => {
     el.addEventListener("click", fn);
     return el;
   }
+  // What kind of book it is, in the line under its title: an EPUB (which the program lays out
+  // into pages), a scan (its text is OCR's, or its pages are pictures), a book set in type into
+  // the PDF ("Digital"), or a PDF whose reading has not said yet (a book kept before the library
+  // knew: its next reading says).
+  function kindOf(b) {
+    if (/\.epub\.pdf$/i.test(b.fileName)) return "EPUB";
+    if (b.scanned === true) return "Scanned";
+    if (b.scanned === false) return "Digital";
+    return "PDF";
+  }
+  // The words in the block's corner, before its arrow: the page the reader is at, or Start for a
+  // book that has no place yet (it opens at its first page).
+  function placeWords(b) {
+    const pos = placeOf(b);
+    return pos ? "p. " + pos.page : "Start";
+  }
+  // Thin line icons, 20 by 20, beside the title: a book set in type (and a PDF not known yet), a
+  // scan (a page of lines in the corners of a viewfinder), an EPUB (a reader's tablet); and the
+  // arrow in the corner, 28 by 20.
+  const KIND_ICON = {
+    Digital: "M4.5 15V5A1.5 1.5 0 0 1 6 3.5h9.5v11H6A1.5 1.5 0 0 0 4.5 16 1.5 1.5 0 0 0 6 17.5h9.5M7.5 7h5",
+    PDF: "M4.5 15V5A1.5 1.5 0 0 1 6 3.5h9.5v11H6A1.5 1.5 0 0 0 4.5 16 1.5 1.5 0 0 0 6 17.5h9.5M7.5 7h5",
+    Scanned: "M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 7.5h6M7 10h6M7 12.5h4",
+    EPUB: "M6.5 2.5h7A1.5 1.5 0 0 1 15 4v12a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 5 16V4a1.5 1.5 0 0 1 1.5-1.5zM8.5 15h3M7.5 6h5M7.5 8.5h5M7.5 11h3",
+  };
+  function lineIcon(d, w) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 " + (w || 20) + " 20");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+    return svg;
+  }
+  function span(cls, text) {
+    const el = document.createElement("span");
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  }
+  // Each book is a block in one of four colours (in turn), its corners cut at the top right and
+  // the bottom left (the SHELL's style): the line icon of its kind and its title, the kind under
+  // it, and the page the reader is at in the corner with an arrow. The whole block opens the book
+  // (its button reaches over the block); the bookmarks and the small actions stand above it, in
+  // the block's lower left, as buttons of their own.
   function render() {
     const list = $("books");
     list.innerHTML = "";
@@ -713,39 +761,28 @@ const LIB = (() => {
       const li = document.createElement("li");
       li.className = "book";
       li.dataset.id = b.id;
+      const face = document.createElement("div");
+      face.className = "face";
       const open = document.createElement("button");
       open.type = "button";
       open.className = "open";
-      const cover = document.createElement("span");
-      cover.className = "cover";
-      if (b.cover) {
-        const img = document.createElement("img");
-        img.className = "scan";
-        img.alt = "";
-        img.loading = "lazy";
-        img.src = b.cover;
-        cover.appendChild(img);
-      }
-      const words = document.createElement("span");
-      words.className = "words";
-      const t = document.createElement("span");
-      t.className = "title";
-      t.textContent = titleOf(b);
-      const m = document.createElement("span");
-      m.className = "meta";
-      m.textContent = describe(b);
-      words.append(t, m);
-      if (/\.epub\.pdf$/i.test(b.fileName)) {
-        const e = document.createElement("span");
-        e.className = "meta epub";
-        e.textContent = EPUB_NOTE;
-        words.append(e);
-      }
-      open.append(cover, words);
+      const kind = kindOf(b);
+      const head = document.createElement("span");
+      head.className = "head";
+      head.append(lineIcon(KIND_ICON[kind]), span("title", titleOf(b)));
+      open.append(head, span("kind", kind));
+      if (/\.epub\.pdf$/i.test(b.fileName)) open.append(span("meta epub", EPUB_NOTE));
+      if (!b.reading) open.append(span("state", "Not read yet"));
+      const place = span("place", placeWords(b));
+      place.appendChild(lineIcon("M2 10h23M19 4l6 6-6 6", 28));
+      open.append(place);
       // the label replaces the button's words for a screen reader, so it holds the EPUB's note too
-      open.setAttribute("aria-label", "Open " + titleOf(b) + ". " + describe(b) + "." +
+      open.setAttribute("aria-label", "Open " + titleOf(b) + ". " + kind + ". " + describe(b) + "." +
                         (/\.epub\.pdf$/i.test(b.fileName) ? " " + EPUB_NOTE : ""));
       open.addEventListener("click", () => api.open(b));
+      face.appendChild(open);
+      const bms = bookmarkLine(b);
+      if (bms) face.appendChild(bms);
       const acts = document.createElement("span");
       acts.className = "acts";
       if (store.kind === "device") {
@@ -753,10 +790,11 @@ const LIB = (() => {
         save.setAttribute("aria-label", "Save " + titleOf(b) + " as one file, to move it to another device");
         acts.appendChild(save);
       }
-      acts.appendChild(button("Remove", "remove", () => confirmRemove(li, b)));
-      li.append(open, acts);
-      const bms = bookmarkLine(b);
-      if (bms) li.appendChild(bms);
+      const rm = button("Remove", "remove", () => confirmRemove(li, b));
+      rm.setAttribute("aria-label", "Remove " + titleOf(b));
+      acts.appendChild(rm);
+      face.appendChild(acts);
+      li.appendChild(face);
       list.appendChild(li);
     }
     space();
@@ -802,8 +840,13 @@ const LIB = (() => {
       }
     });
     box.append(q, yes, no);
-    li.appendChild(box);
+    ask(li, box);
     yes.focus();
+  }
+  // A question about the book (Remove, Save to Files) shows in its block, above its small actions.
+  function ask(li, box) {
+    const acts = li.querySelector(".acts");
+    if (acts) acts.before(box); else li.appendChild(box);
   }
   // What the browser keeps for a removed book: its record, its corrections, its
   // selection, its bookmarks and the answers to its puzzles.
@@ -1083,7 +1126,8 @@ const LIB = (() => {
       say(store.kind === "device" ? "Keeping the book on this device." : "Adding the book to your library.");
       book = await store.add(id, pdf.slice().buffer, info.fileName, (text) => say(text));
       book = await store.update(id, Object.assign({ title: info.title || undefined },
-                                                  Number.isInteger(info.pages) ? { pages: info.pages } : {}))
+                                                  Number.isInteger(info.pages) ? { pages: info.pages } : {},
+                                                  typeof info.scanned === "boolean" ? { scanned: info.scanned } : {}))
         .then((r) => (r && r.book) || r || book);
       if (reading) book = await store.putReading(id, reading.slice(), info.reading.version, info.reading.size || 0);
       if (cover) book = await store.putCover(id, cover.slice()).catch(() => book);
@@ -1124,7 +1168,8 @@ const LIB = (() => {
       return api.open(book);
     }
     // not kept: the book opens from the file, for this session
-    const temp = { id, fileName: info.fileName, title: info.title, pages: info.pages, added: Date.now(),
+    const temp = { id, fileName: info.fileName, title: info.title, pages: info.pages,
+                   scanned: typeof info.scanned === "boolean" ? info.scanned : null, added: Date.now(),
                    reading: reading ? { version: info.reading.version } : null, position: null };
     return api.open(temp, { pdf, reading });
   }
@@ -1156,6 +1201,11 @@ const LIB = (() => {
       mm.position = { data, updated, sent: 0 };
     }
     saveMeta(b.id, mm);
+    // whether the book is a scan, when the file knows and the library does not yet
+    if (typeof info.scanned === "boolean" && typeof b.scanned !== "boolean") {
+      b.scanned = info.scanned;
+      store.update(b.id, { scanned: info.scanned }).catch(() => {});
+    }
     try {
       if (reading && info.reading.version === api.version && (!b.reading || b.reading.version !== api.version)) {
         Object.assign(b, await store.putReading(b.id, reading.slice(), info.reading.version, info.reading.size || 0));
@@ -1284,11 +1334,18 @@ const LIB = (() => {
       cur.restored = !!m.restored;
       api.last = { restored: cur.restored, seconds: m.seconds || null };
       const b = cur.book;
+      const fields = {};
       if (m.title && (m.title !== b.title || m.pages !== b.pages)) {
         b.title = m.title;
         b.pages = m.pages;
-        if (!cur.ephemeral) store.update(cur.id, { title: m.title, pages: m.pages }).catch(() => {});
+        Object.assign(fields, { title: m.title, pages: m.pages });
       }
+      // whether the book is a scan (a reading stored before the library knew says nothing)
+      if (typeof m.scanned === "boolean" && m.scanned !== b.scanned) {
+        b.scanned = m.scanned;
+        fields.scanned = m.scanned;
+      }
+      if (Object.keys(fields).length && !cur.ephemeral) store.update(cur.id, fields).catch(() => {});
       if (m.title && !cur.ephemeral) SESSION.title(m.title);
       const mm = meta(cur.id);
       mm.name = cur.name;
