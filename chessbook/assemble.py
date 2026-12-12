@@ -14,7 +14,7 @@ It writes output/<stem>/book.json and returns the same dict:
      "chapters": [{..book_structure chapter.., "index", "file", "counts"}],
      "lines": [{"id", "title", "kind", "chapter", "page", "end_page", "start_fen",
                 "root", "status", "diagram", "section", "header", "result",
-                "moves", "variations", "start_note"}],
+                "moves", "variations", "start_note", "own"?}],
      "nodes": {id: {"san", "fen", "parent", "children", "number", "black",
                     "page", "bbox", "status", "raw", "comment", "main",
                     "assumed", "uci", "line", "alternatives"?, "reason"?, "key"?,
@@ -60,6 +60,13 @@ the reader added there are left out; "region" ({"page", "rect"}) on a move
 the reader read in a section of a page that the program missed, whose mark
 on that page is the box of its printed word, or the section's box). "symbols" counts every such piece symbol in the book, for the
 reader's Review view.
+
+A line with "own" is the reader's own line from a diagram (corrections.py
+"own"): its id is "own-" and the diagram's id, it starts from the diagram's
+position with the side the reader played with, and its moves are nodes with
+"corrected" "added" whose "added" is the diagram's id. Its "start_note" says
+why moves the reader played there are left out. It is not a line of the
+book: the counts leave it out, and a puzzle's diagram stays a puzzle.
 
 The corrections are not used while the book is assembled. Each line keeps
 the steps that built it (its ops); _Builder.finalize keeps the assembled
@@ -686,6 +693,23 @@ def _unlike(shown, board, doubt=()):
     other = chess.BaseBoard(shown)
     return {sq for sq in chess.SQUARES
             if sq not in doubt and other.piece_at(sq) != board.piece_at(sq)}
+
+
+def own_node_id(line_id, sans):
+    """The id of the move of the reader's own line from a diagram that the
+    moves sans (SAN) lead to from the line's start: the line's id and a hash
+    of the moves (FNV-1a, check signs left out), so that a move keeps its id
+    whatever other moves the reader adds. review_js ownNodeId gives the same."""
+    h = 0x811C9DC5
+    for ch in " ".join(s.rstrip("+#") for s in sans).encode("utf-8"):
+        h = ((h ^ ch) * 0x01000193) & 0xFFFFFFFF
+    digits = ""
+    while True:
+        h, r = divmod(h, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + digits
+        if not h:
+            break
+    return f"{line_id}.m{digits}"
 
 
 def _board_ply(fen):
@@ -1443,6 +1467,8 @@ class _Builder:
         self.fix_added = fixes.TokenIndex({})
         self.fix_glyphs = {}
         self.fix_diagrams = {}
+        self.fix_own = {}               # diagram id -> the reader's own line from it (corrections "own")
+        self.own_lines = {}             # diagram id -> the _Line of that line, kept between replays
         self.node_by_key = {}           # token key -> node id
         self.dismissed = []             # sequences the reader dismissed as no variation
         self.attached = []              # sequences placed where the reader said
@@ -1476,8 +1502,10 @@ class _Builder:
         return _folio(page, self.folio_offset) or page
 
     # -------------------------------------------------------- nodes and marks
-    def new_node(self, line, **kw):
-        if self.replaying:
+    def new_node(self, line, nid=None, **kw):
+        if nid is not None:
+            pass                        # (the moves of the reader's own line: own_node_id)
+        elif self.replaying:
             line.nseq += 1
             nid = f"{line.id}.{line.nseq}"
         else:
@@ -5825,7 +5853,128 @@ class _Builder:
                 break
             todo = left
         globs = [(g[0], g[1]) for g in glob if g is not None]
+        # the reader's own lines from diagrams whose position is known (corrections.py "own")
+        for did, v in sorted((fix.get("own") or {}).items()):
+            if v.get("lines") and did in self.diag_info and self.own_fen(did, v.get("turn")):
+                recs.append([self.own_line(did), []])
         return [(rec[0], rec[1]) for rec in recs], globs, dismissed
+
+    def own_line(self, did):
+        """The line of the reader's own moves from diagram did (corrections.py
+        "own"), the same object from one replay to the next."""
+        cache = self.__dict__.setdefault("own_lines", {})
+        L = cache.get(did)
+        if L is None:
+            info = self.diag_info[did]
+            page = info["page"]
+            at = self.diagram_at.get(did)
+            chapter = at[0] if at else next(
+                (c["index"] for c in self.chapters if c["start"] <= page <= c["end"]), 0)
+            offset = at[1] if at else 0
+            lab = info.get("label")
+            title = (f"Your line from Diagram {lab}" if lab else
+                     f"Your line from the diagram on page {self.page_label(page)}")
+            L = _Line(f"own-{did}", "fragment", title, chapter, page, "", None, False, did, "",
+                      None, offset, 0, None, "main")
+            L.first_offset = offset
+            L.exercise = None
+            L.spec = {"diagram": did, "own": True}
+            cache[did] = L
+        return L
+
+    def own_fen(self, did, turn=None):
+        """The position the reader's own line from diagram did starts from:
+        the position the reader gave, else Stage 3's, with the side to move
+        turn ("w" or "b"), else the side the book prints with the diagram
+        (or the reader gave with the position), else the only side that can
+        be to move; None when no position with one king a side is known, or
+        when the side to move would leave the other side's king in check
+        (the side the book prints, or both: the position cannot occur).
+        (review_js freeInfo chooses the side alike.)"""
+        fen = self.fix_diagrams.get(did) or self.diagram_fens.get(did)
+        if not fen or not fixes.legal_position(fen):
+            return None
+        b = chess.Board(fen)
+        if did in self.fix_diagrams:
+            printed = "w" if b.turn else "b"
+        else:
+            reading = self.readings.get(did) or {}
+            printed = self.diag_info.get(did, {}).get("side") or (
+                reading.get("turn") if reading.get("turn_from") in ("caption", "marker") else None)
+
+        def possible(side):
+            t = b.copy(stack=False)
+            t.turn = side == "w"
+            return not t.status() & chess.STATUS_OPPOSITE_CHECK
+        sides = [x for x in ("w", "b") if possible(x)]
+        if turn in sides:
+            pass
+        elif printed in ("w", "b"):
+            if printed not in sides:
+                return None
+            turn = printed
+        elif len(sides) == 1:
+            turn = sides[0]
+        elif sides:
+            turn = "w" if b.turn else "b"
+        else:
+            return None
+        b.turn = turn == "w"
+        b.ep_square = None
+        b.halfmove_clock = 0
+        b.fullmove_number = 1
+        return b.fen()
+
+    def add_own(self, L):
+        """The moves of the reader's own line from a diagram (corrections.py
+        "own"), played from the line's root: the first variation of the entry
+        is the main line, and variations that begin alike share their first
+        moves. A move that is not legal ends its variation there, and the
+        line's start_note says why. Each move's id comes from the moves that
+        lead to it (own_node_id), so that it keeps its id when the reader adds
+        others. (The reader's page builds the same nodes, in the same order and
+        with the same ids, before the book holds them: review_js ownBuild.)"""
+        did = L.spec["diagram"]
+        entry = getattr(self, "fix_own", {}).get(did) or {}
+        name = self.diagram_name(did)
+        page = self.diag_info[did]["page"]
+        stale = []
+        for k, sans in enumerate(entry.get("lines") or []):
+            board = chess.Board(self.nodes[L.root]["fen"])
+            parent, path = L.root, []
+            for i, san in enumerate(sans):
+                try:
+                    mv = board.parse_san(san)
+                except ValueError as exc:
+                    why = self.illegal_why(board, exc)
+                    if i:
+                        stale.append(f"Your line from {name} goes on with {san}, {why}, so the "
+                                     "program leaves out the moves from it on.")
+                    else:
+                        stale.append(("Your line" if not k else "A variation of your line") +
+                                     f" from {name} starts with {san}, {why}, so the program "
+                                     "leaves it out.")
+                    break
+                s = board.san(mv)
+                path.append(s)
+                hit = self.child_with(parent, s)
+                if hit is not None:
+                    parent = hit
+                    board.push(mv)
+                    continue
+                main = parent == L.main_nodes[-1]
+                number, black = board.fullmove_number, board.turn == chess.BLACK
+                board.push(mv)
+                nid = own_node_id(L.id, path)
+                while nid in self.nodes:
+                    nid += "x"          # (two paths of the line alike in their hash)
+                new = self.new_node(L, nid=nid, parent=parent, san=s, fen=board.fen(), number=number,
+                                    black=black, status="ok", raw="", main=main, uci=mv.uci(),
+                                    page=page, corrected="added", added=did)
+                if main:
+                    L.main_nodes.append(new)
+                parent = new
+        L.start_note = " ".join(dict.fromkeys(stale))
 
     def join(self, recs, glob, where, key, v):
         """Take the run from the move key on out of where it stands (a line,
@@ -5918,6 +6067,9 @@ class _Builder:
     def root_fen(self, L):
         """The position a replayed line starts from, or None (unknown)."""
         spec = L.spec
+        if spec.get("own"):
+            return self.own_fen(spec["diagram"],
+                                (getattr(self, "fix_own", {}).get(spec["diagram"]) or {}).get("turn"))
         if "after" in spec:
             src = self.line_by_id.get(spec["after"])
             last = src.main_nodes[-1] if src is not None and src.main_nodes else None
@@ -5961,6 +6113,8 @@ class _Builder:
             L.first_split = True
         self.run_ops(L, L.ops)
         self.add_variations(L)
+        if L.spec.get("own"):
+            self.add_own(L)
         self.replaying = False
         self.finish_replayed(L)
 
@@ -6417,15 +6571,20 @@ class _Builder:
         return ""
 
     @staticmethod
-    def left_out(board, san, exc, where, section, first):
-        """Why a move the reader gave is left out, with the moves after it."""
+    def illegal_why(board, exc):
+        """Why a move the reader gave cannot be played on board (exc: what
+        parse_san raised), as a clause."""
         side = "Black" if board.turn == chess.BLACK else "White"
         if isinstance(exc, chess.AmbiguousMoveError):
-            why = f"which more than one {side.lower()} piece can play there"
-        elif isinstance(exc, chess.InvalidMoveError):
-            why = "which is not a move in standard notation"
-        else:
-            why = f"which is not a legal move for {side} there"
+            return f"which more than one {side.lower()} piece can play there"
+        if isinstance(exc, chess.InvalidMoveError):
+            return "which is not a move in standard notation"
+        return f"which is not a legal move for {side} there"
+
+    @classmethod
+    def left_out(cls, board, san, exc, where, section, first):
+        """Why a move the reader gave is left out, with the moves after it."""
+        why = cls.illegal_why(board, exc)
         if section:
             return (f"The moves you read on the page {where} " + ("start" if first else "go on") +
                     f" with {san}, {why}, so the program " +
@@ -6504,6 +6663,7 @@ class _Builder:
         self.fix_added = fixes.TokenIndex(fix["added"])
         self.fix_glyphs = dict(fix["glyphs"])
         self.fix_diagrams = {did: v["fen"] for did, v in fix["diagrams"].items()}
+        self.fix_own = dict(fix["own"])
         self.dec = self.decoder_for(self.fix_glyphs)
         derived, globs, dismissed = self.derive(fix)
         first = not self.derived
@@ -6523,11 +6683,15 @@ class _Builder:
                           if old["glyphs"].get(g) != fix["glyphs"].get(g)}
         changed_diagrams = {d for d in set(old["diagrams"]) | set(fix["diagrams"])
                             if old["diagrams"].get(d) != fix["diagrams"].get(d)}
+        old_own = old.get("own") or {}
+        changed_own = {d for d in set(old_own) | set(fix["own"]) if old_own.get(d) != fix["own"].get(d)}
         pending = set()
         if not first:
             for L, ops in derived:
                 runs = [r for o in ops for r in self.op_runs(o)]
                 if changed_diagrams and L.spec.get("diagram") in changed_diagrams:
+                    touched.add(L.id)
+                if L.spec.get("own") and L.spec["diagram"] in changed_own:
                     touched.add(L.id)
                 if changed_keys:
                     for k in changed_keys:
@@ -7720,6 +7884,8 @@ class _Builder:
                 "result": L.result, "moves": moves, "variations": L.variations,
                 "start_note": L.start_note, "exercise": getattr(L, "exercise", None),
                 "_offset": L.first_offset})
+            if L.spec.get("own"):
+                out[-1]["own"] = True
         return out
 
 
@@ -8351,6 +8517,8 @@ def _book_dict(pdf_path, doc, chapters, diagrams, selection, b, glyphs, structur
     # per-chapter counts
     counts = {c["index"]: _empty_counts() for c in chapters}
     for d in lines:
+        if d.get("own"):
+            continue        # (the reader's own line from a diagram is no line of the book)
         c = counts[d["chapter"]]
         c["lines"] += 1
         c[d["kind"] + "s"] += 1
@@ -8583,7 +8751,8 @@ def puzzle_index(book, b=None):
     None. b (the builder) gives the sequences placed in no line with their
     text; without it, book["unattached"] does."""
     nodes = book.get("nodes") or {}
-    lines = {L["id"]: L for L in book.get("lines") or []}
+    # (the reader's own lines from diagrams are no lines of the book: a puzzle stays a puzzle)
+    lines = {L["id"]: L for L in book.get("lines") or [] if not L.get("own")}
     loose = (b.unattached if b is not None else None) or book.get("unattached") or []
     boards, items = 0, []
     for pg in book.get("pages") or []:

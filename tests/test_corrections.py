@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from chessbook import corrections as fixes  # noqa: E402
 from chessbook import reader  # noqa: E402
-from chessbook.assemble import build_book  # noqa: E402
+from chessbook.assemble import build_book, own_node_id  # noqa: E402
 from chessbook.movetext import junk_prefix  # noqa: E402
 from test_assemble import ENDING_FEN, line_titled, main_line, make_book  # noqa: E402
 
@@ -173,7 +173,7 @@ def test_schema_and_pasted_text():
     assert data["unattached"]["4:258,68:Qh5+"] == {"attach_to": "dismiss"}
     assert fixes.count(data) == {"diagrams": 1, "moves": 1, "unattached": 1, "glyphs": 1,
                                  "connect": 0, "disconnect": 0, "gaps": 0, "added": 0,
-                                 "declined": 0}
+                                 "declined": 0, "own": 0}
     for bad in ({"diagrams": {"p5-1": {"fen": "8/8/8/8/8/8/8/8 w - - 0 1"}}},
                 {"diagrams": {"page five": {"fen": ENDING_FEN}}},
                 {"moves": {"Zq9": {"san": "Nxd5"}}},
@@ -776,3 +776,238 @@ def test_sections_survive_a_rebuild_and_apply_live(missed):
     assert not [t for t in game_tree(book) if t[3] == "added"]
     assert not any(m.get("corrected") == "added" for m in book["pages"][3]["marks"])
     assert line_titled(book, "Smith - Jones")["moves"] == 15
+
+
+# ------------------------------------------------------------------ the reader's own line from a diagram
+
+# the lone diagram on page 9 (make_book lone): no line starts from it or reaches it, its caption gives no
+# side to move, and board reading reads it as this position
+LONE_FEN = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+LONE_FENS = {"p5-1": "6k1/P4pp1/7p/8/8/8/5PPP/3R2K1 w - - 0 1", "p9-1": LONE_FEN}
+
+
+@pytest.fixture(scope="module")
+def lone(tmp_path_factory):
+    """The little book with a lone diagram on page 9 (Diagram 3), read as LONE_FEN."""
+    from test_assemble import make_book as mk
+    tmp = tmp_path_factory.mktemp("lone")
+    pdf = mk(tmp / "lone.pdf", lone="3")
+    state = {}
+    book = build_book(pdf, output_dir=tmp / "output", books_dir=tmp / "books", state=state,
+                      diagram_fens=LONE_FENS)
+    return tmp, pdf, book, state
+
+
+def rebuild_lone(tmp, pdf, fix, fens=LONE_FENS, readings=None):
+    return build_book(pdf, output_dir=tmp / "output", books_dir=tmp / "books", corrections=fix,
+                      diagram_fens=fens, readings=readings)
+
+
+def own_tree(book, did="p9-1"):
+    """[(depth, SAN, main)] of the reader's own line from diagram did, depth first."""
+    L = next(x for x in book["lines"] if x["id"] == "own-" + did)
+    out = []
+
+    def walk(nid, d):
+        n = book["nodes"][nid]
+        out.append((d, n["san"], n["main"]))
+        for c in n["children"]:
+            walk(c, d + 1)
+    walk(L["root"], 0)
+    return out
+
+
+def diagram_of(book, did):
+    return next(d for pg in book["pages"] for d in pg["diagrams"] if d["id"] == did)
+
+
+def test_own_lines_round_trip(tmp_path):
+    data = {"own": {"p9-1": {"lines": [["h3", " h6 "], "h3 g6", ["h3", "h6"]], "turn": "w"},
+                    "p6-2": {"turn": "b"}, "p6-1": {}}}
+    fix = fixes.normalise(data)
+    # the side first, then the variations, each once; an entry that holds neither is none
+    assert fix["own"] == {"p9-1": {"turn": "w", "lines": [["h3", "h6"], ["h3", "g6"]]},
+                          "p6-2": {"turn": "b"}}
+    assert list(fix["own"]["p9-1"]) == ["turn", "lines"]
+    assert fixes.count(fix)["own"] == 2
+    path = fixes.save(fix, tmp_path / "corrections.json")
+    assert fixes.normalise(json.loads(path.read_text(encoding="utf-8"))) == fix
+    assert fixes.parse_corrections_text("Mine:\n```json\n" + json.dumps({"own": data["own"]}) + "\n```")["own"] == \
+        fix["own"]
+    for bad in ({"own": {"page nine": {"lines": [["h3"]]}}}, {"own": {"p9-1": {"turn": "white"}}},
+                {"own": {"p9-1": {"lines": [[]]}}}, {"own": {"p9-1": {"lines": [["h3", ""]]}}},
+                {"own": {"p9-1": "h3"}}):
+        with pytest.raises(ValueError):
+            fixes.normalise(bad)
+
+
+def test_the_lone_diagram_starts_no_line(lone):
+    _, _, book, _ = lone
+    d = diagram_of(book, "p9-1")
+    assert d["fen"] == LONE_FEN and d["lines"] == [] and d["after_node"] is None and not d.get("side")
+    assert not any(L.get("own") for L in book["lines"])
+
+
+def test_the_builder_plays_the_readers_own_line_from_a_diagram(lone):
+    tmp, pdf, book, _ = lone
+    fix = {"own": {"p9-1": {"turn": "w", "lines": [["h3", "h6", "Ra8+"], ["h3", "g6"], ["Kf1"]]}}}
+    fixed = rebuild_lone(tmp, pdf, fix)
+    L = next(x for x in fixed["lines"] if x.get("own"))
+    assert L["id"] == "own-p9-1" and L["title"] == "Your line from Diagram 3" and L["diagram"] == "p9-1"
+    assert L["page"] == L["end_page"] == 9 and L["chapter"] == 1 and L["status"] == "ok"
+    assert L["start_fen"] == "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1" and L["moves"] == 3 and not L["start_note"]
+    # the first variation is the main line; those that begin alike share their first moves
+    assert own_tree(fixed) == [(0, None, True), (1, "h3", True), (2, "h6", True), (3, "Ra8+", True),
+                               (2, "g6", False), (1, "Kf1", False)]
+    # the ids the reader's page builds them with (review_js ownBuild): the line's, and for each move a
+    # hash of the moves that lead to it, so that a move keeps its id when the reader adds others
+    assert fixed["nodes"]["own-p9-1.1"]["parent"] is None
+    for path in (["h3"], ["h3", "h6"], ["h3", "h6", "Ra8+"], ["h3", "g6"], ["Kf1"]):
+        assert fixed["nodes"][own_node_id("own-p9-1", path)]["san"] == path[-1], path
+    assert own_node_id("own-p9-1", ["h3", "h6", "Ra8+"]) == own_node_id("own-p9-1", ["h3", "h6", "Ra8"])
+    assert own_node_id("own-p9-1", ["h3", "g6"]) != own_node_id("own-p9-1", ["h3", "h6"])
+    assert own_node_id("own-p9-1", ["h3"]) == "own-p9-1.m13gpht8"     # (the same in review_js ownNodeId)
+    for nid, n in fixed["nodes"].items():
+        if n["line"] == "own-p9-1" and n["parent"] is not None:
+            assert n["corrected"] == "added" and n["added"] == "p9-1" and n["page"] == 9 and not n.get("key")
+    h6 = fixed["nodes"][own_node_id("own-p9-1", ["h3", "h6"])]
+    assert h6["number"] == 1 and h6["black"] and h6["fen"].startswith("6k1/5pp1/7p/")
+    # the diagram names its line; no mark of a page changes
+    assert diagram_of(fixed, "p9-1")["lines"] == ["own-p9-1"]
+    assert [pg["marks"] for pg in fixed["pages"]] == [pg["marks"] for pg in book["pages"]]
+    # the line is the reader's: the book's counts stay, the moves count as moves the reader added
+    for k in ("lines", "games", "fragments", "variations", "variation_moves", "moves", "line_status"):
+        assert fixed["stats"][k] == book["stats"][k], k
+    assert fixed["stats"]["corrected"]["added_moves"] == 5
+    # a puzzle stays a puzzle
+    assert fixed["puzzles"]["items"] == book["puzzles"]["items"]
+    assert any(it["diagram"] == "p9-1" for it in fixed["puzzles"]["items"])
+    # the PGN holds it as a game from the diagram's position
+    from chessbook import pgnout
+    text, written, _ = pgnout.chapter_pgn(fixed, 1)
+    game = text[text.index('[Event "Your line from Diagram 3"]'):]
+    game = " ".join(game[:game.index("\n\n[") if "\n\n[" in game else len(game)].split())
+    assert '[FEN "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"]' in game and '[Diagram "p9-1"]' in game
+    assert "1. h3 { Added by the reader. } ( 1. Kf1 { Added by the reader. } ) 1... h6 ( 1... g6 ) 2. Ra8+ *" \
+        in game, game
+    assert pgnout.validate(text, written) == []
+    # the reader of the chapter carries it, marked as the reader's own
+    data = reader.chapter_data(fixed, fixed["chapters"][1], "")
+    assert data["lines"]["own-p9-1"]["own"] is True and "own-p9-1" in data["lineOrder"]
+    assert not any(x.get("own") for k, x in data["lines"].items() if k != "own-p9-1")
+
+
+def test_an_own_line_takes_its_side_and_leaves_out_moves_that_are_not_legal(lone):
+    tmp, pdf, _, _ = lone
+    # Black to move, as the reader chose
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "b", "lines": [["Kf8", "Ra8+", "Ke7"]]}}})
+    assert own_tree(fixed) == [(0, None, True), (1, "Kf8", True), (2, "Ra8+", True), (3, "Ke7", True)]
+    first = fixed["nodes"][own_node_id("own-p9-1", ["Kf8"])]
+    assert first["number"] == 1 and first["black"]
+    # without a side the reader chose, the caption's or the board's marker gives it
+    reading = {"fen": LONE_FEN.replace(" w ", " b "), "turn": "b", "turn_from": "marker", "doubtful": []}
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"lines": [["Kf8"]]}}},
+                         fens=dict(LONE_FENS, **{"p9-1": LONE_FEN}), readings={"p9-1": reading})
+    assert own_tree(fixed)[1][1] == "Kf8"
+    # a move that is not legal ends its variation, and the line says why
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "w", "lines": [["h3", "Qh5", "h6"], ["Kf8"]]}}})
+    assert own_tree(fixed) == [(0, None, True), (1, "h3", True)]
+    note = next(x for x in fixed["lines"] if x.get("own"))["start_note"]
+    assert note == ("Your line from Diagram 3 on page 9 goes on with Qh5, which is not a legal move for Black "
+                    "there, so the program leaves out the moves from it on. A variation of your line from "
+                    "Diagram 3 on page 9 starts with Kf8, which is not a legal move for White there, so the "
+                    "program leaves it out."), note
+    # a side chosen before the first move is kept, and makes no line
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "b"}}})
+    assert fixed["corrections"]["own"] == {"p9-1": {"turn": "b"}}
+    assert not any(L.get("own") for L in fixed["lines"]) and diagram_of(fixed, "p9-1")["lines"] == []
+
+
+def test_an_own_line_never_starts_with_the_other_king_in_check(lone):
+    tmp, pdf, _, _ = lone
+    # the white rook on g1 checks the black king on g8: White cannot be to move
+    check = "6k1/5p1p/8/8/8/8/5P1P/6RK w - - 0 1"
+    fens = dict(LONE_FENS, **{"p9-1": check})
+    # the side the reader chose is not possible: the only side that is plays, and a king is never taken
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "w", "lines": [["Rxg8"], ["Kf8"]]}}}, fens=fens)
+    L = next(x for x in fixed["lines"] if x.get("own"))
+    assert L["start_fen"] == "6k1/5p1p/8/8/8/8/5P1P/6RK b - - 0 1"
+    assert own_tree(fixed) == [(0, None, True), (1, "Kf8", True)]
+    assert "starts with Rxg8, which is not a legal move for Black there" in L["start_note"]
+    # with no side chosen, the only side that is possible
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"lines": [["Kh8"]]}}}, fens=fens)
+    assert own_tree(fixed) == [(0, None, True), (1, "Kh8", True)]
+    # the side the book prints is not possible: the position cannot occur, and no line starts from it
+    reading = {"fen": check, "turn": "w", "turn_from": "caption", "doubtful": []}
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"lines": [["Kf8"]]}}}, fens=fens, readings={"p9-1": reading})
+    assert not any(L.get("own") for L in fixed["lines"])
+    # both kings in check: no side can be to move
+    both = "6k1/5p1r/8/8/8/8/5P2/6RK w - - 0 1"
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "b", "lines": [["Kf8"]]}}},
+                         fens=dict(LONE_FENS, **{"p9-1": both}))
+    assert not any(L.get("own") for L in fixed["lines"])
+
+
+def test_an_own_line_needs_a_position_the_reader_may_set_up(lone):
+    tmp, pdf, _, _ = lone
+    kingless = {"fen": "6k1/5ppp/8/8/8/8/5PPP/R7 w - - 0 1", "doubtful": ["g1"], "turn": "w",
+                "turn_from": None}
+    fens = {"p5-1": LONE_FENS["p5-1"]}
+    own = {"p9-1": {"turn": "w", "lines": [["h4"]]}}
+    fixed = rebuild_lone(tmp, pdf, {"own": own}, fens=fens, readings={"p9-1": kingless})
+    d = diagram_of(fixed, "p9-1")
+    assert d["status"] == "unread" and d["fen"] is None and d["reading"]["fen"] == kingless["fen"]
+    # no position, no line: the moves wait in the corrections
+    assert not any(L.get("own") for L in fixed["lines"]) and fixed["corrections"]["own"] == own
+    # the reader sets the position up: the line plays from it
+    given = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+    fixed = rebuild_lone(tmp, pdf, {"own": own, "diagrams": {"p9-1": {"fen": given}}}, fens=fens,
+                         readings={"p9-1": kingless})
+    assert own_tree(fixed) == [(0, None, True), (1, "h4", True)]
+    assert diagram_of(fixed, "p9-1")["status"] == "corrected"
+    # the side the reader gave with the position, when the line names none
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"lines": [["Kf8"]]}},
+                                    "diagrams": {"p9-1": {"fen": given.replace(" w ", " b ")}}},
+                         fens=fens, readings={"p9-1": kingless})
+    assert own_tree(fixed)[1][1] == "Kf8"
+
+
+def test_own_lines_apply_live_as_a_fresh_build(lone):
+    import copy
+    from chessbook import live
+    tmp, pdf, book, state = lone
+    book = copy.deepcopy(book)
+    ch = book["chapters"][1]
+    old = reader.chapter_data(book, ch, "")
+    fix = {"own": {"p9-1": {"turn": "w", "lines": [["h3"]]}}}
+    res = live.apply(state, book, fix)
+    assert res["lines"] == ["own-p9-1"] and res["removed"] == []
+    patch, new = live.chapter_patch(book, ch, old)
+    assert patch["lines"]["own-p9-1"]["own"] and patch["corrections"]["own"] == fix["own"]
+    h3 = own_node_id("own-p9-1", ["h3"])
+    assert patch["nodes"][h3]["san"] == "h3" and patch["nodes"][h3]["added"] == "p9-1"
+    assert patch["pages"]["9"]["diagrams"][0]["lines"] == ["own-p9-1"]
+    assert "Your line from Diagram 3" in patch["pgn"]
+    # longer, with a variation: the moves keep their ids
+    fix = {"own": {"p9-1": {"turn": "w", "lines": [["h3", "h6", "Ra8+"], ["h3", "g6"]]}}}
+    live.apply(state, book, fix)
+    patch, new = live.chapter_patch(book, ch, new)
+    assert not patch["removed"] and new["nodes"][h3]["san"] == "h3"
+    fresh = rebuild_lone(tmp, pdf, fix)
+    assert own_tree(book) == own_tree(fresh)
+    mine = {k: v for k, v in book["nodes"].items() if v["line"] == "own-p9-1"}
+    assert mine == {k: v for k, v in fresh["nodes"].items() if v["line"] == "own-p9-1"}
+    timing = ("seconds", "pass_seconds")
+    assert {k: v for k, v in book["stats"].items() if k not in timing} == \
+        {k: v for k, v in fresh["stats"].items() if k not in timing}
+    # a correction of the diagram's position replays the line from it
+    live.apply(state, book, dict(fix, diagrams={"p9-1": {"fen": "6k1/5ppp/8/8/8/7P/5PP1/R5K1 w - - 0 1"}}))
+    assert own_tree(book) == [(0, None, True)]
+    assert "starts with h3, which is not a legal move for White" in \
+        next(x for x in book["lines"] if x.get("own"))["start_note"]
+    # removed: the line goes
+    live.apply(state, book, {})
+    patch, _ = live.chapter_patch(book, ch, new)
+    assert "own-p9-1" not in patch["lines"] and h3 in patch["removed"]
+    assert diagram_of(book, "p9-1")["lines"] == []
+    assert book["stats"]["corrected"]["added_moves"] == 0

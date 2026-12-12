@@ -431,7 +431,8 @@ function regionSpot(id, where){
   // where moves after (or before) node id are stored: {key, before, prefix: the reader's own moves
   // they go on from, fen: the position they start from}, or null when no printed move holds them
   const n = D.nodes[id];
-  if (!n) return null;
+  // (the reader's own line from a diagram holds no moves read on a page)
+  if (!n || ownOf(id)) return null;
   if (where === "before") {
     const par = n.parent != null ? D.nodes[n.parent] : null;
     if (!par || !par.fen || par.status === "waiting") return null;

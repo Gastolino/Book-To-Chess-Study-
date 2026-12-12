@@ -159,6 +159,8 @@ def _recount(book, b, fix):
     """The counts of every chapter and of the book (as _book_dict has them)."""
     counts = {c["index"]: assemble._empty_counts() for c in book["chapters"]}
     for d in book["lines"]:
+        if d.get("own"):
+            continue        # (the reader's own line from a diagram is no line of the book)
         c = counts[d["chapter"]]
         c["lines"] += 1
         c[d["kind"] + "s"] += 1
