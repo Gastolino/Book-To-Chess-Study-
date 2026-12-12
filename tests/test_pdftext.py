@@ -451,3 +451,61 @@ def test_move_numbers_beside_a_board_are_no_label(tmp_path):
         _, diagrams, numbers, _ = s1.inspect_page(doc, i)
         assert [d["label"] for d in diagrams] == (["12"] if i % 2 == 0 else [None])
         assert [n["label"] for n in numbers] == (["12"] if i % 2 == 0 else [])
+
+
+def test_a_move_under_the_file_letters_is_no_coordinate(tmp_path):
+    """A scan's picture of a board can run on below its coordinates, where it
+    holds the ink of a figurine of the move printed under the board ("37 ...
+    .i.c5!" under the file letters, in the picture's box): the board stands
+    within its coordinates, so that line is a move, not a mark on the board.
+    Junk over the board itself, within its coordinates, stays a mark; so do
+    the coordinates."""
+    doc = pymupdf.open()
+    W, H = 420, 600
+    # the board (64 x 64 pixels) and, under it, white space with a blot of
+    # ink at its foot: the picture runs on 22 pixels below the board
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 64, 86), False)
+    pix.clear_with(255)
+    for r in range(8):
+        for c in range(8):
+            if (r + c) % 2:
+                pix.set_rect(pymupdf.IRect(c * 8, r * 8, c * 8 + 8, r * 8 + 8), (110,))
+    pix.set_rect(pymupdf.IRect(40, 80, 44, 86), (0,))
+    word = 0
+    for pno in range(1, 7):
+        page = doc.new_page(width=W, height=H)
+        page.insert_text((40, 30), "The Art of Planning", fontname="tiro", fontsize=9)
+        y = 60
+        for k in range(8):
+            out = []
+            while len(" ".join(out)) < 60:
+                out.append(PROSE[word % len(PROSE)])
+                word += 1
+            page.insert_text((40, y), " ".join(out), fontname="tiro", fontsize=10)
+            y += 13
+        board = pymupdf.Rect(60, y + 20, 180, y + 140)
+        page.insert_image(pymupdf.Rect(60, y + 20, 180, y + 20 + 120 * 86 / 64), pixmap=pix)
+        for k, f in enumerate("abcdefgh"):
+            page.insert_text((board.x0 + 6 + 15 * k, board.y1 + 9), f, fontname="helv", fontsize=7)
+        for k in range(8):
+            page.insert_text((board.x0 - 7, board.y0 + 10 + 15 * k), str(8 - k),
+                             fontname="helv", fontsize=7)
+        # OCR's junk read from the pieces of the board
+        page.insert_text((board.x0 + 20, board.y0 + 55), "I'-\"\"\"", fontname="tiro", fontsize=10)
+        page.insert_text((70, board.y1 + 34), "37", fontname="tibo", fontsize=10)
+        page.insert_text((150, board.y1 + 34), ".i.c5!", fontname="tibo", fontsize=10)
+        y = board.y1 + 60
+        for k in range(6):
+            page.insert_text((40, y), " ".join(PROSE[k * 6:k * 6 + 6]), fontname="tiro", fontsize=10)
+            y += 13
+        page.insert_text((W / 2 - 5, H - 25), str(pno + 10), fontname="tiro", fontsize=9)
+    path = tmp_path / "under.pdf"
+    doc.save(path)
+    doc = pymupdf.open(path)
+    fonts = pt.book_fonts(doc)
+    for i in (2, 3):
+        lines = pt.page_lines(doc, i, fonts)
+        role = {ln["text"]: ln["role"] for ln in lines}
+        assert role["37"] != "coord" and role[".i.c5!"] != "coord", role
+        assert role["I'-\"\"\""] == "coord", role
+        assert all(role[c] == "coord" for c in "abcdefgh12345678"), role
