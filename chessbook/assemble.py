@@ -697,12 +697,14 @@ def _board_ply(fen):
 _DRAW_RE = re.compile(r"^(?:[1l]/2|½|Y2)-(?:[1l]/2|½|Y2)$")
 
 
-def _moves_only(text, depth):
+def _moves_only(text, depth, tail=False):
     """A line read by its shape: (classes, number, depth). Outside brackets
     the line holds moves only, a move number or a move first and no other
     word ("2.afSxg7+ hSxg7 3.'ifh5xh7+ [3...Kh8 4.Qh8#]"): those words are
     "m" and the bracketed ones "n", and number is the line's first move
     number (0 when it opens with a move); else classes and number are None.
+    With tail, the moves may end in a sentence ("Qxc2+ 5.Ka3 b5 followed by
+    mate."): the moves before its first word are "m", the sentence "n".
     depth is the depth of brackets at the start of the line, and at its end."""
     words = text.split(" ")
     inside = []
@@ -721,11 +723,45 @@ def _moves_only(text, depth):
         # a line that goes on with the moves before it opens with a move, which
         # tokenize takes for one only after a number
         toks = tokenize("1. " + rest, lenient=True)[1:]
+    if toks and tail and toks[0].kind in ("number", "move") \
+            and any(t.kind == "other" for t in toks):
+        cut = _prose_tail(words, inside)
+        if cut is not None:
+            classes, first = cut
+            return classes, first, depth
     if not toks or toks[0].kind not in ("number", "move") \
             or not any(t.kind == "move" for t in toks) or any(t.kind == "other" for t in toks):
         return None, None, depth
     first = (toks[0].number or 0) if toks[0].kind == "number" else 0
     return ["n" if x else "m" for x in inside], first, depth
+
+
+def _prose_tail(words, inside):
+    """(classes, number) for a line whose moves end in a sentence (see
+    _moves_only): the words outside brackets before the sentence's first word
+    hold moves only, one at least, and a move number among them (the line's
+    numbering goes on: "b4 and then wait" ends a sentence of the notes), and
+    the sentence opens with a word in small letters. None otherwise."""
+    for i, w in enumerate(words):
+        if inside[i] or not w:
+            continue
+        head = " ".join(x for x, y in zip(words[:i + 1], inside) if not y)
+        toks = tokenize(head, lenient=True)
+        if toks and toks[0].kind == "other":
+            toks = tokenize("1. " + head, lenient=True)[1:]
+        if not any(t.kind == "other" for t in toks):
+            continue
+        before = " ".join(x for x, y in zip(words[:i], inside) if not y)
+        btoks = tokenize(before, lenient=True)
+        if btoks and btoks[0].kind == "other":
+            btoks = tokenize("1. " + before, lenient=True)[1:]
+        if (not any(t.kind == "move" for t in btoks) or any(t.kind == "other" for t in btoks)
+                or not any(t.kind == "number" for t in btoks)
+                or btoks[-1].kind != "move" or not re.match(r"[a-z]{2,}[,.!:;]?$", w)):
+            return None
+        first = (btoks[0].number or 0) if btoks[0].kind == "number" else 0
+        return ["n" if (x or k >= i) else "m" for k, x in enumerate(inside)], first
+    return None
 
 
 def _norm_result(raw):
@@ -883,8 +919,11 @@ def colour_header_merge(header, text):
     h = dict(header or {"white": "", "black": "", "event": "", "site": "", "year": None,
                         "text": "", "by_colour": True})
     c = pt.colour_header(text)
+    box = pt.box_header(text)
     if c is not None:
         h[c[0]] = c[1]
+    elif box is not None:
+        h["white"], h["black"] = box
     else:
         place = pt.join_year(text.strip())
         m = re.search(r"((?:1[5-9]|20)\d)([\dlI\]])\W{0,2}$", place)
@@ -1606,7 +1645,10 @@ class _Builder:
         # ("6 tiJgf3 .i.e7 7 o-o o-o"): moves and numbers between main-font
         # words on both sides belong to the main line, and so do those that
         # end the printed line ("20 l:tb1 ti:\\c6") when the next line starts
-        # in the move font or they are the moves the numbering expects
+        # in the move font or they are the moves the numbering expects.
+        # A stretch that opens a bracket is a note the book set so: another
+        # move and its answer between the game's own ("10 Nf3 (10 Nge2?! c5!)
+        # 10 ... c5", the bracket in the body font)
         i = 0
         while i < len(out):
             if out[i] != "n" or i == 0 or out[i - 1] != "m":
@@ -1615,6 +1657,9 @@ class _Builder:
             j = i
             while j < len(out) and out[j] == "n":
                 j += 1
+            if words[i][:1] in "([":
+                i = j
+                continue
             # (the main-font word before may be the dots of a Black move's
             # number: "7 . . . ècs", whose junk glyph OCR set in the body font)
             dots = _after_number_dots(words, out, i)
@@ -1723,6 +1768,7 @@ class _Builder:
                 by_line[k].append(did)
             st.event("page", p)
             prev = prev_classes = None
+            shaped_line = False     # the line before was read by its shape and ends in moves
             # OCR set the page's main lines in the body font: no word stands in
             # the move font, and a line of moves alone is read by its shape
             bare = bool(self.moves_font) and not self.dec.glyphs.exact and not any(
@@ -1730,7 +1776,7 @@ class _Builder:
             for k, ln in enumerate(lines):
                 for did in sorted(by_line.get(k, []), key=sel.id_key):
                     st.event("diagram", did)
-                    fresh, going = True, False
+                    fresh, going, shaped_line = True, False, False
                 role = ln["role"]
                 if role == "label" and self.move_number_label(lines, k):
                     role = "text"
@@ -1746,17 +1792,23 @@ class _Builder:
                 if role in ("heading", "game_header", "caption"):
                     st.event(role, ln)
                     prev = None
+                    shaped_line = False
                     if role != "caption":
                         list_next = None
                         fresh = going = False
                         depth = 0
                     continue
                 classes = self.word_classes(ln, lines[k + 1] if k + 1 < len(lines) else None)
+                after_moves, shaped_line = shaped_line, False
                 if bare and role == "text":
-                    shaped, first, depth = _moves_only(ln["text"], depth)
+                    # (the line after a line of moves goes on with them up to
+                    # a sentence that ends them: "'iWa4xc2+ 5 . .t;b2-a 3
+                    # b7-b5 followed by mate.")
+                    shaped, first, depth = _moves_only(ln["text"], depth, tail=after_moves)
                     if first is not None and (first == 1 or fresh or going):
                         classes = shaped
                         going = True
+                        shaped_line = classes[-1] == "m"
                 fresh = False
                 if prev is not None and prev_classes:
                     self.number_line_move(prev, prev_classes, ln, classes)
@@ -2130,7 +2182,8 @@ class _Builder:
                 self.close(off)
                 self.header_at.append((self.ci, off))
                 self.pending_header = (
-                    colour_header_merge(None, x["text"]) if pt.colour_header(x["text"]) else
+                    colour_header_merge(None, x["text"])
+                    if pt.colour_header(x["text"]) or pt.box_header(x["text"]) else
                     parse_game_header(x["text"])) or {
                     "text": x["text"], "white": "", "black": "", "event": "", "site": "",
                     "year": None}
@@ -2626,7 +2679,7 @@ class _Builder:
         no square or capture mark taken for another, no glyph lost and no
         move supplied (a threat is placed only on its own evidence)."""
         return bool(decs) and _fit(decs)[0] == 0 and not any(
-            d.status != "ok" or d.slip or d.glyph_lost or d.missing_before
+            d.status != "ok" or d.slip or d.lone_slip or d.glyph_lost or d.missing_before
             or (d.capture_mark and d.san and "x" not in d.san) for d in decs)
 
     def inline_run(self, run):
@@ -3905,13 +3958,17 @@ class _Builder:
             if d.alternatives:
                 self.nodes[nid]["alternatives"] = list(d.alternatives[:4])
             said = self.misread_move(tok) if tok.prefer == d.san else None
-            if d.status == "ok" and d.slip and not said and not tok.forced \
-                    and (branch or self.doubt_before(L, parent)):
+            if d.status == "ok" and not said and not tok.forced and (
+                    d.lone_slip or (d.slip and (branch or self.doubt_before(L, parent)))):
                 # a misread square or capture mark where the line may have gone
                 # wrong, or where a note's moves leave the line (the note may
                 # branch off at another move, kia p141 "20...Bb5" read as Bh8
                 # after the game's 20.Nxc6): the move the print names may be
-                # the line's, not this
+                # the line's, not this. A square read as another square with
+                # nothing else in the print to bear the move out (lone_slip)
+                # is such a guess anywhere: the line may have gone wrong
+                # unseen (kia p308 "19 Nc6" read as Ne5, planning p104
+                # "12 Qdl" as Qd7)
                 self.nodes[nid]["status"] = "guessed"
             elif d.status == "ok" and not said and not tok.forced and self.letter_lost(tok, d):
                 # a piece letter of the notation read as another piece: the
@@ -7337,13 +7394,15 @@ class _Builder:
             seen += 1
             mine = n.get("corrected") in ("move", "symbol") and not n.get("auto")
             if not mine:
-                if n["status"] != "ok":
-                    return (f"the program reads {self.move_words(x)} only with doubt, so it does "
-                            "not read on from it by itself")
-                d = self.read_node(x)
+                # (a move read as another square than its print names is a
+                # guess as well, a lone slip: the print tells the reader more)
+                d = self.read_node(x) if n["status"] in ("ok", "guessed") else None
                 if d is not None and self.printed_says(n["raw"], d, n["san"], n["uci"]) is False:
                     return (f"the program reads {self.move_words(x)} where the book prints "
                             f"{self.shown_move(n['raw'])}, so it does not read on from it by itself")
+                if n["status"] != "ok":
+                    return (f"the program reads {self.move_words(x)} only with doubt, so it does "
+                            "not read on from it by itself")
             x = n["parent"]
         return None
 
@@ -7802,46 +7861,62 @@ def shape_disagreements(shapes, spots, glyphs):
 
 
 def square_twins(builder, doc):
-    """The glyphs that draw another file letter than the text layer names
-    (ClearScan, see pdftext.set_letter_map): {(font, glyph id): letter}.
+    """The glyphs that draw another file letter, or another rank, than the
+    text layer names (ClearScan, see pdftext.set_letter_map): {(font, glyph
+    id): character}.
 
     Each move of the lines (and variations) whose square only one of the
     readings of its file letter makes legal (movetext FILE_READ: b and h, c
-    and e) tells which letter the glyph of that letter stands for. A glyph
-    that the moves read as another letter TWIN_MIN times or more, and in
-    TWIN_SHARE of the moves that tell, is that letter."""
+    and e) tells which letter the glyph of that letter stands for, and each
+    move whose square only one of the readings of its rank digit makes legal
+    (RANK_READ: 1 and 7, 3 and 8) which rank the glyph of that digit. A glyph
+    that the moves read as another character TWIN_MIN times or more, and in
+    TWIN_SHARE of the moves that tell, is that character (gpa's bold font
+    has a glyph of its own for the 7 of "Qe7" and "Qc7", named "1")."""
     told = defaultdict(Counter)
     for n in builder.nodes.values():
         if not n.get("uci") or not n.get("raw") or not n.get("bbox") or not n.get("page") \
                 or n.get("parent") is None or n["status"] not in ("ok", "guessed", "ambiguous"):
             continue
-        at = list(re.finditer(r"([a-h])[1-8lISsB]", n["raw"]))
+        at = list(re.finditer(r"([a-h])([1-8lISsB])", n["raw"]))
         fen = builder.nodes[n["parent"]]["fen"]
         if not at or not fen:
             continue
-        letter = at[-1].group(1)
+        letter, digit = at[-1].group(1), at[-1].group(2)
         own = "abcdefgh".index(letter)
         twins = {f for f in FILE_READ.get(letter, {}) if f != own}
         board = chess.Board(fen)
         mv = chess.Move.from_uci(n["uci"])
         piece, f, r = (board.piece_type_at(mv.from_square), chess.square_file(mv.to_square),
                        chess.square_rank(mv.to_square))
-        if not twins or (f != own and f not in twins):
-            continue
 
-        def legal(g):
-            return any(x.to_square == chess.square(g, r) and
+        def legal(g, h):
+            return any(x.to_square == chess.square(g, h) and
                        board.piece_type_at(x.from_square) == piece for x in board.legal_moves)
-        if any(legal(g) for g in ({own} | twins) - {f}):
-            continue                # both readings legal: the move tells nothing
-        x0, y0, x1, y1 = n["bbox"]
-        drawn = sorted((g for g in pt.square_glyphs(doc, n["page"] - 1) if g[0] == letter and
-                        x0 <= (g[3][0] + g[3][2]) / 2 <= x1 and y0 <= (g[3][1] + g[3][3]) / 2 <= y1),
-                       key=lambda g: g[3][0])
-        if len(drawn) != n["raw"].count(letter):
-            continue
-        g = drawn[n["raw"][:at[-1].start()].count(letter)]
-        told[(g[1], g[2], letter)]["abcdefgh"[f]] += 1
+
+        def glyph(ch, before):
+            """The glyph of the character ch of the token, the one after
+            before of its kind, or None where the page does not show them all."""
+            x0, y0, x1, y1 = n["bbox"]
+            drawn = sorted((g for g in pt.square_glyphs(doc, n["page"] - 1) if g[0] == ch and
+                            x0 <= (g[3][0] + g[3][2]) / 2 <= x1
+                            and y0 <= (g[3][1] + g[3][3]) / 2 <= y1), key=lambda g: g[3][0])
+            return drawn[before] if len(drawn) == n["raw"].count(ch) else None
+
+        if twins and (f == own or f in twins) \
+                and not any(legal(g, r) for g in ({own} | twins) - {f}):
+            # (both readings legal: the move tells nothing)
+            g = glyph(letter, n["raw"][:at[-1].start()].count(letter))
+            if g is not None:
+                told[(g[1], g[2], letter)]["abcdefgh"[f]] += 1
+        if digit in "12345678" and f == own:
+            mine = int(digit) - 1
+            others = {h for h in RANK_READ.get(digit, {}) if h != mine}
+            if others and (r == mine or r in others) \
+                    and not any(legal(f, h) for h in ({mine} | others) - {r}):
+                g = glyph(digit, n["raw"][:at[-1].start() + 1].count(digit))
+                if g is not None:
+                    told[(g[1], g[2], digit)][str(r + 1)] += 1
     out = {}
     for (font, gid, named), c in told.items():
         (letter, k), = c.most_common(1)
@@ -8036,12 +8111,12 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
                 k = 0
                 continue
         if k + 2 == passes and not exact:
-            # glyphs of a font traced from the scan that draw another file
-            # letter than the text names: the last pass reads that letter
+            # glyphs of a font that draw another file letter, or another
+            # rank, than the text names: the last pass reads what they draw
             twins = square_twins(builder, doc)
             if twins:
                 pt.set_letter_map(doc, twins)
-                say(f"read {len(twins)} glyphs of square letters as the letters they draw")
+                say(f"read {len(twins)} glyphs of square letters and ranks as what they draw")
         k += 1
     if ctx.get("fix") is not None:
         fix = fixes.normalise(ctx["fix"])
@@ -8082,7 +8157,7 @@ def book_numbering(doc):
     """How the book numbers its moves, learnt from its text: {"dotless": True when
     it prints numbers without a dot ("1 e4 c5 2 Nf3"), "counts": the clean
     dotless and dotted examples found (movetext.numbering_counts)}."""
-    counts = numbering_counts(page.get_text() for page in doc)
+    counts = numbering_counts(pt.latin_twins(page.get_text()) for page in doc)
     dotless = counts["dotless"] >= DOTLESS_MIN and counts["dotless"] >= DOTLESS_SHARE * counts["dotted"]
     return {"dotless": dotless, "counts": counts}
 

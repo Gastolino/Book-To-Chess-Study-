@@ -1,7 +1,7 @@
 *.pdf
 output/
 __pycache__/
-corpus/
+/corpus
 .claude/worktrees/
 local/
 node_modules/

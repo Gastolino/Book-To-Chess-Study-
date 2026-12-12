@@ -84,7 +84,7 @@ def listing(book, page, text=False):
               f" lines={d['lines']}")
     if text:
         import pymupdf
-        doc = pymupdf.open(books.pdf_path(BOOK))
+        doc = pymupdf.open(books.laid_out(BOOK))
         print("--- text layer ---")
         print(doc[page - 1].get_text("text"))
     return pg, rows
@@ -92,7 +92,7 @@ def listing(book, page, text=False):
 
 def picture(book, page, rows, plain=False, clip=None, zoom=2.0, tag=""):
     import pymupdf
-    src = pymupdf.open(books.pdf_path(BOOK))
+    src = pymupdf.open(books.laid_out(BOOK))
     doc = pymupdf.open()
     doc.insert_pdf(src, from_page=page - 1, to_page=page - 1)
     p = doc[0]

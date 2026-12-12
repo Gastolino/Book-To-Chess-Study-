@@ -24,7 +24,27 @@ and the twin leaves the program's move as the one legal move it shows; a
 rank printed with no file before it (the Primer's OCR loses the f-file
 letter: "\\x185" for Nf5, "5" for f5, "\\x186" for Nf3) reads so as the f-file
 square, and the figurine's junk before a square counts as the piece the
-book's glyph table gives it, where it gives one piece. The
+book's glyph table gives it, where it gives one piece (the whole table,
+from the reading's state: three uses or more, nine in ten of them that
+piece; the junk may begin with a letter of the notation, "B:" for the
+Primer's rook, or be a file letter before a capture mark, "gxf'7" for Rxf7).
+Where such a print ends in a check sign, only the moves that give check are
+moves it may show. The twin letters "h" and "b", both files, count only for
+a move that the print bears out a second time, by a check sign on a move
+that gives check ("i.h6t" for Bb6+; "Nb3" stays Nb3, and a capture mark
+bears nothing out: Planning p93 prints "38 Rxh6", read Rxb6). "c" and "e"
+are never twins (KIA p35 prints "18...Nxc5", read Nxe5; the Primer p66
+"2.Qe5+", read Qc5+). An "l" for a rank is the first rank, and the second
+or the seventh only after the f-file's letter, where OCR sets "fl" for the
+square (Planning p104 prints "12 Qd1", read Qd7). In long
+notation the square the piece leaves is printed, so the move is one from
+that square: the "fl" set for an f-file square is then f1, f2, f3 or f7,
+and the "H" set for a rank and its "+" any rank with check ("Qc5-fl" for
+Qc5-f2, "Bd6-hH" for Bd6-h2+). What follows a promotion's "=" is the new
+piece and holds no square ("c8=Wft" for c8=Q+). Junk that the reading's
+table holds as a piece and the file of its square together (KIA's one
+glyph for the king and the f, "\\x9e8" for Kf8; the Primer's "JU4" for Rf4)
+reads, with the rank after it, as that piece's move to that square. The
 success rate of a book is READ / TOKENS. It also prints the moves shown
 green against the print (WRONG), the measure of the silent errors. The
 check compares squares and piece letters with the text layer, so in a
@@ -35,6 +55,7 @@ With several codes, the books are compared column by column.
 """
 import argparse
 import json
+import pickle
 import re
 import sys
 from pathlib import Path
@@ -91,7 +112,40 @@ def whole_square(raw):
     return None
 
 
-def agrees(raw, san):
+def before_promotion(raw, san, glyphs=None):
+    """The print of a promotion up to its "=": what follows it is the new
+    piece ("c8=Wft", "a8='et", the queen's figurine and a check), and holds
+    no square. None where the print names another piece than san promotes to
+    (by a letter, or by junk that the glyph table gives one piece), and
+    where the print shows a pawn's promotion and san promotes nothing (the
+    Primer p211 prints "3.b8=Q" for "b8='i'", read as Bb8)."""
+    if "=" in raw and "=" not in san and re.match(r"(?:[a-h]x)?[a-h][18]=\S", raw):
+        return None
+    if "=" not in san or "=" not in raw:
+        return raw
+    head, tail = raw.split("=", 1)
+    new = san.split("=")[1][:1]
+    tail = re.sub(r"[t+#†!?]+$", "", tail)
+    if len(tail) == 1 and tail in "QRBN" and tail != new:
+        return None
+    named = (glyphs or {}).get(tail)
+    if named and named != new:
+        return None
+    return head
+
+
+def junk_piece(raw, glyphs):
+    """The piece of the junk that raw begins with, where the junk itself
+    begins with a piece's letter and the glyph table gives it one piece
+    (the Primer's "B:" is the rook's figurine: "B:cl" prints Rc1)."""
+    for k in range(min(len(raw), 6), 1, -1):
+        p = (glyphs or {}).get(raw[:k])
+        if p:
+            return p
+    return None
+
+
+def agrees(raw, san, glyphs=None):
     """The move san agrees with the printed token raw."""
     raw, san = _joined(_norm(raw)), _norm(san)
     if not san:
@@ -100,13 +154,17 @@ def agrees(raw, san):
         m = CASTLE.search(raw)
         long_ = bool(re.search(r"[0Oo]-?[0Oo]-?[0Oo]", raw))
         return bool(m) and long_ == san.startswith("O-O-O")
+    raw = before_promotion(raw, san, glyphs)
+    if raw is None:
+        return False
     ss = SQ.findall(san.split("=")[0])
     sq = squares(raw)
     if not sq and whole_square(raw):
         sq = [(len(raw), {whole_square(raw)})]
     if not ss or not sq or ss[-1] not in sq[-1][1]:
         return False
-    if raw[:1] in "KQRBN" and san[:1] in "KQRBN" and raw[:1] != san[:1]:
+    if raw[:1] in "KQRBN" and san[:1] in "KQRBN" and raw[:1] != san[:1] \
+            and junk_piece(raw, glyphs) != san[:1]:
         return False
     # a capture mark printed before the square ("Rxe7+", "tDxf6") makes a capture
     pos = sq[-1][0]
@@ -122,7 +180,7 @@ def agrees(raw, san):
 TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler"}
 
 # OCR's slips that change a square's letter into another square's letter
-# (b/h and c/e in ClearScan, "t" for f, "C" for c, "l" for 1, 2 or 7): such a
+# (b/h and c/e in ClearScan, "t" for f, "C" for c, "fl" for f1, f2 or f7): such a
 # print may show either square, so it counts as the program's move only where
 # the print read literally is no legal move in the position and the slip
 # leaves the program's move as the one legal move it can show.
@@ -134,12 +192,29 @@ RANK_TWIN = {"l": "127", "i": "17", "I": "17", "t": "17", "!": "1", "|": "1",
              "s": "58", "S": "58", "B": "8", "Z": "2", "z": "2"}
 
 
-def twin_squares(raw):
+# The twins among the file letters themselves (ClearScan and the Primer's OCR
+# set "h" for b, and ClearScan "b" for h). Both letters are files, so such a
+# print may show its twin only where the print bears the move out a second
+# time (agrees_here: a check sign on a move that gives check). A capture
+# mark is no such witness, and "c" and "e" are no such twins: on the page,
+# 6 of the 16 moves that c/e with a check or a capture let pass were wrong
+# (KIA pp. 35, 275, 276, Planning p39, the Primer pp. 66, 185), and so was
+# the one b/h move that a capture mark alone bore out (Planning p93).
+WIDE_TWIN = {"b": "bh", "h": "hb"}
+
+
+def twin_squares(raw, wide=False):
     out = []
     for i in range(len(raw) - 1):
         files = FILE_TWIN.get(raw[i], raw[i] if raw[i] in "abcdefgh" else "")
+        if wide:
+            files = WIDE_TWIN.get(raw[i], files)
         r = raw[i + 1]
         ranks = r if r in "12345678" else RANK_TWIN.get(r, "")
+        if r == "l" and "f" not in files:
+            # "fl" is OCR's sign for an f-file square; after another file
+            # letter an "l" is the first rank
+            ranks = "1"
         found = {f + x for f in files for x in ranks}
         if found:
             out.append((i, found))
@@ -157,36 +232,173 @@ def twin_squares(raw):
     return out
 
 
-def glyph_pieces(book):
+def glyph_counts(name, code=None):
+    """The whole glyph table of a reading, junk -> {piece: count}, from the
+    builder's state kept beside it (book.json lists the thirty commonest
+    junks only, each under its likeliest piece). None where no state is kept."""
+    p = books.cache_dir(code) / f"{name}.pkl"
+    if not p.exists():
+        return None
+    try:
+        with open(p, "rb") as f:
+            _, keep = pickle.load(f)
+        return with_ligatures({j: dict(c) for j, c in keep["glyphs"].counts.items()},
+                              keep["glyphs"])
+    except Exception:
+        return None
+
+
+LIGATURE = "piece and file"
+
+
+def with_ligatures(counts, model):
+    """counts with the junk that the reading's table holds as a piece and
+    the file of its square together, under the key (LIGATURE, junk) and as
+    (piece, file letter): junk that the book prints before a rank alone, at
+    least three times and nearly always for that piece on that file, and
+    hardly ever before a file letter (movetext.GlyphModel.ligature). KIA's
+    font draws the king and the f as one glyph, which the text layer holds
+    as one character ("\\x9e8" prints Kf8 on pp. 142, 211, 224, 252, 270,
+    "\\x9e3" Kf3 on p58, "\\x9e7" Kf7 on p159); the Primer's OCR sets "JU"
+    and "\\xdfU" for the rook and the f ("JU4" prints Rf4 on pp. 297, 329,
+    347, "\\xdfU6" Rf6 on pp. 85, 187, 329) and "J\\x1dM" for the rook and
+    the d ("J\\x1dM1t" prints Rd1+ on p77, pp. 196, 397 likewise)."""
+    for junk in list(getattr(model, "lig_counts", None) or {}):
+        hit = model.ligature(junk)
+        if hit:
+            counts[(LIGATURE, junk)] = (hit[0], "abcdefgh"[hit[1]])
+    return counts
+
+
+def ligature_move(raw, glyphs):
+    """(piece, square) where the print raw is junk that the table holds as
+    a piece and its file (with_ligatures), a rank, and nothing but a check
+    sign or a mark after it; None otherwise."""
+    text = _joined(_norm(raw))
+    for key, hit in (glyphs or {}).items():
+        if isinstance(key, tuple) and key[0] == LIGATURE:
+            m = re.fullmatch(re.escape(key[1]) + r"([1-8])[t+#†‡!?]*", text)
+            if m:
+                return hit[0], hit[1] + m.group(1)
+    return None
+
+
+def glyph_pieces(book, counts=None):
     """The piece each figurine's junk stands for, where the book's glyph table
-    (learnt from the tokens only one reading fitted) gives it one piece."""
+    (learnt from the tokens only one reading fitted) gives it one piece: three
+    uses or more, nine in ten of them that piece. counts is the whole table
+    (glyph_counts); without it the table is book.json's short list."""
     by = {}
-    for g in book.get("glyphs") or []:
-        c = by.setdefault(g["junk"], {})
-        c[g["piece"]] = c.get(g["piece"], 0) + g["count"]
+    if counts is not None:
+        by = counts
+    else:
+        for g in book.get("glyphs") or []:
+            c = by.setdefault(g["junk"], {})
+            c[g["piece"]] = c.get(g["piece"], 0) + g["count"]
     out = {}
     for junk, c in by.items():
+        if isinstance(junk, tuple):
+            out[junk] = c           # junk for a piece and its file (with_ligatures)
+            continue
         top = max(c, key=c.get)
         if c[top] >= 3 and c[top] >= 0.9 * sum(c.values()):
             out[junk] = top
     return out
 
 
-def twin_agrees(raw, san, glyphs=None, frm=None):
+def printed_junk(raw, n):
+    """The junk a print begins with, as it stands: its first n characters
+    that are no apostrophe, with the apostrophes among them and right after
+    them ("'ii'" of "'ii'h1"). The print is compared with its apostrophes
+    dropped, but a junk is looked up as the book prints it: "'W" is another
+    junk than "W"."""
+    out, k = [], 0
+    for ch in raw:
+        if ch != "'":
+            if k == n:
+                break
+            k += 1
+        out.append(ch)
+    return "".join(out) if n else ""
+
+
+LONG = re.compile(r"([a-h£][1-8lISsB])[-–—x:×]([a-h£])(.)")
+
+
+def long_move(raw):
+    """Long notation ("Qc5-f2"): the squares the print's last move leaves and
+    reaches, each as the set of squares its characters may show, and whether
+    the print shows a check by the "H" that ClearScan sets for a rank and its
+    "+" ("Bd6-hH" prints Bd6-h2+). The "fl" that OCR sets for an f-file
+    square is f1, f2, f3 or f7 here (Brunthaler p136 prints "f4-f3+" for
+    "f4-fl+"), since the square the move leaves tells which. None where raw
+    is no long notation."""
+    m = None
+    for m in LONG.finditer(raw):
+        pass
+    if not m:
+        return None
+    org = squares(m.group(1))
+    f, r = FILE_SLIP.get(m.group(2), m.group(2)), m.group(3)
+    if r in "12345678":
+        ranks = r
+    elif r == "H":
+        ranks = "12345678"
+    elif f == "f" and r == "l":
+        ranks = "1237"
+    else:
+        ranks = "1" if r == "l" else RANK_TWIN.get(r, "")
+    if not org or not ranks:
+        return None
+    return org[-1][1], {f + x for x in ranks}, r == "H"
+
+
+def shows_check(raw):
+    """The print ends in a check sign ("+", "#", OCR's "t") after a square,
+    or in long notation's "H" (a rank and its "+")."""
+    bare = re.sub(r"[!?]+$", "", raw)
+    m = re.search(r"[t+#†‡]+$", bare)
+    if m and twin_squares(bare[:m.start()], wide=True):
+        return True
+    lm = long_move(bare)
+    return bool(lm and lm[2])
+
+
+def twin_agrees(raw, san, glyphs=None, frm=None, wide=False):
     # the Primer's OCR sets the ligature "ffi" for f8 (p314 prints Kf8 for
     # "'it>ffi"); "fi" for f7 is RANK_TWIN's "i" (p165 Kf7 for "@fi")
-    raw = _joined(_norm(raw)).replace("'", "").replace("ffi", "f8")
+    raw = before_promotion(_joined(_norm(raw)), _norm(san), glyphs)
+    if raw is None:
+        return False
+    raw0, raw = raw, raw.replace("'", "").replace("ffi", "f8")
     # a check's "t" and the marks after it ("i.xflt!") are no square, where
     # the print shows a square before them
     bare = re.sub(r"[t!?+#]+$", "", raw)
     if bare != raw and twin_squares(bare):
         raw = bare
     ss = SQ.findall(_norm(san).split("=")[0])
-    sq = twin_squares(raw)
+    piece = san[:1] if san[:1] in "KQRBN" else "P"
+    lm = long_move(raw)
+    if lm and frm:
+        # long notation names the square the piece leaves: the move is one
+        # from that square to a square the print may show
+        org, dest, _ = lm
+        if not ss or frm not in org or ss[-1] not in dest:
+            return False
+        m = list(LONG.finditer(raw))[-1]
+        want = (glyphs or {}).get(printed_junk(raw0, m.start()))
+        if want and want != piece:
+            return False
+        return not (raw[m.start() + 2] in "x×" and "x" not in san)
+    sq = twin_squares(raw, wide)
     if not ss or not sq or ss[-1] not in sq[-1][1]:
         return False
-    # a pawn's print ("h4", "cs", "exf6") stays a pawn's move
-    if re.match(r"[a-h][1-8xsSlIiBZz]", raw) and not san[:1].islower():
+    # a pawn's print ("h4", "cs", "exf6") stays a pawn's move, unless its
+    # first letter is the junk of san's piece in the glyph table and a
+    # capture mark follows it (the Primer's "g" is the rook's figurine:
+    # p339 prints Rxf7 for "gxf'7")
+    lead = (glyphs or {}).get(raw[:1]) if raw[:1] in "abcdefgh" and raw0[1:2] == "x" else None
+    if re.match(r"[a-h][1-8xsSlIiBZz]", raw) and not san[:1].islower() and lead != piece:
         return False
     if re.match(r"[KQRBN][a-hx]", raw) and raw[:1] != (san[:1] if san[:1] in "KQRBN" else ""):
         # Brunthaler's text layer sets "K" for the bishop's figurine (p154
@@ -194,28 +406,43 @@ def twin_agrees(raw, san, glyphs=None, frm=None):
         # where the print names the square the bishop comes from (frm)
         if not (raw[0] == "K" and san[:1] == "B" and frm and raw[1:4] in (frm + "-", frm + "x")):
             return False
-    piece = san[:1] if san[:1] in "KQRBN" else "P"
     core = raw.rstrip("!?+#t ")
     if not squares(core) and re.search(r"[1-8]$", core):
         # a lost f-file letter: a bare rank ("5", "ex5") is a pawn's move,
         # a rank after a figurine's junk a piece's
-        if bool(re.fullmatch(r"([a-h]x)?[tHU]?[1-8]", core)) != (piece == "P"):
+        pawn = bool(re.fullmatch(r"([a-h]x)?[tHU]?[1-8]", core)) and not (lead and lead == piece)
+        if pawn != (piece == "P"):
             return False
     pos = sq[-1][0]
     # the figurine's junk before the square names its piece
     pre = raw[:pos].rstrip("x")
-    want = (glyphs or {}).get(pre)
+    want = (glyphs or {}).get(printed_junk(raw0, len(pre)))
     if want and not (pre in "abcdefgh" and san[:2] == pre + "x") and want != piece:
         return False
     return not ("x" in raw[max(0, pos - 2):pos] and "x" not in san)
+
+
+def borne_out(raw, san):
+    """The print bears the move san out a second time: it shows a check sign
+    and san gives check."""
+    return shows_check(raw) and san[-1:] in "+#"
 
 
 def agrees_here(raw, san, fen, glyphs=None):
     """The move san agrees with raw, read literally or, where the literal
     reading is no legal move in the position fen, read with a twin slip that
     leaves san the one legal move it shows (of the piece the book's glyph
-    table gives the figurine's junk, where it gives one)."""
-    if agrees(raw, san):
+    table gives the figurine's junk, where it gives one, and giving check
+    where the print shows a check sign). The twin file letters b and h
+    count only for a move that the print bears out a second time (borne_out),
+    and that is the one such move."""
+    lig = ligature_move(raw, glyphs)
+    if lig is not None:
+        # junk for a piece and its file, and a rank: that piece's move to
+        # that square, taking nothing (a capture's mark would stand between)
+        return bool(san) and "x" not in san and SQ.findall(san.split("=")[0])[-1:] == [lig[1]] \
+            and (san[:1] if san[:1] in "KQRBN" else "P") == lig[0]
+    if agrees(raw, san, glyphs):
         return True
     if not fen or not san or san.startswith("O-O"):
         return False
@@ -229,18 +456,28 @@ def agrees_here(raw, san, fen, glyphs=None):
     frm = {m: chess.square_name(mv.from_square) for m, mv in zip(legal, moves)}
     # a move the print shows literally blocks the twin readings, unless the
     # figurine's junk names another piece ("i.h6t", a bishop's, is no pawn's h6)
-    sq = squares(_joined(_norm(raw)).replace("'", ""))
-    want = (glyphs or {}).get(_joined(_norm(raw)).replace("'", "")[:sq[-1][0]].rstrip("x")) if sq else None
-    if any(agrees(raw, m) and (not want or (m[:1] if m[:1] in "KQRBN" else "P") == want)
-           for m in legal):
+    text = _joined(_norm(raw)).replace("'", "")
+    sq = squares(text)
+    want = (glyphs or {}).get(printed_junk(_joined(_norm(raw)), len(text[:sq[-1][0]].rstrip("x")))) \
+        if sq else None
+    # (in long notation, a move the print shows is one from the square it names)
+    lm = long_move(text)
+    if any(agrees(raw, m, glyphs) and (not lm or frm[m] in lm[0])
+           and (not want or (m[:1] if m[:1] in "KQRBN" else "P") == want) for m in legal):
         return False
-    return [m for m in legal if twin_agrees(raw, m, glyphs, frm[m])] == [san]
+    cands = [m for m in legal if twin_agrees(raw, m, glyphs, frm[m])]
+    if shows_check(text):
+        cands = [m for m in cands if m[-1:] in "+#"]
+    if cands == [san]:
+        return True
+    return [m for m in legal if twin_agrees(raw, m, glyphs, frm[m], wide=True)
+            and borne_out(text, m)] == [san]
 
 
-def score(book, twins=False):
+def score(book, twins=False, counts=None):
     nodes = book["nodes"]
     good = {}
-    glyphs = glyph_pieces(book) if twins else {}
+    glyphs = glyph_pieces(book, counts) if twins else {}
 
     def fen_before(nid):
         p = nodes[nid].get("parent")
@@ -304,7 +541,9 @@ def main():
             if not (books.cache_dir(c) / f"{name}.json").exists():
                 row += f"{'-':>26}"
                 continue
-            s = score(books.load(name, code=c), twins=name in TWIN_BOOKS)
+            twins = name in TWIN_BOOKS
+            s = score(books.load(name, code=c), twins=twins,
+                      counts=glyph_counts(name, c) if twins else None)
             out.setdefault(c, {})[name] = s
             tot[c][0] += s["tokens"]; tot[c][1] += s["read"]; tot[c][2] += s["wrong"]
             row += f"{s['rate']:>9}% ({s['read']}/{s['tokens']}, {s['wrong']} wrong)".rjust(26)

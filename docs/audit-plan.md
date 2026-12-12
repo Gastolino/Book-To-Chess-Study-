@@ -8,12 +8,12 @@ below taken again, so that every cycle shows what it gained.
 
 | measure | how it is taken | start | now | target |
 |---|---|---|---|---|
-| Success rate, all books | `tools/audit/score.py`: printed moves shown green and read as printed, with the whole line before them | 62.5% | 81.2% | **85%** |
+| Success rate, all books | `tools/audit/score.py`: printed moves shown green and read as printed, with the whole line before them | 62.5% | 82.6% | **85%** |
 | Success rate, each book | the same, book by book | see below | see below | **85% each** |
 | Problems solved | confirmed findings whose causes are fixed and merged | 0 of 140 | 10 of 140 | **119 of 140 (85%)** |
-| Silent errors | green moves that the print contradicts (`score.py`, "wrong") | 1,001 | 225 | **under 100** |
+| Silent errors | green moves that the print contradicts (`score.py`, "wrong") | 1,001 | 74 | **under 100** |
 | App failures | confirmed app findings still open | 7 | 0 | **0** |
-| Tests | the fast suite and the browser tests | pass | pass | **pass, every cycle** |
+| Tests | the fast suite and the browser tests | pass | pass, but for four tests that fail on f9cfaa4 already | **pass, every cycle** |
 
 The success rate of each book, and the milestone each book must reach:
 
@@ -22,12 +22,12 @@ The success rate of each book, and the milestone each book must reach:
 | Ivanchuk (the control) | 100.0% | 100.0% | 100% | 100% | 100% |
 | Alekhine | 86.9% | 93.7% | 88% | 90% | 90% |
 | Tangborn | 75.3% | 92.7% | 82% | 85% | 85% |
-| Grand Prix | 67.6% | 87.8% | 75% | 82% | 85% |
-| Primer | 61.0% | 75.8% | 68% | 78% | 85% |
-| KIA | 44.7% | 71.5% | 62% | 75% | 85% |
-| Planning | 29.6% | 49.4% | 45% | 65% | 85% |
-| Brunthaler | 0.0% | 73.9% | 30% | 60% | 85% |
-| **All books** | 62.5% | 81.2% | **70%** | **78%** | **85%** |
+| Grand Prix | 67.6% | 89.7% | 75% | 82% | 85% |
+| Primer | 61.0% | 79.7% | 68% | 78% | 85% |
+| KIA | 44.7% | 72.8% | 62% | 75% | 85% |
+| Planning | 29.6% | 49.9% | 45% | 65% | 85% |
+| Brunthaler | 0.0% | 78.1% | 30% | 60% | 85% |
+| **All books** | 62.5% | 82.6% | **70%** | **78%** | **85%** |
 
 A fix that lowers any book's rate is sent back, unless the pages show
 that the moves it loses were wrong.
@@ -71,20 +71,40 @@ as old ones go out.
 | 2 | Five fixes merged: Tangborn's running heads, the b/h and c/e twins decided by a diagram, taps after a gap, the eye on the phone, saving the reading. The other causes of the cycle stopped at the usage limit and move to cycle 3. From here on, one fixer works at a time and scripts check each fix | done: 66.5% |
 | 3 | Seven causes fixed, one fixer at a time, checked by scripts: Brunthaler's captions, split squares and moves font (0% to 53%); KIA's glued moves and moves at a line's end (53% to 56%); printed move numbers anchor the line; Planning's numbers beside a board, ClearScan's signs for f3 and f1, and wide boards (36% to 44%); Undo at a missing move and the silent board. The score learnt OCR's split squares and ClearScan's square signs | done: 70.7% |
 | 4 | Brunthaler and Tangborn: the white queen on a dark square read as a black piece, the side-to-move marker. KIA and Grand Prix: a diagram that contradicts its line corrects it. Primer: move numbers in OCR forms, capture marks swallowed by the figurine. The score learnt "C4" for c4 and, in the scanned books, OCR's twin letters where the print is no legal move (70.9% to 73.9% on the same readings). Then: notes after a diagram hang from the line that starts there; the game goes on from the diagram before its next move, across notes or an Exercise box; "13 .. .f6" is a pawn's move; an old reading of the decoder returns only if it read its own token nearly as well. The score learnt the Primer's lost f-file letter and a figurine's junk, and dropped the b/h and c/e twins, which hid wrong moves (KIA pp. 95, 144). KIA: Black's moves in the body font and glued numbers; a confident diagram overrules a doubtful line. Brunthaler: boards read with ClearScan's glyphs drawn over them (221 to 312 boards), long notation read by both its squares. Alekhine: Black's numberless move after a heading or an answer (674 moves, no loss). Primer: Black's move number whose dots OCR set apart. A move read through a slip of its square or capture mark turns amber where the line went wrong (silent errors 418 to 294; ten sampled on the page, all wrong as read). The score learnt the Primer's "ffi" for f8. Tried and left out: placing a run around one unreadable move (two runs placed, no gain). KIA: a game goes on from a diagram among its unplaced moves; OCR's letters for a move number read by the numbering around them; a line goes on from a sure diagram whose next moves read from it. Checked on the page and left as they are: amber twin guesses (8 of the 15 costliest are right, so the score's rate is a lower bound) and the fill of a failed move (already chosen with the moves after it). Numbered threats shown as variations; a note run goes on from a deeper variation printed before it; prose moves after a colon or an if-clause, intended moves and a plan noun's moves read as lines, long square brackets stay open; typeset games read past a misprinted move number and a number in its own font (Tangborn 89.5% to 92.7%); a piece letter read as another piece is guessed, not green. Alekhine: a game named in a note across a line break is no header (92.2% to 93.7%). KIA: a move beside a question's shaded box is no coordinate; a note's first move read through a slip is guessed (silent errors 264 to 225). Not merged: Planning's moves under a board (lost rate), runs with one unreadable move (no gain). | paused at the owner's request: 81.2% |
-| 5 | Hunt on the three lowest books; fixes by cost | |
+| 5 | Three lanes, merged on `claude/cycle5`. Decode: a move read through a slip of its square, with a printed square left over, or through a promotion's print that promotes nothing is guessed, not green, unless a check sign, a capture mark or the square the piece leaves bears it out; OCR's "Yz-Yz" is the half-point result; a font's glyph that draws another rank than its text layer names reads as the rank the moves show; junk for a piece and its file together, with a rank after it, is that piece's move (silent errors 154 to 74). Place: moves that end in a sentence after a line of moves are read as moves; a line naming the players after their colour boxes is the game's header (Brunthaler +17, Grand Prix +11). EPUB: the Kasparov EPUB reads (77.9% to 96.6%, measured apart from the eight books): boards saved with white space round them, one board per place of a picture, Cyrillic letters drawn like Latin ones, quotation marks split off a move, a bracketed note in the body font is a variation, a move number and castling above a board are the game's move (Primer +12, Planning +4). The score learnt, apart from the reading: the whole glyph table, promotions, long notation, the f-file's "fl" and the b/h twins only where a check sign bears them out, never c for e (81.2% to 82.1% on the same readings, silent errors counted 225 to 154). Not merged by the review: guessed first moves in KIA (+41 read, 4 fewer wrong) and the Primer (+43, 10 fewer wrong), failed moves after a gap (+69, one more wrong, right on the page), unnumbered first moves (+71, one more wrong, right on the page), illegal moves where numbered (+681, one fewer wrong, its first three commits not proven one by one); guessed first moves in Planning (diagnosed, mostly the text layer's own letters: no fix), threats and the shapes retry (nothing passed the gate) | done: 82.6% |
 | 6 and after | Fixes by cost, a hunt every second cycle, until every target is met and the owner says "thanks" | |
 
-## Where things stand (paused)
+## Where things stand
 
-- `claude/cycle4` (832c7a0 and this note) holds every merged fix; all
-  books 81.2%, 225 silent errors. Its last merge (KIA, 832c7a0) passed its
-  fixer's test files; the remaining app and thread files were not run on it.
-- `claude/audit-fixes` (f8fd754) is the last head on which every test file
-  passed: 81.0%, 264 silent errors.
-- Open, measured: KIA "!" read as "l" (branch `audit/bang-as-l`, work in
-  progress, unmeasured); Planning moves that ClearScan kept as pictures
-  (about 100; need OCR of the pictures); KIA pp158-159 line through an
-  ambiguous 12...Kf8; gpa "1" for 7 in the bold font (scorer).
+- `claude/cycle5` holds every merged fix: the decode, place and EPUB lanes
+  of cycle 5 on top of cycle 4 (f9cfaa4). All eight books were read on its
+  code (fe861637a9ec): all books 82.6% (52,809 of 63,899), 74 silent
+  errors, against 82.1% (52,441) and 154 on cycle 4's code with the same
+  score. Each merge was read and scored on its own: decode +324 read and
+  80 fewer wrong, place +28, EPUB +16, none with more wrong. Nothing was
+  reverted.
+- The score changed in this cycle, so the rates are not comparable with
+  cycle 4's 81.2%: on cycle 4's reading the new score gives 82.1% and 154
+  wrong (the old one 81.2% and 225).
+- Every test file was run on the head. Four tests fail, all of them on
+  f9cfaa4 as well: `test_figshapes.py::test_build_reads_the_figurines` and
+  `::test_corpus_figurine_truth[brunthaler]` (the book has no figurine
+  shapes), `test_reader.py::test_primer_reader_in_chromium` (ArrowRight
+  after choosing the line L414 on page 251 does not move) and
+  `::test_puzzles_in_chromium` ("solution in words covered"). The EPUB
+  lane repaired the three puzzle and EPUB tests that failed under PyMuPDF
+  1.28.2.
+- The 85% target is not reached. Below it: Planning 49.9%, KIA 72.8%,
+  Brunthaler 78.1%, the Primer 79.7%.
+- Open, measured, not merged: KIA's "!" read as 1, l or I
+  (`audit/c5-kia-guess`, +41), the Primer's guessed first moves
+  (`audit/c5-primer-guess`, +43), failed moves after a gap (+69, one more
+  wrong that the page shows right), unnumbered first moves
+  (`audit/c5-unnumbered-first`, +71, the same), illegal moves where
+  numbered (+681 on its own base). Planning's guessed first moves are
+  mostly the text layer's own letters ("b4" printed h4, "83" for a3), which
+  neither the reading nor the score can confirm; Planning moves that
+  ClearScan kept as pictures still need OCR of the pictures.
 - `tools/audit/why.py CODE BOOK` groups each book's unread moves by cause.
 
 ## Where things are
