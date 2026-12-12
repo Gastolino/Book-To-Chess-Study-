@@ -130,6 +130,69 @@ squares and piece letters with the text layer, and these text layers
 have slips the score was not taught (Silman's ClearScan sets f3 as "B" or
 "8": "NB" prints Nf3).
 
+**The score on these books, checked on the page** (each allowance its own
+commit, no reading changed). Silman's ClearScan sets f3 as "B" after a
+piece letter ("NB" prints Nf3: pp. 195, 476, 483, 488, 577) and as "8"
+alone for a pawn (pp. 359, 483, 549, 553, 577); the score reads both in
+every book (the Primer p255 has one wrong fewer). Dvoretsky prints a pawn's
+capture by its two files ("2 ef gf 3 g4!", pp. 40, 71, 116, 222): the
+score reads such a word as that capture in Dvoretsky only (`FILES_BOOKS`).
+Tal's OCR twins ("rs" for f5) show the printed move (the previous fixer's
+pages, upheld by its reviewer): Tal counts among the scanned books. Silman
+does not: its twins let a word pass (p466 prints "16.Bf6 White's now a
+piece up", read as a green 16...Re8), and no twin reads a possessive word
+as a move any more. Super-GM's figurine font reads as piece letters; its
+puzzle tables are pictures (p120), whose moves have no box and are not
+counted. With this score, cycle 5's reading gives Dvoretsky 15.9%, Silman
+83.1%, Tal 37.1%; the eight books 82.6% and 73 wrong (one fewer than
+cycle 5's score, the Primer p255).
+
+**After the fixes of cycle 6** (branch `audit/c6-unseen-books`, read on
+2026-12-12, digest b06dd03d5ded), scored with the branch's `score.py`;
+misplaced by the path check of `audit/c6-path-check` with the same
+allowances (`audit/c6-unseen-score-path`):
+
+| book | cycle 5 (fe861637a9ec) | after (b06dd03d5ded) | wrong | misplaced |
+|---|---|---|---|---|
+| `dvoretsky` | 15.9% (6,658 / 41,959) | 26.9% (11,466 / 42,641) | 144 to 130 | 1,485 to 1,309 |
+| `silman` | 83.1% (24,835 / 29,882) | 85.5% (25,564 / 29,885) | 26 to 27 | 607 to 629 |
+| `tal` | 37.1% (7,821 / 21,083) | 44.1% (9,304 / 21,095) | 57 to 57 | 332 to 237 |
+| `supergm` | the reading fails | 75.8% (11,800 / 15,561) | 1 | 798 |
+| the eight books | 82.6% (52,809 / 63,899) | 82.7% (52,837 / 63,899) | 73 to 73 | 1,114 to 1,113 |
+
+Under cycle 5's own `score.py` the eight books go from 52,809 and 74 wrong
+to 52,837 and 74 wrong, no book lower (KIA +27, Grand Prix +1).
+
+By cause, each read on its own step:
+
+| cause | where | gain |
+|---|---|---|
+| a superscript digit ("²") at the margin taken for a page number: `ValueError` | `pdftext._page_number` | Super-GM 0 to 11,788 read |
+| a small square picture of a whole board taken for part of one; a clear outline outvoted by the games' squares; both queens of a book in one group of drawings; an endgame manual's boards turned round by the games' squares | `selection`, `stage1_inspect`, `boards` | Dvoretsky +3,212, Tal +1,483, Silman +729, KIA +27 (p347), Super-GM +12 |
+| two readings of a run that cost the same chosen by the noise of the glyph table (KIA p52 "6 c3 Nc6 7 Bd3 Nc6", one Nc6 misprinted) | `movetext._search` | KIA p52 kept as cycle 5 read it; Grand Prix +1 (p172) |
+| a pawn's capture printed by its two files ("ed"), learnt from a book that prints ten or more after a move number | `movetext`, `assemble.book_numbering` | Dvoretsky +1,596 |
+
+Losses looked at on the page: Tal pp. 358-359 (the board now read right
+meets "13...Re8", which the text layer lacks, and 33 moves of p359 are
+left unplaced); Dvoretsky p301 and 212 more green moves left unattached
+once a bracket of two-file captures reads as moves ("1 g5? d4! 2 Nb5 (2 gf
+dc 3 bc a4) 2...d3!" is no longer tied to its diagram); Silman p495 (22
+moves the path check counts as misplaced: a board now read gives a line
+whose amber 26.Qxd6, printed "Rxd6", is followed by green moves).
+
+What is left, by `why.py` on b06dd03d5ded (the board commits' reading for
+Tal, Silman and Super-GM, which the two-file step leaves as they are):
+moves not legal where the numbering puts them (Tal 1,767, Silman 933,
+Super-GM 1,329), failed moves (Tal 1,766, Silman 287, Super-GM 225), lines
+after a heading or other moves (Tal 1,265, Super-GM 991), lines from a
+diagram the selection leaves out (Tal 785, Silman 279), a first move
+without a number (Silman 264). Dvoretsky (33,125 unread): lines after a
+heading or other moves (6,889), failed moves (3,473), moves not legal where
+the numbering puts them (3,370), a diagram's line that does not reach the
+move's number (4,774); its figurines are control characters per font
+("\x03b7" for Kb7), read through the glyph table, and the path check takes
+its ClearScan text for type.
+
 ## Where things are
 
 - The auditor: `tools/audit/`, `.claude/workflows/book-audit.js`,
