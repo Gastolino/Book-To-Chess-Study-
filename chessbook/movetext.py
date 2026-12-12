@@ -914,15 +914,6 @@ _BANG_RE = re.compile(r"[a-h£][1-8sSB][1lI]$")
 _TAIL_SQUARE_RE = re.compile(r"[a-h£][1-8sS]")
 
 
-def _capture_in_promotion(p) -> bool:
-    """True when the text that the parse p keeps for a promotion's piece holds
-    a capture mark: the move's own, printed before its square ("1i'xb7" is
-    Qxb7, never a queen's move to the 7th rank with "'xb7" left over, the "i"
-    of the figurine's junk taken for the rank). A promotion's piece holds no
-    capture mark, so the print's capture mark and file bind the reading."""
-    return bool(p is not None and p.promo and any(c in "xX×" for c in p.promo))
-
-
 def _failed_square_read(prs) -> tuple:
     """The characters that prs, the reading through which a failed token's
     move is assumed, read as the move's square, (file, rank), from which the
@@ -935,7 +926,7 @@ def _failed_square_read(prs) -> tuple:
     after it allow, taught a file letter lost before a rank that the print
     never lost (planning's assumed 13...Qxd1 taught the d-file, and its next
     "1i'xb7" read as a queen's move to d7) and a rank read from the junk."""
-    if prs is None or _capture_in_promotion(prs):
+    if prs is None or (prs.promo and any(c in "xX×" for c in prs.promo)):
         return (None, None)
     return (prs.fch, prs.rch)
 
@@ -1138,8 +1129,6 @@ class _Scorer:
         mask = 0
         g = self.glyphs
         for p in parsed.parses:
-            if _capture_in_promotion(p):
-                continue        # the print's capture mark is the move's: no promotion's piece
             if p.whole:
                 if not g.exact:
                     for sq, a in p.dest.items():
