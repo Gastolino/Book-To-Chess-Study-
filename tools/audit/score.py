@@ -19,7 +19,7 @@ ClearScan's signs for f3 and f1 after a figurine: "tLlo", "tLlfJ", "tLln")
 read as the square they show, and so does "C4" for c4 (the gpa and KIA
 text layers), Silman's ClearScan sign "B" for f3 after a piece ("NB" for Nf3)
 and its "8" alone for a pawn's f3. In the scanned books (Planning, KIA, the
-Primer, Brunthaler, Silman), a letter
+Primer, Brunthaler, Silman, Tal), a letter
 that OCR prints for a file but that is no file ("t", "H" or "U" for f, "k"
 for c) reads as that file only where the print, read literally, is no legal move in the position
 and the twin leaves the program's move as the one legal move it shows; a
@@ -198,7 +198,11 @@ def agrees(raw, san, glyphs=None):
 
 # The scanned books, whose text layer is OCR's: only there may a letter be
 # another letter's twin.
-TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler", "silman"}
+# Tal's Life and Games is ClearScan's too ("rs" prints f5, ":rs" Rf8, "lt:Jxfl"
+# Nxf7: pp. 129, 178, 229, 267, 275, 302, 350, 401). Dvoretsky's Endgame Manual
+# is not counted among them: its twins let wrong moves pass (p333 reads the
+# queen of "a1Q" as Kf1, p359 the printed "Rf1+" as Rf7+).
+TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler", "silman", "tal"}
 
 # OCR's slips that change a square's letter into another square's letter
 # (b/h and c/e in ClearScan, "t" for f, "C" for c, "fl" for f1, f2 or f7): such a

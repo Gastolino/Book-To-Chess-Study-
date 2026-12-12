@@ -162,3 +162,13 @@ def test_clearscan_signs_for_f3():
     # "Rxh2"): no f3
     assert not score.agrees("B", "f3")
     assert not score.agrees("NB", "Nf6")
+
+
+def test_the_scanned_books_of_the_unseen_four():
+    # Tal's text layer is ClearScan's OCR, whose twins show the printed
+    # move ("rs" for f5, p267 "12 f5"; ":rs" for Rf8, p401): a scanned book.
+    # Dvoretsky's is not counted so: its twins let wrong moves pass.
+    assert {"silman", "tal"} <= score.TWIN_BOOKS
+    assert "dvoretsky" not in score.TWIN_BOOKS and "supergm" not in score.TWIN_BOOKS
+    fen = "r6k/8/8/8/8/8/8/6K1 b - - 0 1"
+    assert not score.agrees(":rs", "Rf8") and score.agrees_here(":rs", "Rf8", fen)
