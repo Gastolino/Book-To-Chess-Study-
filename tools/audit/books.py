@@ -29,7 +29,8 @@ if str(ROOT) not in sys.path:
 
 READING_FILES = ("chessbook/assemble.py", "chessbook/movetext.py", "chessbook/boards.py",
                  "chessbook/figshapes.py", "chessbook/figurines.py", "chessbook/pdftext.py",
-                 "chessbook/textdiagram.py", "chessbook/selection.py", "chessbook/corrections.py",
+                 "chessbook/textdiagram.py", "chessbook/typepictures.py", "chessbook/selection.py",
+                 "chessbook/corrections.py",
                  "chessbook/live.py", "chessbook/region.py", "chessbook/assets", "stage1_inspect.py")
 
 

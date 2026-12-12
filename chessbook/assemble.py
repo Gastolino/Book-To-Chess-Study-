@@ -1218,6 +1218,16 @@ class _Stream:
         i = max(bisect.bisect_right(self.starts, off) - 1, 0)
         return self.lines[i].page if self.lines else None
 
+    def pictured(self, s, e):
+        """True when characters s..e stand in a line that the text layer kept
+        only as a picture and the program read (pdftext "picture")."""
+        i = bisect.bisect_right(self.starts, s) - 1
+        while 0 <= i < len(self.lines) and self.lines[i].start < e:
+            if self.lines[i].line.get("picture"):
+                return True
+            i += 1
+        return False
+
 
 # ---------------------------------------------------------------- the builder
 
@@ -3981,6 +3991,11 @@ class _Builder:
                 self.nodes[nid]["corrected"] = "move"
             elif self.named_piece(tok, d):
                 self.nodes[nid]["corrected"] = "symbol"
+            if self.nodes[nid]["status"] == "ok" and not tok.forced \
+                    and self.st.pictured(tok.start, tok.end):
+                # the text layer kept the move only as a picture, which the
+                # program read (typepictures.py): its reading, not the print's text
+                self.nodes[nid]["status"] = "guessed"
         else:
             assumed = d.alternatives[0] if d.alternatives else None
             uci = None
