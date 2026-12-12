@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from chessbook import corrections as fixes  # noqa: E402
 from chessbook import reader  # noqa: E402
-from chessbook.assemble import build_book  # noqa: E402
+from chessbook.assemble import build_book, own_node_id  # noqa: E402
 from chessbook.movetext import junk_prefix  # noqa: E402
 from test_assemble import ENDING_FEN, line_titled, main_line, make_book  # noqa: E402
 
@@ -859,13 +859,18 @@ def test_the_builder_plays_the_readers_own_line_from_a_diagram(lone):
     # the first variation is the main line; those that begin alike share their first moves
     assert own_tree(fixed) == [(0, None, True), (1, "h3", True), (2, "h6", True), (3, "Ra8+", True),
                                (2, "g6", False), (1, "Kf1", False)]
-    # the ids the reader's page builds them with (review_js ownBuild): the line's, in the order played
+    # the ids the reader's page builds them with (review_js ownBuild): the line's, and for each move a
+    # hash of the moves that lead to it, so that a move keeps its id when the reader adds others
     assert fixed["nodes"]["own-p9-1.1"]["parent"] is None
-    assert [fixed["nodes"][f"own-p9-1.{k}"]["san"] for k in range(2, 7)] == ["h3", "h6", "Ra8+", "g6", "Kf1"]
+    for path in (["h3"], ["h3", "h6"], ["h3", "h6", "Ra8+"], ["h3", "g6"], ["Kf1"]):
+        assert fixed["nodes"][own_node_id("own-p9-1", path)]["san"] == path[-1], path
+    assert own_node_id("own-p9-1", ["h3", "h6", "Ra8+"]) == own_node_id("own-p9-1", ["h3", "h6", "Ra8"])
+    assert own_node_id("own-p9-1", ["h3", "g6"]) != own_node_id("own-p9-1", ["h3", "h6"])
+    assert own_node_id("own-p9-1", ["h3"]) == "own-p9-1.m13gpht8"     # (the same in review_js ownNodeId)
     for nid, n in fixed["nodes"].items():
         if n["line"] == "own-p9-1" and n["parent"] is not None:
             assert n["corrected"] == "added" and n["added"] == "p9-1" and n["page"] == 9 and not n.get("key")
-    h6 = fixed["nodes"]["own-p9-1.3"]
+    h6 = fixed["nodes"][own_node_id("own-p9-1", ["h3", "h6"])]
     assert h6["number"] == 1 and h6["black"] and h6["fen"].startswith("6k1/5pp1/7p/")
     # the diagram names its line; no mark of a page changes
     assert diagram_of(fixed, "p9-1")["lines"] == ["own-p9-1"]
@@ -897,7 +902,7 @@ def test_an_own_line_takes_its_side_and_leaves_out_moves_that_are_not_legal(lone
     # Black to move, as the reader chose
     fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "b", "lines": [["Kf8", "Ra8+", "Ke7"]]}}})
     assert own_tree(fixed) == [(0, None, True), (1, "Kf8", True), (2, "Ra8+", True), (3, "Ke7", True)]
-    first = fixed["nodes"]["own-p9-1.2"]
+    first = fixed["nodes"][own_node_id("own-p9-1", ["Kf8"])]
     assert first["number"] == 1 and first["black"]
     # without a side the reader chose, the caption's or the board's marker gives it
     reading = {"fen": LONE_FEN.replace(" w ", " b "), "turn": "b", "turn_from": "marker", "doubtful": []}
@@ -916,6 +921,31 @@ def test_an_own_line_takes_its_side_and_leaves_out_moves_that_are_not_legal(lone
     fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "b"}}})
     assert fixed["corrections"]["own"] == {"p9-1": {"turn": "b"}}
     assert not any(L.get("own") for L in fixed["lines"]) and diagram_of(fixed, "p9-1")["lines"] == []
+
+
+def test_an_own_line_never_starts_with_the_other_king_in_check(lone):
+    tmp, pdf, _, _ = lone
+    # the white rook on g1 checks the black king on g8: White cannot be to move
+    check = "6k1/5p1p/8/8/8/8/5P1P/6RK w - - 0 1"
+    fens = dict(LONE_FENS, **{"p9-1": check})
+    # the side the reader chose is not possible: the only side that is plays, and a king is never taken
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "w", "lines": [["Rxg8"], ["Kf8"]]}}}, fens=fens)
+    L = next(x for x in fixed["lines"] if x.get("own"))
+    assert L["start_fen"] == "6k1/5p1p/8/8/8/8/5P1P/6RK b - - 0 1"
+    assert own_tree(fixed) == [(0, None, True), (1, "Kf8", True)]
+    assert "starts with Rxg8, which is not a legal move for Black there" in L["start_note"]
+    # with no side chosen, the only side that is possible
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"lines": [["Kh8"]]}}}, fens=fens)
+    assert own_tree(fixed) == [(0, None, True), (1, "Kh8", True)]
+    # the side the book prints is not possible: the position cannot occur, and no line starts from it
+    reading = {"fen": check, "turn": "w", "turn_from": "caption", "doubtful": []}
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"lines": [["Kf8"]]}}}, fens=fens, readings={"p9-1": reading})
+    assert not any(L.get("own") for L in fixed["lines"])
+    # both kings in check: no side can be to move
+    both = "6k1/5p1r/8/8/8/8/5P2/6RK w - - 0 1"
+    fixed = rebuild_lone(tmp, pdf, {"own": {"p9-1": {"turn": "b", "lines": [["Kf8"]]}}},
+                         fens=dict(LONE_FENS, **{"p9-1": both}))
+    assert not any(L.get("own") for L in fixed["lines"])
 
 
 def test_an_own_line_needs_a_position_the_reader_may_set_up(lone):
@@ -954,14 +984,15 @@ def test_own_lines_apply_live_as_a_fresh_build(lone):
     assert res["lines"] == ["own-p9-1"] and res["removed"] == []
     patch, new = live.chapter_patch(book, ch, old)
     assert patch["lines"]["own-p9-1"]["own"] and patch["corrections"]["own"] == fix["own"]
-    assert patch["nodes"]["own-p9-1.2"]["san"] == "h3" and patch["nodes"]["own-p9-1.2"]["added"] == "p9-1"
+    h3 = own_node_id("own-p9-1", ["h3"])
+    assert patch["nodes"][h3]["san"] == "h3" and patch["nodes"][h3]["added"] == "p9-1"
     assert patch["pages"]["9"]["diagrams"][0]["lines"] == ["own-p9-1"]
     assert "Your line from Diagram 3" in patch["pgn"]
     # longer, with a variation: the moves keep their ids
     fix = {"own": {"p9-1": {"turn": "w", "lines": [["h3", "h6", "Ra8+"], ["h3", "g6"]]}}}
     live.apply(state, book, fix)
     patch, new = live.chapter_patch(book, ch, new)
-    assert not patch["removed"] and new["nodes"]["own-p9-1.2"]["san"] == "h3"
+    assert not patch["removed"] and new["nodes"][h3]["san"] == "h3"
     fresh = rebuild_lone(tmp, pdf, fix)
     assert own_tree(book) == own_tree(fresh)
     mine = {k: v for k, v in book["nodes"].items() if v["line"] == "own-p9-1"}
@@ -977,6 +1008,6 @@ def test_own_lines_apply_live_as_a_fresh_build(lone):
     # removed: the line goes
     live.apply(state, book, {})
     patch, _ = live.chapter_patch(book, ch, new)
-    assert "own-p9-1" not in patch["lines"] and "own-p9-1.2" in patch["removed"]
+    assert "own-p9-1" not in patch["lines"] and h3 in patch["removed"]
     assert diagram_of(book, "p9-1")["lines"] == []
     assert book["stats"]["corrected"]["added_moves"] == 0

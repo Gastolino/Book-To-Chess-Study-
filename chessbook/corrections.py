@@ -134,7 +134,11 @@ own          a diagram id and the reader's own line from its position: moves
              out, or could not read until the reader set the position up).
              "turn" is the side to move the reader played with ("w" or
              "b"); without it the diagram's reading gives it (its caption, a
-             marker beside the board, or the position the reader gave).
+             marker beside the board, or the position the reader gave), else
+             the only side that can be to move. A side to move that could
+             take the other side's king is never played: the only side that
+             can be to move plays instead, and where the side the book prints
+             cannot be, or neither can, no line starts from the diagram.
              "lines" holds the reader's variations from that position, each a
              list of moves in SAN; the first is the line's main line, and
              variations that begin alike share their first moves, as in

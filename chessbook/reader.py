@@ -464,6 +464,17 @@ body:not(.reading) .offpage{display:none}
 .dfree{display:grid;gap:6px}
 .dfree p{margin:0}
 .reading .nrtool{display:none}
+/* (the panel's board as wide as the board it gives way to after the first move) */
+.dpanel > .boardwrap{width:100%}
+/* a move typed: on the panel of a diagram no line reaches, and beside the reader's own line */
+.dfree .lab,#info .lab{color:var(--muted)}
+.dfree .typed,#info .typed{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+#info .typed{margin-top:8px}
+.dfree input[type=text],#info input[type=text]{width:10em;text-align:left;
+font-family:"Geist Mono",ui-monospace,Menlo,Consolas,monospace}
+.dfree .choices:empty,#info .choices:empty{display:none}
+#info .choices{margin-top:6px}
+@media (pointer:coarse){.dfree .tb,#fixadded{min-height:44px;padding:12px 0}}
 .dhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:8px}
 .links{list-style:none;margin:0;padding:0}
 .links li{margin:2px 0}
@@ -643,9 +654,11 @@ const IMG = JSON.parse(document.getElementById("images").textContent);
 window.READER = D;
 const $ = (id) => document.getElementById(id);
 const S = {page: null, node: null, line: null, flip: false, diagram: null, mini: null,
-  at: null, last: null, wanted: null, dfen: null};
+  at: null, last: null, wanted: null, dfen: null, flipLine: null, flipBack: false};
 // mini: the "Board" button of the phone's bar (null: on while a move or diagram is shown)
 // dfen: the position the diagram panel's board takes moves from (and the engine reads), or null
+// flipLine: the reader's own line whose diagram turned the board (ownFlip), flipBack: the side the
+// reader had turned it to before
 // at: the box the reader is on, {page, key} (the key of a printed move, which a new reading keeps),
 // or null; last: the last box lit, from which the arrows go on after a step that lit none
 // wanted: the place the hash asked for that this reading does not hold yet, {page, node, key}
@@ -653,12 +666,13 @@ const S = {page: null, node: null, line: null, flip: false, diagram: null, mini:
 // "w", "b" or "both"); seen: the moves reached, which show (not stored: a reload covers the rest);
 // timer: the book's reply to come
 const HM = {on: false, side: "first", seen: new Set(), timer: 0};
-// a move is hidden while the mode is on and the reader has not reached it; a line's start never is.
+// a move is hidden while the mode is on and the reader has not reached it; a line's start never is,
+// nor a move of the reader's own line from a diagram (the book has no move there to check against).
 // Puzzle mode hides with the same cover the moves of the solutions whose answers the reader has not
 // checked (pzHidden, chessbook/puzzle_js.py)
 function hidden(id){
   const n = D.nodes[id];
-  return !!n && n.parent != null && ((HM.on && !HM.seen.has(id)) || pzHidden(id));
+  return !!n && n.parent != null && !ownOf(id) && ((HM.on && !HM.seen.has(id)) || pzHidden(id));
 }
 function seedSeen(){ for (let id = S.node; id != null && D.nodes[id]; id = D.nodes[id].parent) HM.seen.add(id); }
 const imgCache = {};
@@ -890,8 +904,10 @@ function setState(){
   // (while the thread asks for a move, the bar names the move its board shows)
   if (TH.on && TH.fen) { threadLabel(); return; }
   if (PZ.id && PZ.items[PZ.id]) { t.textContent = pzName(PZ.items[PZ.id]); return; }
-  if (S.node) t.innerHTML = D.nodes[S.node].parent == null ? "Start position" :
-    "<span class=n>" + moveHtml(S.node, true) + "</span>";
+  // (a move of the reader's own line from a diagram carries the dot of a move added by you, as in the move
+  // list: on a phone the page's message may be out of sight)
+  if (S.node) t.innerHTML = (ownOf(S.node) ? "<i class='dot st-added' title='" + esc(D.words.added) + "'></i>" : "") +
+    (D.nodes[S.node].parent == null ? "Start position" : "<span class=n>" + moveHtml(S.node, true) + "</span>");
   else if (S.diagram) t.textContent = cap(diagramLabel(S.diagram));
   else t.innerHTML = "<span class=muted>No move chosen</span>";
 }
@@ -902,7 +918,9 @@ function setState(){
 // back in the hash ("#at=PAGE:NODE:KEY&v=...") when it reopens the book where the reader was.
 function readerView(){
   const ps = $("pagescroll"), panel = $("panel"), tree = $("tree");
-  return {page: S.page, node: S.node || null, key: atKey(), label: S.page ? label(S.page) : null, f: S.flip ? 1 : 0,
+  // (f: the side the reader turned the board to, not the side of the reader's own line from a diagram)
+  const flip = S.flipLine ? S.flipBack : S.flip;
+  return {page: S.page, node: S.node || null, key: atKey(), label: S.page ? label(S.page) : null, f: flip ? 1 : 0,
     m: S.mini === null ? null : (S.mini ? 1 : 0), z: ps && ps.classList.contains("zoom") ? 1 : 0,
     y: Math.round(window.scrollY || 0), x: ps ? Math.round(ps.scrollLeft) : 0,
     p: panel ? Math.round(panel.scrollTop) : 0, t: tree ? Math.round(tree.scrollTop) : 0};
@@ -921,7 +939,8 @@ function setZoom(on){
 }
 function applyView(v){
   if (!v) return;
-  if (!!v.f !== S.flip) { S.flip = !!v.f; renderBoard(); }
+  if (S.flipLine) S.flipBack = !!v.f;
+  else if (!!v.f !== S.flip) { S.flip = !!v.f; renderBoard(); }
   if (v.m === 0 || v.m === 1) { S.mini = !!v.m; renderMini(); }
   const ps = $("pagescroll");
   if (v.z && ps && !ps.classList.contains("zoom")) setZoom(true);
@@ -1704,7 +1723,21 @@ function gapBoardNote(id, known){
   return (n.gap ? "The book's text lacks this move." : "The position here is unknown, because the book's text " +
     "lacks a move before it.") + " The board shows the position before the gap" + at + ".";
 }
+// The board of the reader's own line from a diagram is turned as the book prints the diagram (the
+// panel's board is); the reader's own setting comes back when they leave the line. (A turn of the
+// board with the button while in the line holds until then.)
+function ownFlip(){
+  const L = S.line ? D.lines[S.line] : null, own = L && L.own ? L.id : null;
+  if (own === S.flipLine) return;
+  if (own) {
+    if (S.flipLine == null) S.flipBack = S.flip;
+    const [, d] = diagramInfo(L.diagram);
+    S.flip = !!(d && d.reading && d.reading.flipped);
+  } else S.flip = S.flipBack;
+  S.flipLine = own;
+}
 function renderBoard(){
+  ownFlip();
   const [kind, x, note] = boardFor();
   const box = $("board");
   if (kind === "svg") box.innerHTML = x;
@@ -2041,7 +2074,7 @@ function lineMeta(L){
     from = "the initial position";
   else if (L.start_fen) from = "a set position";
   // the diagram's name opens its panel (its reading, Use this diagram, Correct the position)
-  let s = (L.own ? "You play this line" : "The line starts") + (diag ? " from <a href='#' class=dlink data-diagram='" +
+  let s = (L.own ? "Your line starts" : "The line starts") + (diag ? " from <a href='#' class=dlink data-diagram='" +
     esc(L.diagram) + "'>" + esc(diag) + "</a>" : from ? " from " + esc(from) : "") + " on " + esc(pageName(L.page));
   const parts = [];
   if (L.end_page !== L.page) parts.push("runs to " + esc(pageName(L.end_page)));
@@ -2056,8 +2089,12 @@ function renderTree(){
   const L = S.line ? D.lines[S.line] : null;
   const box = $("tree");
   if (!L) {
-    box.innerHTML = "<span class=none>No line is chosen. A click on a move on the page chooses its line.</span>";
-    $("linetitle").textContent = "No line chosen"; $("linemeta").innerHTML = "";
+    // (the panel of a diagram no line reaches: the reader's line from it, to come)
+    const free = S.diagram && freeInfo(S.diagram);
+    box.innerHTML = "<span class=none>" + (free ? "Your moves from this diagram show here." :
+      "No line is chosen. A click on a move on the page chooses its line.") + "</span>";
+    $("linetitle").textContent = free ? "Your line from " + diagramLabel(S.diagram) : "No line chosen";
+    $("linemeta").innerHTML = "";
     $("lsec").classList.add("generic");
     return;
   }
@@ -2070,7 +2107,7 @@ function renderTree(){
   $("lsec").classList.toggle("generic", !L.header);
   $("linemeta").innerHTML = lineMeta(L);
   for (const a of $("linemeta").querySelectorAll(".dlink"))
-    a.addEventListener("click", (e) => { e.preventDefault(); showDiagram(a.dataset.diagram); });
+    a.addEventListener("click", (e) => { e.preventDefault(); showDiagram(a.dataset.diagram, {focus: !e.detail}); });
   hideRefresh();
 }
 function fitTree(){
@@ -2183,9 +2220,14 @@ function renderInfo(){
       if (own && !(RV.edit && RV.edit.kind === "thread"))
         h += "<p class='small rtool'><button class=tb id=fixauto>" + esc(autoWords(S.node)) + "</button></p>";
     }
+    // the reader's own line from a diagram: a move typed goes on from here, as on the board
+    if (L.own && n.fen && !PZ.id) h += typedHtml("ownsan");
   }
+  // (a move typed in the field: the field keeps the focus as the reader goes on)
+  const typing = document.activeElement && document.activeElement.id === "ownsan";
   box.innerHTML = h;
   $("infosec").hidden = !h;
+  if ($("ownsan")) { wireTyped("ownsan", $("board")); if (typing) $("ownsan").focus({preventScroll: true}); }
   if ($("fixthis")) $("fixthis").addEventListener("click", () => openMove(S.node));
   if ($("fixadded")) $("fixadded").addEventListener("click", () => openAdded(S.node));
   if ($("fixgapbtn")) $("fixgapbtn").addEventListener("click", () => openGap(gapKeyOf(S.node)));
@@ -2255,6 +2297,8 @@ function firstLineHere(){
 function step(dir){
   S.wanted = null;
   if (PZ.id) { puzzleStep(dir); return; }
+  // the panel of a diagram no line reaches: the arrows stay on it (its line is the reader's, to come)
+  if (freePanel()) return;
   if (!S.node) {
     const lid = openLine(S.line || firstLineHere());
     if (lid) selectNode(D.lines[lid].root, {at: null, scrollPage: true});
@@ -2262,6 +2306,15 @@ function step(dir){
   }
   const t = stepPlace(placeNow(), dir);
   if (t) selectNode(t.node, {at: t.box, scrollPage: true});
+}
+// the panel of a diagram no line reaches is open with no line of the reader's own yet: what to do
+// instead of a step (true), said on the page
+function freePanel(){
+  const f = S.diagram && !S.line ? freeInfo(S.diagram) : null;
+  if (!f) return false;
+  say(f.impossible || !f.pos ? freeLead(f, diagramInfo(S.diagram)[1], reading()) : !f.turn ?
+    "Choose the side to move first: White to move or Black to move." : "Make a move on the board to play from this position.");
+  return true;
 }
 // a move made on the board that the line holds: the step the right arrow makes, to that move
 function stepTo(id){
@@ -2287,6 +2340,7 @@ function sideStep(dir){
 function toEnd(dir){
   S.wanted = null;
   if (PZ.id) { if (dir < 0) puzzleRestart(); return; }
+  if (freePanel()) return;
   if (!S.line) S.line = firstLineHere();
   S.line = openLine(S.line);
   if (!S.line) return;
@@ -2357,7 +2411,7 @@ function defaultView(){
 // else the reader's own line from it, at its start; in reading mode, and for a diagram no line
 // reaches, the diagram's own panel (its reading, a board to play from, Use this diagram, Correct
 // the position).
-function openDiagram(id){
+function openDiagram(id, opts){
   // puzzle mode: a puzzle's diagram opens the puzzle, and the line of its solution stays hidden
   if (PZ.on && PZ.items[id] && PZ.items[id].here) { puzzleOpen(id); return; }
   const [, d] = diagramInfo(id);
@@ -2369,9 +2423,10 @@ function openDiagram(id){
     const own = ls.find(l => D.lines[l].own);
     if (own) { selectNode(D.lines[own].root, {fromPage: true}); return; }
   }
-  showDiagram(id);
+  showDiagram(id, opts);
 }
-function showDiagram(id){
+// The diagram's panel. opts.focus: the panel takes the focus (the reader opened it from the keyboard)
+function showDiagram(id, opts){
   const [p, d] = diagramInfo(id);
   if (!d) return;
   if (RV.edit) closeFix();
@@ -2398,13 +2453,16 @@ function showDiagram(id){
   $("board").innerHTML = "";  // the diagram view takes the board's place
   const box = $("dpanel");
   const R = d.reading || null;
+  // (the position the reader set up, for a diagram the reader plays from: the reading no longer counts)
+  const given = !!(own || free) && !!(FIX.get("diagrams", id) || d.corrected);
   const doubt = FIX.get("diagrams", id) || d.corrected ? null : R && R.doubtful;
   let h = pos ? "<div class=boardwrap>" + boardSvg(pos, !!(R && R.flipped), null, doubt) + "</div>" : PIC;
-  h += "<div class=dhead><h3>" + esc((d.label ? "Diagram " + d.label : "Unnumbered diagram") + ", " +
+  h += "<div class=dhead><h3 tabindex=-1>" + esc((d.label ? "Diagram " + d.label : "Unnumbered diagram") + ", " +
     pageName(p)) + "</h3><button class=tb id=dclose>Close</button></div>";
   if (free) h += freeWords(d, free);
   const lines = [];
-  if (D.notPosition.indexOf(d.kind) >= 0)
+  if (given) lines.push("You set up this position.");
+  else if (D.notPosition.indexOf(d.kind) >= 0)
     lines.push("The program takes this picture for " + esc(D.kindWords[d.kind]) + ", so no line starts from it.");
   else {
     if (d.kind !== "board" && D.kindWords[d.kind])
@@ -2417,15 +2475,17 @@ function showDiagram(id){
                           : "The program places this diagram after ") +
       "<a href='#node=" + esc(d.after_node) + "' data-goto='" +
       esc(d.after_node) + "' class=n>" + moveHtml(d.after_node, true) + "</a>.");
-  if (d.corrected) lines.push("You gave this position.");
-  if (FIX.get("diagrams", id) && FIX.pending("diagrams", id))
+  if (d.corrected && !given) lines.push("You gave this position.");
+  // (a diagram the reader plays from takes the position at once: no line of the book waits for it)
+  if (!given && FIX.get("diagrams", id) && FIX.pending("diagrams", id))
     lines.push("You have corrected this position. " + esc(applyWords()));
   lines.push("<span id=dpageoff></span>");
   h += "<div class='small muted'>" + lines.map(x => "<p>" + x + "</p>").join("") + "</div>";
   h += "<label class=use><input type=checkbox id=usediag autocomplete=off> Use this diagram</label>";
   // every picture may be corrected: a part of a board, a reading without a king, or a picture the
-  // program took for something else may show a board
-  h += "<p class='small rtool'><button class=tb id=dfix>Correct the position</button></p>";
+  // program took for something else may show a board (a diagram the reader plays from offers it with
+  // the board, above)
+  if (!free) h += "<p class='small rtool'><button class=tb id=dfix>Correct the position</button></p>";
   // the lines that start from the diagram, except the one the panel already names
   const others = (d.lines || []).filter(l => D.lines[l] && l !== S.line);
   if (others.length) {
@@ -2438,15 +2498,15 @@ function showDiagram(id){
   }
   box.innerHTML = h;
   box.hidden = false;
+  if (free) freeLabel(free);
   $("boardarea").classList.add("diagram");
   cropInto(box.querySelector("canvas"), id);
   sizeCoords(box);
   paintBoards();
   diagramState(id);
   $("dclose").addEventListener("click", () => { closeDiagram(); renderBoard(); layoutPanel(false); });
-  if ($("dfix")) $("dfix").addEventListener("click", () => openDiagramFix(id));
-  if ($("dsetup")) $("dsetup").addEventListener("click", () => openDiagramFix(id));
-  for (const b of box.querySelectorAll("[data-turn]")) b.addEventListener("click", () => setOwnTurn(id, b.dataset.turn));
+  if (!free && $("dfix")) $("dfix").addEventListener("click", () => openDiagramFix(id));
+  if (free) wireFree(id);
   $("usediag").addEventListener("change", (e) => {
     // ticking a diagram on a page that is left out uses the page again, as on the contents page
     if (e.target.checked && !SEL.pageOn(p)) SEL.setPages(p, p, true);
@@ -2457,31 +2517,95 @@ function showDiagram(id){
     b.addEventListener("click", (e) => { e.preventDefault(); selectNode(b.dataset.goto, {scrollPage: true}); });
   layoutPanel(false);
   setState();
+  if (opts && opts.focus) focusPanel();
 }
-// what the reader can do with a diagram no line starts from or reaches: play from its position (once
-// the side to move is known), or set its position up first
+// the panel takes the focus (from the keyboard, or once the reader set its position up): the question
+// of the side to move while it waits for an answer, else the panel's heading
+function focusPanel(){
+  const box = $("dpanel"), f = S.diagram ? freeInfo(S.diagram) : null;
+  const ask = f && f.pos && !f.turn && !f.impossible ? box.querySelector(".dfree [data-turn]") : null;
+  const el = ask || box.querySelector(".dhead h3");
+  if (el) el.focus({preventScroll: SMALL.matches});
+}
+// What the reader can do with a diagram no line starts from or reaches: play from its position (once
+// the side to move is known), or set its position up first. The first sentence (HTML; mode: the
+// words for reading mode, true, or outside it, false; both, each in its own mode, when undefined)
+function freeLead(f, d, mode){
+  const two = (plain, rd) => mode === true ? rd : mode === false ? plain :
+    "<span class=nrtool>" + plain + "</span><span class=rtool>" + rd + "</span>";
+  if (!f.pos) return D.notPosition.indexOf(d.kind) >= 0 ?
+    two("If this picture shows a board, set its position up to play from it.",
+        "If this picture shows a board, correct the position to set it up, then make moves from it.") :
+    two("The program does not know this position. Set it up, then make moves from it.",
+        "The program does not know this position. Correct the position to set it up, then make moves from it.");
+  const name = (t) => t === "w" ? "White" : "Black";
+  if (f.impossible) {
+    const wc = CJ.inCheck(sideFen(f.pos, "w")), bc = CJ.inCheck(sideFen(f.pos, "b"));
+    const who = wc && bc ? "Both kings are in check here" : (FIX.get("diagrams", d.id) || d.corrected ?
+      "You gave " : "The book gives ") + name(f.printed) + " the move, but " +
+      name(f.printed === "w" ? "b" : "w") + "'s king is in check";
+    return who + ", so this position cannot occur. Correct the position to play from it.";
+  }
+  if (!f.turn) return "The book does not say who is to move here. Choose the side, then make a move on the board.";
+  // (the only side that can be to move: the side whose king is in check)
+  return (f.forced ? name(f.turn) + " is to move here: the " + name(f.turn).toLowerCase() + " king is in check. " : "") +
+    "Make a move on the board to play from this position.";
+}
 function freeWords(d, f){
-  if (!f.pos)
-    return "<div class=dfree><p class=small>" + (D.notPosition.indexOf(d.kind) >= 0 ?
-      "If this picture shows a board, set its position up to play from it." :
-      "The program does not know this position. Set it up, and then make moves from it.") +
-      "</p><p class='small nrtool'><button class=tb id=dsetup>Set up the position</button></p></div>";
-  const side = "<div class='side small' role=group aria-label='Side to move'>" +
-    [["w", "White to move"], ["b", "Black to move"]].map(([t, w]) => "<button class=tb data-turn=" + t +
-      " aria-pressed='" + (f.turn === t) + "'>" + w + "</button>").join("") + "</div>";
-  return "<div class=dfree><p class=small>" + (f.turn ? "Make a move on the board to play from this position." :
-    "The book does not say who is to move here. Choose the side, then make a move on the board.") + "</p>" +
-    side + "</div>";
+  let h = "<div class=dfree><p class=small>" + freeLead(f, d) + "</p>";
+  // the side to move, when either side can be (the reader may change it before the first move)
+  if (f.pos && !f.impossible && f.sides.length > 1)
+    h += "<div class='side small' role=group aria-label='Side to move'>" +
+      [["w", "White to move"], ["b", "Black to move"]].map(([t, w]) => "<button class=tb data-turn=" + t +
+        " aria-pressed='" + (f.turn === t) + "'>" + w + "</button>").join("") + "</div>";
+  // the keyboard's way to play: a move typed, or chosen from the legal moves
+  if (f.fen) h += typedHtml("freesan");
+  // the position set up by the reader: Set up the position (Correct the position in reading mode, with
+  // the other corrections), also for a board the program read wrongly
+  if (f.impossible) h += "<p class=small><button class=tb id=dfix>Correct the position</button></p>";
+  else h += "<p class=small>" + (f.pos ? "<span class=nrtool>Is the board wrong? </span>" : "") +
+    "<button class='tb nrtool' id=dsetup>Set up the position</button>" +
+    "<button class='tb rtool' id=dfix>Correct the position</button></p>";
+  return h + "</div>";
+}
+function wireFree(id){
+  const box = $("dpanel");
+  for (const b of box.querySelectorAll(".dfree [data-turn]"))
+    b.addEventListener("click", (e) => setOwnTurn(id, b.dataset.turn, !e.detail));
+  for (const b of box.querySelectorAll(".dfree #dsetup, .dfree #dfix"))
+    b.addEventListener("click", () => openDiagramFix(id));
+  wireTyped("freesan", box);
+}
+// the free-play block drawn again (the side to move changed), with the board and the engine
+function freeRedraw(id){
+  const box = $("dpanel"), old = box.querySelector(".dfree"), f = freeInfo(id), [, d] = diagramInfo(id);
+  if (S.diagram !== id) return;
+  if (!old || !f) { showDiagram(id); return; }
+  S.dfen = f.fen;
+  old.outerHTML = freeWords(d, f);
+  wireFree(id);
+  freeLabel(f);
+  paintBoards();
+  evShown();
+}
+// the name of the panel's board: its position, with the side to move once it is known
+function freeLabel(f){
+  const svg = $("dpanel").querySelector(".boardwrap svg.board");
+  if (svg && (f.fen || f.pos)) svg.setAttribute("aria-label", "Chess board: " + (f.fen ||
+    f.pos.split(" ")[0] + ", the side to move not known"));
 }
 function squareList(sqs){
   const a = sqs.map(x => "<span class=num>" + esc(x) + "</span>");
   return a.length === 1 ? a[0] : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 }
 function diagramReading(d){
-  // what board reading (Stage 3) made of the picture, in words
+  // what board reading (Stage 3) made of the picture, in words (the placement of the pieces only, when
+  // nothing printed with the diagram gives the side to move)
   const R = d.reading || null;
   if (d.fen) {
-    let t = "Board reading (Stage 3) read this position from the picture as <code>" + esc(d.fen) + "</code>.";
+    const side = d.side || (R && (R.turn_from === "caption" || R.turn_from === "marker"));
+    let t = "Board reading (Stage 3) read this position from the picture as <code>" +
+      esc(side ? d.fen : d.fen.split(" ")[0]) + "</code>.";
     const dq = (R && R.doubtful) || [];
     if (dq.length)
       t += " The program is unsure of " + (dq.length === 1 ? "the square " : "the squares ") + squareList(dq) +
@@ -2492,7 +2616,7 @@ function diagramReading(d){
     return t;
   }
   if (d.status === "partial") return "The picture shows part of a board only, so board reading (Stage 3) does not read it.";
-  if (R && R.fen) return "Board reading (Stage 3) read <code>" + esc(R.fen) + "</code> from the picture, " +
+  if (R && R.fen) return "Board reading (Stage 3) read <code>" + esc(R.fen.split(" ")[0]) + "</code> from the picture, " +
     "but that position does not hold one king of each side, so no line starts from it.";
   return "Board reading (Stage 3) could not read this picture, so the program does not know this position.";
 }
@@ -2564,7 +2688,9 @@ function setHide(on, quiet){
   hideRefresh();
   // (the engine's moves would tell the next move)
   if (EV.on) evRenderNow();
-  if (!quiet) say(on ? "The next moves are hidden. " + hideSideWords() + " Play your move on the board." : "Every move is shown.");
+  if (!quiet) say(!on ? "Every move is shown." : ownHere() ? "The next moves of the book's lines are hidden. " +
+    "Your own moves stay shown: the book has no moves there to check yours against." :
+    "The next moves are hidden. " + hideSideWords() + " Play your move on the board.");
 }
 // the side the reader plays in this line: "w", "b" or "both" ("first": the side to move at its start)
 function hideMe(){
@@ -2692,7 +2818,8 @@ function init(){
     }
     // a tap on a box: the reader is on that box (a reference, or a note's repeat, included)
     if (b.dataset.node) { selectNode(b.dataset.node, {at: markBox(b)}); openIfFailed(b.dataset.node); return; }
-    if (b.dataset.diagram) { openDiagram(b.dataset.diagram); return; }
+    // (from the keyboard, Enter or Space on the diagram's box: the panel takes the focus)
+    if (b.dataset.diagram) { openDiagram(b.dataset.diagram, {focus: !e.detail}); return; }
     if (b.dataset.mark) {
       const m = D.pages[S.page].marks[parseInt(b.dataset.mark, 10)];
       $("info").innerHTML = "<p class=comment>“<span class=n>" + shownHtml(m.raw) + "</span>”</p>" +
@@ -2982,7 +3109,7 @@ __PGNBTN__
 <div class="help"><p class="mouse">A click on a move or a diagram shows it in the panel. The left and right arrow keys step through the moves, the up and down arrow keys switch between the moves the book gives at a branch, and Page Up and Page Down turn the pages.</p>
 <p class="touch">A tap on a move or a diagram shows it on the board. A swipe across the page turns it.</p>
 <p>A piece moved on the board, by dragging it or by tapping it and then its new square, goes on with the line. A move that the line does not hold corrects the line or adds a variation, as you choose.</p>
-<p>On a diagram that no line starts from, the moves you make form a line of your own, kept with the book. A board the program could not read is set up first, with Set up the position.</p>
+<p>On a diagram that no line starts from, the moves you make on its board, or type under it, form a line of your own, kept with the book. A board the program could not read, or read wrongly, is set up first, with Set up the position.</p>
 <p>The H key (or the eye under the board) hides the next moves: a move on the board is then checked against the book's, which shows once you play it or ask for it.</p></div>
 <div class="legend" aria-label="What the outlines and marks mean">
 <span class="coverkey"><i class="k cover"></i>A move hidden until you play it (Hide next moves, the H key) or check your answer (Puzzles)</span>

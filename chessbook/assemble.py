@@ -695,6 +695,23 @@ def _unlike(shown, board, doubt=()):
             if sq not in doubt and other.piece_at(sq) != board.piece_at(sq)}
 
 
+def own_node_id(line_id, sans):
+    """The id of the move of the reader's own line from a diagram that the
+    moves sans (SAN) lead to from the line's start: the line's id and a hash
+    of the moves (FNV-1a, check signs left out), so that a move keeps its id
+    whatever other moves the reader adds. review_js ownNodeId gives the same."""
+    h = 0x811C9DC5
+    for ch in " ".join(s.rstrip("+#") for s in sans).encode("utf-8"):
+        h = ((h ^ ch) * 0x01000193) & 0xFFFFFFFF
+    digits = ""
+    while True:
+        h, r = divmod(h, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + digits
+        if not h:
+            break
+    return f"{line_id}.m{digits}"
+
+
 def _board_ply(fen):
     """The ply index of the move about to be played in a position."""
     b = chess.Board(fen)
@@ -1485,8 +1502,10 @@ class _Builder:
         return _folio(page, self.folio_offset) or page
 
     # -------------------------------------------------------- nodes and marks
-    def new_node(self, line, **kw):
-        if self.replaying:
+    def new_node(self, line, nid=None, **kw):
+        if nid is not None:
+            pass                        # (the moves of the reader's own line: own_node_id)
+        elif self.replaying:
             line.nseq += 1
             nid = f"{line.id}.{line.nseq}"
         else:
@@ -5866,18 +5885,41 @@ class _Builder:
     def own_fen(self, did, turn=None):
         """The position the reader's own line from diagram did starts from:
         the position the reader gave, else Stage 3's, with the side to move
-        turn ("w" or "b"), else the side the book prints with the diagram;
-        None when no position with one king a side is known."""
+        turn ("w" or "b"), else the side the book prints with the diagram
+        (or the reader gave with the position), else the only side that can
+        be to move; None when no position with one king a side is known, or
+        when the side to move would leave the other side's king in check
+        (the side the book prints, or both: the position cannot occur).
+        (review_js freeInfo chooses the side alike.)"""
         fen = self.fix_diagrams.get(did) or self.diagram_fens.get(did)
         if not fen or not fixes.legal_position(fen):
             return None
         b = chess.Board(fen)
-        if not turn and did not in self.fix_diagrams:
+        if did in self.fix_diagrams:
+            printed = "w" if b.turn else "b"
+        else:
             reading = self.readings.get(did) or {}
-            turn = self.diag_info.get(did, {}).get("side") or (
+            printed = self.diag_info.get(did, {}).get("side") or (
                 reading.get("turn") if reading.get("turn_from") in ("caption", "marker") else None)
-        if turn in ("w", "b"):
-            b.turn = turn == "w"
+
+        def possible(side):
+            t = b.copy(stack=False)
+            t.turn = side == "w"
+            return not t.status() & chess.STATUS_OPPOSITE_CHECK
+        sides = [x for x in ("w", "b") if possible(x)]
+        if turn in sides:
+            pass
+        elif printed in ("w", "b"):
+            if printed not in sides:
+                return None
+            turn = printed
+        elif len(sides) == 1:
+            turn = sides[0]
+        elif sides:
+            turn = "w" if b.turn else "b"
+        else:
+            return None
+        b.turn = turn == "w"
         b.ep_square = None
         b.halfmove_clock = 0
         b.fullmove_number = 1
@@ -5888,9 +5930,10 @@ class _Builder:
         "own"), played from the line's root: the first variation of the entry
         is the main line, and variations that begin alike share their first
         moves. A move that is not legal ends its variation there, and the
-        line's start_note says why. (The reader's page builds the same nodes,
-        in the same order and with the same ids, before the book holds them:
-        review_js ownBuild.)"""
+        line's start_note says why. Each move's id comes from the moves that
+        lead to it (own_node_id), so that it keeps its id when the reader adds
+        others. (The reader's page builds the same nodes, in the same order and
+        with the same ids, before the book holds them: review_js ownBuild.)"""
         did = L.spec["diagram"]
         entry = getattr(self, "fix_own", {}).get(did) or {}
         name = self.diagram_name(did)
@@ -5898,7 +5941,7 @@ class _Builder:
         stale = []
         for k, sans in enumerate(entry.get("lines") or []):
             board = chess.Board(self.nodes[L.root]["fen"])
-            parent = L.root
+            parent, path = L.root, []
             for i, san in enumerate(sans):
                 try:
                     mv = board.parse_san(san)
@@ -5913,6 +5956,7 @@ class _Builder:
                                      "leaves it out.")
                     break
                 s = board.san(mv)
+                path.append(s)
                 hit = self.child_with(parent, s)
                 if hit is not None:
                     parent = hit
@@ -5921,7 +5965,10 @@ class _Builder:
                 main = parent == L.main_nodes[-1]
                 number, black = board.fullmove_number, board.turn == chess.BLACK
                 board.push(mv)
-                new = self.new_node(L, parent=parent, san=s, fen=board.fen(), number=number,
+                nid = own_node_id(L.id, path)
+                while nid in self.nodes:
+                    nid += "x"          # (two paths of the line alike in their hash)
+                new = self.new_node(L, nid=nid, parent=parent, san=s, fen=board.fen(), number=number,
                                     black=black, status="ok", raw="", main=main, uci=mv.uci(),
                                     page=page, corrected="added", added=did)
                 if main:

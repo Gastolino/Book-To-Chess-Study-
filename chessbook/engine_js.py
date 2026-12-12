@@ -490,12 +490,14 @@ function evRenderNow(){
   bar.querySelector(".ebar i").style.height = (100 * evWhiteShare(top)).toFixed(1) + "%";
   bar.querySelector(".enum").textContent = EV.fen ? evScoreText(top) : "";
   $("mevalnum").textContent = EV.on && EV.fen ? evScoreText(top) : "";
-  const src = EV.fen ? moveSource($("board")) : null;
+  // (the panel of a diagram takes the moves while it shows: a diagram no line reaches, played from)
+  const src = EV.fen ? moveSource(S.diagram ? $("dpanel") : $("board")) : null;
   const canPlay = !!src && src.fen === EV.fen;
   let h = "";
   // Hide next moves: the engine's moves would tell the book's (the bar stays)
   if (PZ.id && EV.on) h = "<li class='small muted'>Stockfish's moves are hidden while a puzzle is open.</li>";
-  else if (HM.on && EV.on) h = "<li class='small muted'>Stockfish's moves are hidden while Hide next moves is on.</li>";
+  // (the reader's own line has no book's move to tell)
+  else if (HM.on && EV.on && !ownHere()) h = "<li class='small muted'>Stockfish's moves are hidden while Hide next moves is on.</li>";
   else EV.lines.forEach((l, i) => {
     if (!l) return;
     const moves = evSan(EV.fen, l.pv);
@@ -534,7 +536,7 @@ function deeper(){
 function evArrow(){
   // the top suggestion as an arrow on the board, when the settings ask for it
   for (const el of document.querySelectorAll("#board .eva, #board .evh")) el.remove();
-  if (HM.on || PZ.id) return;
+  if ((HM.on && !ownHere()) || PZ.id) return;
   if (!EV.on || !EV.settings.arrow || !EV.lines[0] || !EV.fen) return;
   const svg = $("board").querySelector("svg.board");
   if (!svg) return;
@@ -624,7 +626,7 @@ function initEngine(){
     // a tap on a line plays its first move on the board, through the board-move chooser
     const b = e.target.closest("button[data-uci]");
     if (!b || b.getAttribute("aria-disabled") === "true") return;
-    const src = moveSource($("board"));
+    const src = moveSource(S.diagram ? $("dpanel") : $("board"));
     if (!src || src.fen !== EV.fen) return;
     const m = CJ.legalMoves(src.fen).find(x => x[1] === b.dataset.uci);
     if (m) boardMove(src, m);
