@@ -17,7 +17,8 @@ OCR's slips of shape that change no move ("cs" for c5, "Khl" for Kh1,
 "£4" for f4, "o-o" for castling, a space inside a square: "Ng4-e 3+", and
 ClearScan's signs for f3 and f1 after a figurine: "tLlo", "tLlfJ", "tLln")
 read as the square they show, and so does "C4" for c4 (the gpa and KIA
-text layers). In the scanned books (Planning, KIA, the Primer, Brunthaler), a letter
+text layers), Silman's ClearScan sign "B" for f3 after a piece ("NB" for Nf3)
+and its "8" alone for a pawn's f3. In the scanned books (Planning, KIA, the Primer, Brunthaler), a letter
 that OCR prints for a file but that is no file ("t", "H" or "U" for f, "k"
 for c) reads as that file only where the print, read literally, is no legal move in the position
 and the twin leaves the program's move as the one legal move it shows; a
@@ -104,11 +105,14 @@ def squares(raw):
 # ClearScan's signs for a whole square, after a figurine's junk: "tLlo",
 # "'bO", "tLlfJ" for f3 and "tLln" for f1. They count only after a short
 # prefix (the figurine) and where the token shows no other square.
-WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"))
+# Silman's ClearScan sets f3 as "B" after a piece letter ("NB" prints Nf3 on
+# pp. 195, 476, 488, 512, 643, 650, "BB" Bf3 p612, "KB" Kf3 pp. 131, 285,
+# "QxB" Qxf3 p322, "QB" Qf3 p551, "gxB." gxf3 p373).
+WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"), ("B", "f3"))
 
 
 def whole_square(raw):
-    core = raw.rstrip("!?+#t ")
+    core = raw.rstrip("!?+#t .,")
     for sign, sq in WHOLE_SQUARE:
         if core.endswith(sign) and 1 <= len(core) - len(sign) <= 4:
             return sq
@@ -153,6 +157,11 @@ def agrees(raw, san, glyphs=None):
     raw, san = _joined(_norm(raw)), _norm(san)
     if not san:
         return False
+    if re.fullmatch(r"8[.,]?", raw):
+        # ClearScan's "8" alone for a pawn's f3 (Silman pp. 359, 483, 549,
+        # 553, 577 print "f3"); a lone "B" is no such sign (Dvoretsky p288
+        # prints the rook's figurine before "xh2" as "B")
+        return re.sub(r"[+#]$", "", san) == "f3"
     if san.startswith("O-O"):
         m = CASTLE.search(raw)
         long_ = bool(re.search(r"[0Oo]-?[0Oo]-?[0Oo]", raw))

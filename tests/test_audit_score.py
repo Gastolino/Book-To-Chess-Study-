@@ -153,3 +153,16 @@ def test_pawn_capture_printed_by_its_files():
     assert not (score.FILES_BOOKS & {"ivanchuk", "gpa", "planning", "alekhine", "kia", "primer",
                                      "brunthaler", "tangborn", "silman", "tal", "supergm"})
     assert not score.agrees("de", "dxe4")
+
+
+def test_clearscan_signs_for_f3():
+    # Silman's ClearScan sets f3 as "B" after a piece letter (p488 prints
+    # "6.Nf3" where the text layer holds "NB", p322 "37...Qxf3" for "QxB")
+    # and as "8" alone for a pawn's move (p553 prints "9.f3")
+    assert score.agrees("NB", "Nf3") and score.agrees("QxB", "Qxf3") and score.agrees("RB.", "Rf3")
+    assert score.agrees("8", "f3") and not score.agrees("8", "Nf3") and not score.agrees("8", "f8")
+    # a lone "B" is a figurine's junk as well (Dvoretsky p288, the rook of
+    # "Rxh2"): no f3
+    assert not score.agrees("B", "f3")
+    assert not score.agrees("NB", "Nf6")
+
