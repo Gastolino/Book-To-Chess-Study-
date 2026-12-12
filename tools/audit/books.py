@@ -60,6 +60,12 @@ BOOKS = {
 # defaults of build.py, compare.py and score.py leave them out
 EXTRA = {
     "kasparov": "corpus/kasparov.epub",     # My Great Predecessors 1, an EPUB
+    # books the reader was not tuned on: they measure it on a book nobody
+    # tuned it for (tools/audit/link_books.sh links them)
+    "dvoretsky": "corpus/dvoretsky.pdf",    # Dvoretsky's Endgame Manual: figurines missing from the text layer
+    "silman": "corpus/silman.pdf",          # How to Reassess Your Chess, 4th edition
+    "tal": "corpus/tal.pdf",                # The Life and Games of Mikhail Tal: figurine junk
+    "supergm": "corpus/supergm.pdf",        # Think Like a Super-GM: some pages pictures
 }
 
 

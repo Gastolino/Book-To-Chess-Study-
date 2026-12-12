@@ -146,11 +146,11 @@ def squares(raw):
 # ClearScan's signs for a whole square, after a figurine's junk: "tLlo",
 # "'bO", "tLlfJ" for f3 and "tLln" for f1. They count only after a short
 # prefix (the figurine) and where the token shows no other square.
-WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"))
+WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"), ("B", "f3"))
 
 
 def whole_square(raw):
-    core = raw.rstrip("!?+#t ")
+    core = raw.rstrip("!?+#t .,")
     for sign, sq in WHOLE_SQUARE:
         if core.endswith(sign) and 1 <= len(core) - len(sign) <= 4:
             return sq
@@ -195,6 +195,8 @@ def agrees(raw, san, glyphs=None):
     raw, san = _joined(_norm(raw)), _norm(san)
     if not san:
         return False
+    if re.fullmatch(r"8[.,]?", raw):
+        return re.sub(r"[+#]$", "", san) == "f3"
     if san.startswith("O-O"):
         m = CASTLE.search(raw)
         long_ = bool(re.search(r"[0Oo]-?[0Oo]-?[0Oo]", raw))
@@ -222,7 +224,19 @@ def agrees(raw, san, glyphs=None):
 
 # The scanned books, whose text layer is OCR's: only there may a letter be
 # another letter's twin.
-TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler"}
+TWIN_BOOKS = {"planning", "kia", "primer", "brunthaler", "tal"}
+FILES_BOOKS = {"dvoretsky"}
+FILES_CAPTURE = re.compile(r"ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg")
+
+
+def files_agrees(raw, san):
+    core = re.sub(r"[!?+#†‡t.,;:)]+$", "", _joined(_norm(raw)))
+    if not FILES_CAPTURE.fullmatch(core):
+        return None
+    return bool(re.match(core[0] + "x" + core[1] + "[1-8]", _norm(san)))
+
+
+POSSESSIVE = re.compile(r"[A-Za-z]{2,}['’]s[:.,;!?]*")
 
 # OCR's slips that change a square's letter into another square's letter
 # (b/h and c/e in ClearScan, "t" for f, "C" for c, "fl" for f1, f2 or f7): such a
@@ -474,6 +488,12 @@ def borne_out(raw, san):
 
 
 def agrees_here(raw, san, fen, glyphs=None):
+    if POSSESSIVE.fullmatch(_norm(raw or "").strip()):
+        return False
+    return _agrees_here(raw, san, fen, glyphs)
+
+
+def _agrees_here(raw, san, fen, glyphs=None):
     """The move san agrees with raw, read literally or, where the literal
     reading is no legal move in the position fen, read with a twin slip that
     leaves san the one legal move it shows (of the piece the book's glyph
@@ -618,7 +638,7 @@ def print_moves(raw, fen, glyphs=None, twins=False):
     if not twins:
         # a typeset print shows its capture mark and the file or rank that
         # tells two pieces apart
-        if not re.search(r"[x:×]", core):
+        if not re.search(r"[x:×]", core) and not FILES_CAPTURE.fullmatch(core):
             lit = [m for m in lit if "x" not in m]
         dis = re.fullmatch(r"[KQRBN]([a-h1-8])[x:]?[a-h][1-8].*", core)
         if dis:
@@ -875,7 +895,8 @@ def path_check(book, fits_san, glyphs=None, twins=False, typeset=False, brackets
         if why is None and n.get("san") and n.get("raw"):
             raw, san = n["raw"], n["san"]
             core = re.sub(r"[!?+#t†‡ ]+$", "", _joined(_norm(raw)))
-            if typeset and "x" in san and not re.search(r"[x:×]", raw):
+            if typeset and "x" in san and not re.search(r"[x:×]", raw) \
+                    and not FILES_CAPTURE.fullmatch(re.sub(r"[!?+#†‡t.,;:)]+$", "", _joined(_norm(raw)))):
                 why = "capture"
             elif typeset and PAWN_FORM.fullmatch(core) and piece_of(san) != "P":
                 why = "piece"
@@ -1184,7 +1205,8 @@ def _mark_all(nodes, nid, why, bad):
             todo.extend(nodes[x].get("children", []))
 
 
-def score(book, twins=False, counts=None, path=True, brackets=None, typeset=None, detail=None):
+def score(book, twins=False, counts=None, path=True, brackets=None, typeset=None, detail=None,
+          files=False):
     """The counts of a book's reading: TOKENS, READ, WRONG and, with the
     path check (path=True), MISPLACED. brackets are the print's brackets
     (book_brackets); typeset says that the text layer is the book's own, not
@@ -1205,12 +1227,18 @@ def score(book, twins=False, counts=None, path=True, brackets=None, typeset=None
 
     def fits(nid, raw):
         n = nodes[nid]
+        f = files_agrees(raw, n.get("san")) if files else None
+        if f is not None:
+            return f
         if not twins:
             return agrees(raw, n.get("san"))
         return agrees_here(raw, n.get("san"), fen_before(nid), glyphs)
 
     def fits_san(nid, san):
         raw = nodes[nid].get("raw")
+        f = files_agrees(raw, san) if files and raw else None
+        if f is not None:
+            return f
         if not twins:
             return agrees(raw, san)
         return agrees_here(raw, san, fen_before(nid), glyphs)
@@ -1277,7 +1305,8 @@ def score_book(name, code, path=True):
     twins = name in TWIN_BOOKS
     return score(books.load(name, code=code), twins=twins,
                  counts=glyph_counts(name, code) if twins else None,
-                 path=path, brackets=book_brackets(name) if path else None)
+                 path=path, brackets=book_brackets(name) if path else None,
+                 files=name in FILES_BOOKS)
 
 
 def main():
