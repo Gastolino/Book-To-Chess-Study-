@@ -965,6 +965,44 @@ def test_an_unnumbered_reply_or_a_plan_goes_on_with_its_variation(tmp_path, note
         [(u["text"], u["reason"]) for u in book["unattached"]]
 
 
+GAME_CHECK = ["1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", "4.Ng5 d5 5.exd5 Nxd5", "6.Nxf7 Kxf7 7.Qf3+",
+              "7...Ke6 8.Nc3"]
+
+
+@pytest.mark.parametrize("note7, want", [
+    # alekhine p8 "18.Bh4 Daring Black to play ...g5.": the reply to the
+    # line's move printed right before the words
+    ("Daring Black to play ...Kg8.", [(12, ["Kg8"])]),
+    # tangborn p142 "31.Rxh7 would have been met simply by ...Rxh7": the
+    # reply to the last move of the variation printed before the words
+    (["Not 7...Ke8 8.Bxd5, which would", "have been met simply by ...Qe7."],
+     [(12, ["Ke8", "Bxd5", "Qe7"])]),
+    # an idea, a regret, and a move of the side that has just moved stay out
+    ("Black wants to play ...Kg8.", []),
+    ("Black's failure to play ...Kg8.", []),
+    (["Not 7...Ke8, which would have", "been met by ...Qe7."], [(12, ["Ke8"])]),
+])
+def test_an_unnumbered_reply_goes_on_from_the_move_before_its_words(tmp_path, note7, want):
+    """A move printed without its number after words that name it the reply
+    to the move printed right before them ("met by", "Daring Black to play",
+    "in view of") goes on from that move, the line's own or the last of the
+    variation before it, where its dots name the other side and it reads as
+    printed. Words that make it an idea ("wants to play") or name no reply
+    leave it in no line, and so does a reply of the side that has just
+    moved."""
+    pdf = make_book(tmp_path / "little.pdf", game=GAME_CHECK, note7=note7)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    placed = {n.get("san") for n in book["nodes"].values()}
+    for at, chain in want:
+        assert _variation_after(book, ids[at], chain), \
+            [(u["text"], u["reason"]) for u in book["unattached"]]
+    if not want or want == [(12, ["Ke8"])]:
+        assert "Kg8" not in placed and "Qe7" not in placed
+        assert any(u["text"] in ("...Kg8", "...Qe7") for u in book["unattached"])
+
+
 def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     """Moves the text says a player intended ("Fischer probably intended
     29.hxg6 hxg6", tangborn p17) are a variation from where they would have

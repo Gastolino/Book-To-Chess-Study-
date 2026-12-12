@@ -366,6 +366,8 @@ _THREAT_RE = re.compile(
     r"\b(?:threat\w*|prepar(?:es|ing|ed) to|wants? to|wanting to|plans?|planning|"
     r"intend(?!ed\b)\w*(?! to (?:play|continue|answer|meet))|resulting from|with the idea|aim\w* (?:at|to))\b", re.I)
 THREAT_REASON = "the text gives these moves as a threat or a plan, not as moves played"
+UNNUMBERED_REASON = ("its first move carries no move number, and no word such as "
+                     "\"instead\" or \"better\" ties it to a move of the line")
 # The words that make "plan" a verb before it ("Black plans 12...Nd7"); after
 # any other word it is the noun, and the numbered moves right after it
 # ("falls in with White's plans: 12 Qh4 f6", "the normal plan 11...Bg4") are
@@ -407,6 +409,11 @@ _BARE_REPLY_RE = re.compile(r"\s(?:White|Black|he|she)\s+(?:(?:can|could|may|mig
 # Words that tie a run without a move number to the move it replaces.
 _ALT_CUE_RE = re.compile(r"\b(?:instead|better|stronger|weaker|preferable|worse|"
                          r"alternatively|or)\b", re.I)
+# Words that make a run without a move number the other side's reply to the
+# move printed right before them: "31.Rxh7 would have been met simply by
+# ...Rxh7", "18.Bh4 Daring Black to play ...g5", "in view of ...c6".
+_REPLY_CUE_RE = re.compile(r"\b(?:met|meets?|answer(?:s|ed)?|repl(?:y|ies|ied)|"
+                           r"respon(?:d|ds|ded|se)|in view of|dar(?:e|es|ed|ing))\b", re.I)
 # A move in long notation: the square the piece leaves, a separator, the square
 # it goes to ("e7-e6", "Ng1-f3", "d2xd3", "Bf1–b5").
 _LONG_RAW_RE = re.compile(r"[a-h][1-8]\s?[-–—x:×]\s?[a-h][1-8]")
@@ -2587,6 +2594,84 @@ class _Builder:
             return None
         return ("main",) if mt is not None else None
 
+    def reply_anchor(self, L, run, state, blocks):
+        """Where a run printed without a move number stands when the words
+        between it and the move printed right before it name it as that
+        move's reply ("31.Rxh7 would have been met simply by ...Rxh7",
+        "18.Bh4 Daring Black to play ...g5"): ("main",) after a move of the
+        line's own text, ("last",) after the last move of the variation
+        placed right before it, or None. The words must stay in one sentence
+        and bracket, end in the cue and a few words after it, and give no
+        threat, plan or idea; no other move stands between (see do_reply)."""
+        if L.waiting or run.ci != self.ci or not run.moves:
+            return None
+        block = bisect.bisect_left(blocks, run.start)
+        mt = L.main_tok[block - 1][1] if 0 < block <= len(L.main_tok) else None
+        k = bisect.bisect_left(self.run_starts, run.start)
+        prev = next((r for r in reversed(self.all_runs[:k]) if r.end <= run.start
+                     and r is not run and r.kind != "main"), None)
+        if prev is not None and (mt is None or prev.start > mt):
+            if state["last"] is None or state.get("last_start") != prev.start:
+                return None
+            anchor, lo = ("last",), prev.end
+        elif mt is not None:
+            anchor, lo = ("main",), mt
+        else:
+            return None
+        gap = re.sub(r"[ \n\r]+", " ", self.st.orig_text[lo:run.start])
+        if len(gap) > 60 or re.search(r"[()\[\]{}]", gap) or _SENTENCE_END_RE.search(gap + " "):
+            return None
+        cues = list(_REPLY_CUE_RE.finditer(gap))
+        if not cues or _BARE_CUE_RE.search(gap) or _THREAT_RE.search(gap):
+            return None
+        after = [w for w in gap[cues[-1].end():].split() if not re.fullmatch(r"[.…•·]+", w)]
+        if len(after) > 4 or any(not w.isalpha() for w in after):
+            return None
+        return anchor
+
+    def do_reply(self, L, run, block, state, anchor):
+        """Place a run printed without a move number as the reply to the move
+        A printed right before it (reply_anchor): it goes on from A, as the
+        other side's move, where its dots do not name A's side and every move
+        reads as printed, each the one legal move its print shows."""
+        if anchor[0] == "last":
+            rec = state["last"]
+            if rec is None:
+                return False
+            A = rec["last"]
+        elif 0 < block <= len(L.main_tok):
+            A = L.main_tok[block - 1][2]
+        else:
+            return False
+        a = self.node_ply(A)
+        fen = self.nodes[A]["fen"] if A in self.nodes else None
+        if a is None or not fen:
+            return False
+        first = run.tokens[0]
+        black = bool((a + 1) % 2)
+        if first.kind == "number" and first.side_known and bool(first.black) != black:
+            return False
+        toks = list(run.tokens)
+        _relabel(toks, (a + 1) // 2 + 1, black)
+        moves = [t for t in toks if t.kind == "move"]
+        ext = replace(run, tokens=toks, moves=moves, ply=a + 1)
+        decs = self.dec.run(fen, ext.tokens)
+        if (not decs or _fit(decs)[0] != 0 or any(d.status != "ok" or not d.san for d in decs)
+                or any(d.capture_mark and "x" not in d.san for d in decs)):
+            return False
+        if not self.replaying:
+            self.dec.accepted.append(decs)
+        nodes = self.insert_decoded(L, A, ext, decs)
+        plies = {self.node_ply(n): n for n in nodes if self.node_ply(n) is not None}
+        rec = {"depth": run.depth, "plies": plies, "last": nodes[-1] if nodes else A,
+               "next": (max(plies) + 1) if plies else None, "bracket": run.bracket,
+               "end": run.end}
+        state["vars"][block].append(rec)
+        L.variations += 1
+        state["last"] = rec
+        state["last_start"] = run.start
+        return True
+
     def do_threat(self, L, run, block, state, anchor, past=False):
         """Place a numbered run that the text gives as a threat or a plan
         ("25.Qh5, threatening 26.Qxh7#") as a variation from where it is
@@ -4133,9 +4218,14 @@ class _Builder:
             self.detached_line(run, ref[1], ref[0])
             return
         elif run.ply is None and not _ALT_CUE_RE.search(self.lead_text(run.start, 60)):
-            op = ("unplaced", run, "its first move carries no move number, and no word such as "
-                                   "\"instead\" or \"better\" ties it to a move of the line")
-            self.tidy(L, run)
+            anchor = self.reply_anchor(L, run, state, blocks)
+            if anchor is None:
+                op = ("unplaced", run, UNNUMBERED_REASON)
+                self.tidy(L, run)
+            else:
+                # the reply to the move printed right before it (see do_reply)
+                op = ("note", run, as_main, bisect.bisect_left(blocks, run.start), False, False,
+                      False, ("reply", anchor))
         else:
             # the reply printed without its number after a comment
             # ("10.Nd3 Every swap helps Black. b5 11.Bb3") goes with the run
@@ -4396,6 +4486,13 @@ class _Builder:
             if self.do_threat(L, run, block, state, op[7][1], op[7][2]):
                 return True
             self.unplaced(run, THREAT_REASON, src=L)
+            if base:
+                self.tidy(L, run)
+            return False
+        if len(op) > 7 and op[7] and op[7][0] == "reply":
+            if self.do_reply(L, run, block, state, op[7][1]):
+                return True
+            self.unplaced(run, UNNUMBERED_REASON, src=L)
             if base:
                 self.tidy(L, run)
             return False
