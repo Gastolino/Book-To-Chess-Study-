@@ -44,7 +44,10 @@ Qc5-f2, "Bd6-hH" for Bd6-h2+). What follows a promotion's "=" is the new
 piece and holds no square ("c8=Wft" for c8=Q+). Junk that the reading's
 table holds as a piece and the file of its square together (KIA's one
 glyph for the king and the f, "\\x9e8" for Kf8; the Primer's "JU4" for Rf4)
-reads, with the rank after it, as that piece's move to that square. The
+reads, with the rank after it, as that piece's move to that square. In a
+book that prints a pawn's capture by its two files (FILES_BOOKS: "2 ef gf 3
+g4" in Dvoretsky's Endgame Manual), such a word is the capture of the pawn
+of the first file onto the second. The
 success rate of a book is READ / TOKENS. It also prints the moves shown
 green against the print (WRONG), the measure of the silent errors. The
 check compares squares and piece letters with the text layer, so in a
@@ -173,6 +176,25 @@ def agrees(raw, san, glyphs=None):
     if raw[:1] in "KQRBN" and san[:1].islower():
         return False
     return True
+
+
+# The books that print a pawn's capture by its two files, as books in the
+# Russian tradition do: Dvoretsky's Endgame Manual ("2 ef gf 3 g4!" p71, "8
+# ba" and "4 ef gf." p116, "3 cb" and "4 cd cd" p40, "4 ab ab" p222). Only
+# there is such a word a move; elsewhere it is prose ("de" of a name) or a
+# figurine's junk and a file ("3.ab 3xd5" for Bb3xd5).
+FILES_BOOKS = {"dvoretsky"}
+FILES_CAPTURE = re.compile(r"ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg")
+
+
+def files_agrees(raw, san):
+    """Whether san is the pawn's capture that raw prints by its two files
+    ("dc" for dxc5, "fet" for fxe5 with OCR's "t" for the "!"), or None
+    where raw is no such print."""
+    core = re.sub(r"[!?+#†‡t.,;:)]+$", "", _joined(_norm(raw)))
+    if not FILES_CAPTURE.fullmatch(core):
+        return None
+    return bool(re.match(core[0] + "x" + core[1] + "[1-8]", _norm(san)))
 
 
 # The scanned books, whose text layer is OCR's: only there may a letter be
@@ -474,7 +496,7 @@ def agrees_here(raw, san, fen, glyphs=None):
             and borne_out(text, m)] == [san]
 
 
-def score(book, twins=False, counts=None):
+def score(book, twins=False, counts=None, files=False):
     nodes = book["nodes"]
     good = {}
     glyphs = glyph_pieces(book, counts) if twins else {}
@@ -485,6 +507,9 @@ def score(book, twins=False, counts=None):
 
     def fits(nid, raw):
         n = nodes[nid]
+        f = files_agrees(raw, n.get("san")) if files else None
+        if f is not None:
+            return f
         if not twins:
             return agrees(raw, n.get("san"))
         return agrees_here(raw, n.get("san"), fen_before(nid), glyphs)
@@ -543,7 +568,7 @@ def main():
                 continue
             twins = name in TWIN_BOOKS
             s = score(books.load(name, code=c), twins=twins,
-                      counts=glyph_counts(name, c) if twins else None)
+                      counts=glyph_counts(name, c) if twins else None, files=name in FILES_BOOKS)
             out.setdefault(c, {})[name] = s
             tot[c][0] += s["tokens"]; tot[c][1] += s["read"]; tot[c][2] += s["wrong"]
             row += f"{s['rate']:>9}% ({s['read']}/{s['tokens']}, {s['wrong']} wrong)".rjust(26)

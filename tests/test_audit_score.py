@@ -138,3 +138,18 @@ def test_glyph_for_a_piece_and_its_file():
     assert not fits("J\x1dM1t", "Rxd1", fen, g)     # a capture prints its mark
     assert fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", g)
     assert not fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", {})
+
+
+def test_pawn_capture_printed_by_its_files():
+    # Dvoretsky's Endgame Manual prints a pawn's capture by its files (p71
+    # "2 ef gf 3 g4!", p116 "4 ef gf.", p40 "(instead of 3 cb)", "3...fe!"
+    # set "fet"): there such a word is that capture, and no other move
+    assert "dvoretsky" in score.FILES_BOOKS
+    assert score.files_agrees("gf.", "gxf6") and score.files_agrees("cb).", "cxb4")
+    assert score.files_agrees("fet", "fxe5") and not score.files_agrees("gf.", "Kxf4")
+    assert score.files_agrees("Nf3", "Nf3") is None
+    # in the other books it is prose or a figurine's junk: the score reads it
+    # as before ("de" of "de Firmian" is no dxe4)
+    assert not (score.FILES_BOOKS & {"ivanchuk", "gpa", "planning", "alekhine", "kia", "primer",
+                                     "brunthaler", "tangborn", "silman", "tal", "supergm"})
+    assert not score.agrees("de", "dxe4")
