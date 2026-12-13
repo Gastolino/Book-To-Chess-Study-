@@ -876,6 +876,35 @@ def test_bare_reply_after_a_comment_goes_on_with_the_variation(tmp_path):
     assert not book["unattached"]
 
 
+def test_bare_reply_with_its_own_comment_goes_on_with_the_variation(tmp_path):
+    """"7.Nf3 White hopes for a quiet game. Nbd7! A useful move. 8.Qc2 Re8":
+    the reply printed without its number begins a sentence and has a
+    comment of its own after it, with no other move, before the numbered
+    run that skips it; the numbered run reads on from it, so the variation
+    goes on with the reply and the run."""
+    book = _build(tmp_path, _bare_book([
+        "A good alternative is 7.Nf3 White hopes for a quiet game. Nbd7!",
+        "A useful move, as so often. 8.Qc2 Re8 9.h3 and both sides are fine."]))
+    nodes = book["nodes"]
+    h3 = nodes[_var(book, *QGD, "Nf3", "Nbd7", "Qc2", "Re8", "h3")]
+    assert h3["number"] == 9 and not h3["main"] and h3["status"] == "ok"
+    nbd7 = _var(book, *QGD, "Nf3", "Nbd7")
+    assert nodes[nbd7]["number"] == 7 and nodes[nbd7]["black"] and nodes[nbd7]["status"] == "ok"
+    assert not book["unattached"]
+
+
+def test_bare_move_in_a_sentence_about_moves_before_a_comment_stays_text(tmp_path):
+    """A move inside a sentence ("... aims for Nbd7 and e5. A plan.") is no
+    reply printed without its number, though the numbered run after the
+    sentence would read on from it: it does not begin its sentence."""
+    book = _build(tmp_path, _bare_book([
+        "A good alternative is 7.Nf3 when Black simply plays Nbd7 here.",
+        "A useful move, as so often. 8.Qc2 Re8 9.h3 and both sides are fine."]))
+    nodes = book["nodes"]
+    nf3 = nodes[_var(book, *QGD, "Nf3")]
+    assert not nf3["children"]
+
+
 def test_bare_reply_in_the_main_font_goes_on_with_the_game(tmp_path):
     """The same in the game itself: the reply in the notes' font after a
     comment, then the numbered moves in the move font."""

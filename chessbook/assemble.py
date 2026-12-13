@@ -399,6 +399,17 @@ _BARE_CUE_RE = re.compile(
 # goes on after it ("b5, and then 11.Bb3", "b5 and if 11.Bb3").
 _BARE_JOIN_WORDS = {"and", "then", "now", "if", "when", "after", "followed", "by", "with",
                     "next", "whereupon", "where", "e.g.", "eg", "say"}
+
+
+def _bare_shaped(word):
+    """Whether a word looks like a move printed without its number, with its
+    rank printed ("b5", "Qc7", "Bxf3!", "0-0")."""
+    core, _, _ = _strip_suffix(word)
+    if not core or _shape(word) != "strong" or core.isdigit() or len(core) < 2:
+        return False
+    return bool(re.search(r"[a-h][1-8]$", core) or _CASTLE_RE.match(core.replace(" ", "")))
+
+
 # The clause between a bare move after "if" and the numbered run that answers
 # it: "If Ke2 White can play 70.Kxc4!" (see bare_move_before).
 _BARE_REPLY_RE = re.compile(r"\s(?:White|Black|he|she)\s+(?:(?:can|could|may|might|should|must|will|"
@@ -4758,7 +4769,7 @@ class _Builder:
         return (k > 0 and self.token_spans[k - 1][1] > s) or \
             (k < len(self.token_spans) and self.token_spans[k][0] < e)
 
-    def bare_move_before(self, lo, hi, main=False):
+    def bare_move_before(self, lo, hi, main=False, commented=False):
         """A move printed without a move number as the last word before hi,
         after lo (the end of the line's last move), or None. The word must
         look like a move with its rank printed ("b5", "Qc7", "Bxf3!"), carry
@@ -4768,12 +4779,25 @@ class _Builder:
         move, and its clause before a colon no cue that makes it a threat, a
         plan or an idea ("Threat: Qxf7 mate!"). With main, a word such as
         "Or", "Instead", "If" or "After" before it keeps it an alternative.
-        Returns the move's token, with no number yet."""
+        With commented, the move may also carry a comment of its own before
+        hi ("trick. Bxf2+! Overloaded piece. 18.Kxf2"): then it must begin
+        its sentence, and the comment, which ends a sentence, holds no other
+        move. Returns the move's token, with no number yet."""
         text = self.st.orig_text
         words = list(re.finditer(r"\S+", text[lo:hi]))
         k = len(words) - 1
         while k >= 0 and words[k].group().lower().strip(",;") in _BARE_JOIN_WORDS:
             k -= 1
+        if commented and k >= 1 and not _bare_shaped(words[k].group()) \
+                and re.search(r"[.!?]$", words[-1].group()):
+            # the last move-shaped word, with only its comment after it
+            j = next((j for j in range(k - 1, -1, -1) if _bare_shaped(words[j].group())), None)
+            if j is None or (j > 0 and not re.search(r"[.!?:]$", words[j - 1].group())):
+                return None
+            if any(_shape(w.group()) == "strong" and re.search(r"[a-h][1-8]", w.group())
+                   for w in words[j + 1:]):
+                return None
+            k = j
         reply = _BARE_REPLY_RE.search(text[lo:hi])
         if reply is not None:
             # "If Ke2 White can play 70.Kxc4!": the clause names who answers
@@ -4905,7 +4929,7 @@ class _Builder:
             lo = L.main_tok[-1][1]
         if lo is None:
             return None
-        tok = self.bare_move_before(lo, run.start)
+        tok = self.bare_move_before(lo, run.start, commented=True)
         if tok is None:
             return None
         ext = self.bare_extended(run, tok, run.ply - 1)
