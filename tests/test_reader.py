@@ -898,6 +898,52 @@ HIDE_CHECKS = ("hide button", "tree hidden", "page covers", "wrong move", "try a
 
 
 @pytest.mark.skipif(not _browser_ready(), reason="node, Playwright or Chromium is missing")
+def test_epub_reader_in_chromium(tmp_path):
+    """An EPUB book (tests/epub_fixture.py), laid out into a PDF and read like
+    one, in the reader in Chromium (tests/epub_e2e.js): for each line of the
+    game's chapter the move list shows the main line's moves as the reading
+    has them, in their order, and a click on the last one turns to its page,
+    which outlines it, and shows the position the reading reaches there."""
+    from epub_fixture import make_epub
+    from test_assemble import MAIN_SAN
+    epub = make_epub(tmp_path / "little.epub")
+    book = build_book(epub, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    pdf = tmp_path / "little.epub.pdf"
+    out = tmp_path / "output" / "little.epub" / "reader"
+    reader.build_reader(book, pdf, out)
+    nodes = book["nodes"]
+    ch = next(c for c in book["chapters"] if any(
+        L["chapter"] == c["index"] and L["title"].startswith("Smith - Jones") for L in book["lines"]))
+    expected = []
+    for L in book["lines"]:
+        if L["chapter"] != ch["index"]:
+            continue
+        ids, nid = [], L["root"]
+        while nodes[nid]["children"]:
+            nid = nodes[nid]["children"][0]
+            ids.append(nid)
+        if ids and all(nodes[k]["san"] for k in ids):     # (a line waiting for its board shows its text)
+            expected.append({"id": L["id"], "nodes": ids, "sans": [nodes[k]["san"] for k in ids],
+                             "fen": nodes[ids[-1]]["fen"]})
+    game = next(e for e in expected if book["nodes"][e["nodes"][0]]["line"] == e["id"]
+                and e["sans"] == MAIN_SAN)
+    assert game
+    (tmp_path / "expected.json").write_text(json.dumps(expected), encoding="utf-8")
+    screens = ROOT / "output" / "screens"
+    env = dict(os.environ, NODE_PATH=NODE_PATH)
+    proc = subprocess.run([NODE, str(ROOT / "tests" / "epub_e2e.js"), str(out / ch["file"]),
+                           str(tmp_path / "expected.json"), str(screens)],
+                          capture_output=True, text=True, env=env, timeout=600)
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("{")]
+    assert lines, proc.stdout + proc.stderr
+    res = json.loads(lines[-1])
+    failed = [c for c in res["checks"] if not c["ok"]]
+    assert res["ok"], (res.get("failure"), failed, res["errors"])
+    assert res["errors"] == []
+    assert (screens / "epub_1280_light.png").stat().st_size > 10000
+
+
+@pytest.mark.skipif(not _browser_ready(), reason="node, Playwright or Chromium is missing")
 def test_hide_next_moves_in_chromium(little):
     """Hide next moves (tests/hide_e2e.js), from the start of the first game: the
     moves after the current one are covered in the move list and on the page; a
