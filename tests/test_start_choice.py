@@ -170,6 +170,51 @@ def test_wrong_side_to_move_in_the_reading(tmp_path):
     assert _sans(book, line) == ["Kh7", "Rd7", "Kg8", "Rd8+"]
 
 
+class _TallBook(_Book):
+    """_Book with taller pages, for three boards on one page (the running
+    head of each page of _Book starts another chapter)."""
+
+    def page(self, head=True):
+        if self.pg is not None:
+            self.pg.insert_text((W / 2 - 4, 2 * H - 22), str(self.doc.page_count),
+                                fontname="tiro", fontsize=9)
+        self.pg = self.doc.new_page(width=W, height=2 * H)
+        if head:
+            self.pg.insert_text((X0, 30), "Chapter 1 - Endings", fontname="tiro", fontsize=9)
+        self.y = 64
+
+
+def test_game_goes_on_from_its_line_not_from_an_imagined_board(tmp_path):
+    """A heading interrupts the game; the text imagines a position ("Let us
+    imagine that White's h-pawn and Black's meet") and shows it on a board;
+    then the game's own moves go on from the move after its last one. An OCR
+    text reads them from the imagined board as far as from the game, but only
+    by taking the printed "h5" for another move (the pawn stands on h5
+    there): read as printed from the position the game reached, they go on
+    with the game, not from the imagined board."""
+    b = _TallBook()
+    b.doc.set_metadata({"producer": "Adobe Acrobat 9.0 Paper Capture Plug-in with ClearScan"})
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1")
+    b.line("1.Rd7 Kh7", bold=True)
+    b.prose(1)
+    b.line("THE PLAN")
+    b.line("Let us imagine that White's h-pawn and Black's meet.")
+    b.prose(1)
+    b.pictures("Diagram 2")
+    b.prose(2)
+    b.line("2.Rxf7 h5 3.Rd7 Kg6 4.Rd6+ Kf5 5.Rd5+ Ke4", bold=True)
+    b.prose(2)
+    imagined = _after(ENDING, "Rd7", "Kh7", "h4", "h5")
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": imagined})
+    line = _line_with(book, "Rxf7")
+    assert line["diagram"] == "p3-1"
+    assert _sans(book, line) == ["Rd7", "Kh7", "Rxf7", "h5", "Rd7", "Kg6", "Rd6+", "Kf5",
+                                 "Rd5+", "Ke4"]
+
+
 def test_line_goes_on_past_a_checkpoint_diagram(tmp_path):
     """A fragment does not end at a diagram that shows the position it
     reaches when the next moves continue its numbering: the diagram becomes

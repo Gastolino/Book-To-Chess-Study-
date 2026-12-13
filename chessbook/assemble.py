@@ -3118,10 +3118,14 @@ class _Builder:
             return None             # the default is left out by the selection
         best = base
 
+        def reads_clean(c):
+            (cp, cf, cc) = c["score"]
+            return cf == 0 and cc <= 1.0 and all(d.cost <= 1.5 and not _vanished(d)
+                                                 for d in c["decs"])
+
         def better(c, b):
             (cp, cf, cc) = c["score"]
-            clean = cf == 0 and cc <= 1.0 and all(d.cost <= 1.5 and not _vanished(d)
-                                                  for d in c["decs"])
+            clean = reads_clean(c)
             if b is None:
                 # no usable default: the line before goes on when its next
                 # moves read cleanly (as after a heading, see resume), and a
@@ -3137,6 +3141,11 @@ class _Builder:
                 return True             # the moves reach a diagram printed around them
             if clean and bf > 0 and cp > bp:
                 return True             # reads cleanly where the default does not
+            if clean and cp >= bp and cf <= bf and not reads_clean(b):
+                # the moves read as far from both, but from the default only
+                # through a costly guess at a move ("Qa6" read as Qc7 from a
+                # board that shows another position)
+                return True
             return cp >= bp + 3 and cf < bf and cc <= bc + 0.5
 
         for c in scored:
