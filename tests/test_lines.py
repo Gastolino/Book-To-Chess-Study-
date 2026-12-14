@@ -745,6 +745,51 @@ def test_a_run_in_a_bracket_continues_the_variation_before_it(tmp_path):
     assert [nodes[c]["san"] for c in nodes[replies["f5"]]["children"]] == ["Rd8+"]
 
 
+def test_a_run_that_reaches_a_named_diagram_goes_on_from_its_variation(tmp_path):
+    """"Or 1...Kh7, after which White reaches Diagram 2 by 2.f4 Kg8 3.f5": the
+    sentence names Diagram 2 as the position those moves reach. The run goes
+    on from 1...Kh7, the variation before it, and no line starts from
+    Diagram 2 with it. A run whose sentence names a diagram without a verb
+    of reaching ("To return to Diagram 2, 3...h5") still starts from it."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1")
+    b.line("1.Rd7 Kh8", bold=True)
+    b.line("Or 1...Kh7, after which White")
+    b.line("reaches Diagram 2 by 2.f4 Kg8 3.f5")
+    b.line("and wins slowly.")
+    b.line("2.Rxf7 Kg8", bold=True)
+    b.prose(2)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 2")
+    b.line("Here 3...Kh8 4.Rxf7 is hopeless for Black.")
+    b.prose(1)
+    b.page()
+    b.prose(1)
+    b.line("To return to Diagram 2, 3...h5 4.Rxf7 also wins.")
+    b.prose(2)
+    reached = "6k1/3R1pp1/7p/5P2/8/8/6PP/6K1 b - - 0 3"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p4-1": reached})
+    nodes = book["nodes"]
+    rd7 = next(n for n in nodes.values() if n["san"] == "Rd7" and n["number"] == 1)
+    replies = {nodes[c]["san"]: c for c in rd7["children"]}
+    assert set(replies) == {"Kh8", "Kh7"}
+    chain, nid = [], replies["Kh7"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+        chain.append((nodes[nid]["san"], nodes[nid]["status"]))
+    assert chain == [("f4", "ok"), ("Kg8", "ok"), ("f5", "ok")]
+    # the position the variation reaches is the one Diagram 2 shows
+    assert nodes[nid]["fen"].split()[0] == reached.split()[0]
+    assert not [n for n in nodes.values() if n["san"] == "f4" and n["status"] != "ok"]
+    # "To return to Diagram 2, 3...h5": a move on that board, from it
+    h5 = next(n for n in nodes.values() if n["san"] == "h5")
+    assert next(L for L in book["lines"] if L["id"] == h5["line"])["diagram"] == "p4-1"
+
+
 def test_moves_after_a_diagram_in_a_run_that_starts_nowhere(tmp_path):
     """A run from move 1 that does not read from the initial position, with
     no diagram before it, goes on across a diagram: the moves after the
