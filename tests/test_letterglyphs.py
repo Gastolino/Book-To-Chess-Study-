@@ -4,10 +4,12 @@ The generated page is set in an embedded font whose text layer names some
 glyphs by another character, as ClearScan's OCR does: the glyph of the
 Cyrillic "һ", drawn as an h, is named "b"; that of the Cyrillic "а",
 drawn as an a, is named "8"; that of the Cyrillic "х", drawn as an x, is
-named "b" too.
+named "b" too; that of the Cyrillic "с", drawn as a c, is named "f", a
+letter that is no twin of c.
 """
 import re
 
+import numpy as np
 import pymupdf
 import pytest
 
@@ -15,20 +17,22 @@ from chessbook import pdftext as pt
 
 from chessbook import letterglyphs as lg  # noqa: E402
 
-NAMED = {"һ": "b", "а": "8", "х": "b"}
+NAMED = {"һ": "b", "а": "8", "х": "b", "с": "f"}
 LINES = ["1 b4 h5 b6 h3 b4 h5 2 b3 h4 b5 h6 a5 a6 8.",
          "3 bxa3 hxg4 b5 h6 b3 h4 a4 a3 18 28",
          "4 b6 h5 b2 h2 b7 h7 a6 a5 38 48",
          "5 a2 a7 b1 h1 58 68 78 88 a4 a8",
          "Here 22 һ4! is strong, and 25 а3!! too.",
          "In 1983 the х was born, 23 а4 a2.",
-         "24 Qeх and Kfх+ win."]
+         "24 Qeх and Kfх+ win.",
+         "6 c4 c5 c6 c3 c2 c7 f4 f5 f6 f3 f2 f7 c4 f4",
+         "7 c5 f5 c6 f6 c3 f3 and 26 Qс5 wins."]
 
 
 def fake_clearscan(path):
     """The page, with the text layer naming NAMED's glyphs by their twins."""
     doc = pymupdf.open()
-    page = doc.new_page(width=420, height=300)
+    page = doc.new_page(width=420, height=360)
     page.insert_font(fontname="F0", fontbuffer=pymupdf.Font("tiro").buffer)
     y = 40
     for line in LINES:
@@ -75,6 +79,38 @@ def test_glyph_drawn_as_the_twin_of_its_name_reads_as_drawn(tmp_path):
     glyphs drawn as they are named."""
     doc = fake_clearscan(tmp_path / "cs.pdf")
     assert lg.drawn_squares(doc) == {glyph_of(doc, "һ"): "h", glyph_of(doc, "а"): "a"}
+
+
+def test_glyph_drawn_as_another_letter_than_a_twin_reads_as_drawn():
+    """A glyph used once whose picture is the font's f as closely as the
+    samples of f are (KIA p207: the text names it "d" in "id8", printed Bf8),
+    and far from the font's d, reads as f, though d and f are no twins; one
+    that lies only nearer another letter than its own (KIA p159's "b" of
+    "Rb4", a blot nearer the a's mean) keeps its name."""
+    rng = np.random.default_rng(1)
+    shapes = {x: rng.random(lg.S * lg.S).astype(np.float32) for x in "abdf"}
+    pictures, named, uses = {}, {}, {}
+    for x, base in shapes.items():
+        for j in range(4):
+            k = ("F", f"{x}{j}")
+            pictures[k] = base + rng.normal(0, 0.02, base.shape).astype(np.float32)
+            named[k], uses[k] = x, 20
+    pictures[("F", "lone")] = shapes["f"] + rng.normal(0, 0.02, lg.S * lg.S).astype(np.float32)
+    named[("F", "lone")], uses[("F", "lone")] = "d", 1
+    pictures[("F", "blot")] = 0.4 * shapes["b"] + 0.6 * shapes["a"]
+    named[("F", "blot")], uses[("F", "blot")] = "b", 1
+    out = lg.name_glyphs(pictures, named, uses)
+    assert out == {("F", "lone"): "f"}
+
+
+def test_letter_map_reads_a_glyph_as_another_letter_than_a_twin(tmp_path):
+    """The glyph named f that draws a c reads as c in the square of a move
+    ("26 Qf5" printed Qc5), and the other f glyphs stay f."""
+    doc = fake_clearscan(tmp_path / "cs.pdf")
+    assert "26 Qf5" in doc[0].get_text()
+    pt.set_letter_map(doc, {glyph_of(doc, "с"): "c"})
+    text = " ".join(ln["text"] for ln in pt.page_lines(doc, 0))
+    assert "26 Qc5" in text and "c4 f4" in text
 
 
 def test_glyph_the_moves_read_as_named_keeps_its_name(tmp_path):

@@ -30,6 +30,11 @@ How the glyphs are read
    at -1 and +1. A glyph at FLIP or more on the side of the twin, and near
    enough to the twin's mean to be one of the pair (no accented letter, no
    italic, no other sign), draws the twin.
+4. Any other. A glyph used seldom that lies as near the mean of another
+   character of its kind (file letter or rank) in its font as that
+   character's samples lie (CLOSE spreads), and APART times farther from
+   the mean of the character it is named by, draws that character (KIA's
+   lone glyph of "f" that the text names "d").
 
 No sample of the book is labelled by hand. numpy and OpenCV are needed; the
 caller reads the book as before where they are missing.
@@ -57,6 +62,8 @@ FLIP = 0.5          # how far past the middle, on the twin's side, a glyph draws
 SPREAD_MIN = 0.11   # the least spread of the samples (a typeset font draws each the same)
 NEAR = 1.5          # how much farther from the twin's mean than its samples, at most
 NEAR_MAX = 0.23      # ... and in any case (RMS of the pictures, 0..1): farther, it is another sign
+CLOSE = 0.5         # a glyph this near another character's mean (in spreads of the samples) ...
+APART = 5.0         # ... and this many times farther from its own name's mean draws that character
 
 
 def glyph_texts(doc):
@@ -200,6 +207,36 @@ def name_glyphs(pictures, named, uses, known=None, why=None):
                 if near > min(NEAR * spread, NEAR_MAX):
                     continue
                 out[k] = twin
+    # any other character of its kind (a file letter for a file letter, a
+    # rank for a rank) that a glyph draws as closely as the samples of that
+    # character draw it, far from what it is named by: KIA's one "d" of
+    # "id8" draws the font's f, as its picture shows beyond doubt
+    means, dev = {}, []
+    for f in set(fonts):
+        for x in SQUARE_CHARS:
+            sel = sure & (lab == x) & (fonts == f)
+            if not sel.any():
+                continue
+            w = np.array([uses[keys[i]] for i in np.nonzero(sel)[0]], np.float32)
+            if w.sum() < MEAN_USES:
+                continue
+            means[(f, x)] = (X[sel] * w[:, None]).sum(0) / w.sum()
+            dev += [float(np.sqrt(((X[i] - means[(f, x)]) ** 2).mean())) for i in np.nonzero(sel)[0]]
+    if len(dev) < 2:
+        return out
+    spread = max(float(np.quantile(dev, 0.9)), SPREAD_MIN)
+    for i, k in enumerate(keys):
+        c = named[k]
+        if k in out or k in known or sure[i] or (fonts[i], c) not in means:
+            continue
+        kind = "abcdefgh" if c.isalpha() else "12345678"
+        dist = {x: float(np.sqrt(((X[i] - means[(fonts[i], x)]) ** 2).mean()))
+                for x in kind if (fonts[i], x) in means}
+        x = min(dist, key=dist.get)
+        if x != c and dist[x] <= CLOSE * spread and dist[c] >= APART * dist[x]:
+            if why is not None:
+                why[k] = (x, round(dist[x], 3), round(dist[c], 3), round(spread, 3))
+            out[k] = x
     return out
 
 
