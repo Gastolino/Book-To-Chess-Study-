@@ -1462,8 +1462,10 @@ def _pieces(text: str) -> list[tuple[int, int]]:
             elif ch in ")]}" or (ch in ",;" and e - s >= 2):
                 trail.append((e - 1, e))
                 e -= 1
-            elif (ch == "." and e - s >= 2 and w[-2] in "12345678#+!?t"
+            elif (ch == "." and e - s >= 2 and w[-2] in "12345678#+!?t)]}"
                   and not re.match(r"^[0-9lIOoSsB|]{1,3}[.…•·]+$", w)):
+                # (the full stop after a closing bracket too: "Kg8).", "him).",
+                # so that the bracket is split off and closes)
                 trail.append((e - 1, e))
                 e -= 1
             else:

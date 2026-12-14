@@ -348,6 +348,19 @@ def test_check_sign_after_a_rank_read_as_a_capital():
     assert parse_move_text("Nt!")[0]["squares"] == ["f1"]
 
 
+def test_a_bracket_closed_before_a_full_stop_closes():
+    # KIA p25: "(Black missed his chance ... 24 'ii'h6+ 'it>g8). Now comes
+    # a brilliant attack: 23 ..." - the bracket glued to the last move and
+    # the full stop after it closes, so that the game's moves after it stand
+    # outside the bracket; so does one glued to a word ("him).")
+    for text in ["1.e4 e5 (worse is 1...c5 2.Nf3 Nc6). Now 2.Nf3 Nc6",
+                 "1.e4 e5 (which is good for him). Now 2.Nf3 Nc6"]:
+        seqs = find_sequences(text)
+        assert seqs[-1].depth == 0 and [t.raw for t in seqs[-1].tokens] == ["2.", "Nf3", "Nc6"]
+    seqs = find_sequences("1.e4 e5 (worse is 1...c5 2.Nf3 Nc6). Now 2.Nf3 Nc6")
+    assert [(q.depth, q.tokens[-1].raw) for q in seqs] == [(0, "e5"), (1, "Nc6"), (0, "Nc6")]
+
+
 def test_square_like_short_word_between_moves():
     (seq,) = find_sequences("14.d4 e5 15.Qf3 es 16.fxe5")
     assert [t.raw for t in seq.moves] == ["d4", "e5", "Qf3", "es", "fxe5"]
