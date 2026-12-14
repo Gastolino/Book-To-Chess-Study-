@@ -1015,6 +1015,25 @@ def test_a_reply_goes_with_the_last_move_of_its_number_not_a_continued_one(tmp_p
     nodes = book["nodes"]
     d3 = _variation_after(book, ids[12], ["Kg6", "d3"])
     assert d3 and _variation_after(book, d3, ["Nf4", "Qe4+"])
+    # KIA p52: "4 Ngf3 Bc5 5 e5 Nfd7 6 d4 ... the normal French move order
+    # would be 1 e4 e6 2 d4 ... 5 Ngf3 ... in the KIA version Black could try
+    # 6...Bb6!? ... A way to keep it ... is 5 c3": the other move to the
+    # note's own 5 e5, not to a move of a line compared with it from move 1
+    pdf = make_book(tmp_path / "compare.pdf", note7=[
+        "Black can also play 7...Kg6, and then",
+        "8.d3 h5 9.h4 is level. Compare the",
+        "line 1.d4 d5 2.c4 e6 3.Nc3 Nf6 4.Bg5",
+        "Be7 5.e3 O-O 6.Nf3 h6 7.Bh4 b6 8.Rc1.",
+        "In the first line 9...Nf4 is good.",
+        "Also 8.Qe2 is possible here."])
+    book = build_book(pdf, output_dir=tmp_path / "output5", books_dir=tmp_path / "books5")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    nodes = book["nodes"]
+    kg6 = _variation_after(book, ids[12], ["Kg6"])
+    assert kg6 and _variation_after(book, kg6, ["d3", "h5", "h4", "Nf4"])
+    qe2 = [i for i, n in nodes.items() if n.get("san") == "Qe2"]
+    assert [nodes[i]["parent"] for i in qe2] == [kg6]
 
 
 def test_a_reply_outside_a_bracket_branches_from_a_move_outside_it(tmp_path):

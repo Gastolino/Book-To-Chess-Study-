@@ -4557,9 +4557,15 @@ class _Builder:
             # the other move there, the nearest first, and one printed inside
             # a bracket that the run stands outside of only after those that
             # are not ("22 Qh5 (22 Nxg7!? Nxg7 ...) 22...d3" goes after 22 Qh5)
-            for deep in (False, True):
+            # (a line printed again from the first move, another move order
+            # set beside the note's, comes after the note's own variations:
+            # KIA p52 "... the normal French move order would be 1 e4 e6 2 d4
+            # ... A way to keep it more in the style of a flank opening is 5
+            # c3", the other move to the note's 5 e5)
+            for deep, whole in ((False, False), (False, True), (True, False), (True, True)):
                 for v in reversed(vars_):
-                    if ply in v["plies"] and (v["depth"] > run.depth) == deep:
+                    if ply in v["plies"] and (v["depth"] > run.depth) == deep \
+                            and (min(v["plies"]) == 0) == whole:
                         add(self.nodes[v["plies"][ply]]["parent"], "branch")
             if ply in L.ply_node and ply - 1 in L.ply_node:
                 add(L.ply_node[ply - 1], "main")
