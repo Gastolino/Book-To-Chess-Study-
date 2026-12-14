@@ -893,6 +893,25 @@ def test_bare_reply_with_its_own_comment_goes_on_with_the_variation(tmp_path):
     assert not book["unattached"]
 
 
+def test_bare_reply_before_a_bracket_goes_on_with_the_variation(tmp_path):
+    """"7.Nf3 White hopes for a quiet game. Nbd7 (7...c5 8.dxc5 is also
+    fine) 8.Qc2 Re8": the reply printed without its number begins its
+    sentence, a bracket with an alternative to it follows, and the numbered
+    run after the bracket skips the reply and reads on from it: the
+    variation goes on with the reply and the run, the bracket's moves stand
+    beside the reply."""
+    book = _build(tmp_path, _bare_book([
+        "A good alternative is 7.Nf3 White hopes for a quiet game. Nbd7",
+        "(7...c5 8.dxc5 is also fine) 8.Qc2 Re8 9.h3 and both sides are fine."]))
+    nodes = book["nodes"]
+    h3 = nodes[_var(book, *QGD, "Nf3", "Nbd7", "Qc2", "Re8", "h3")]
+    assert h3["number"] == 9 and not h3["main"] and h3["status"] == "ok"
+    nbd7 = _var(book, *QGD, "Nf3", "Nbd7")
+    assert nodes[nbd7]["status"] == "ok" and nodes[nbd7]["black"]
+    assert nodes[_var(book, *QGD, "Nf3", "c5", "dxc5")]["number"] == 8
+    assert not book["unattached"]
+
+
 def test_bare_move_in_a_sentence_about_moves_before_a_comment_stays_text(tmp_path):
     """A move inside a sentence ("... aims for Nbd7 and e5. A plan.") is no
     reply printed without its number, though the numbered run after the

@@ -410,6 +410,37 @@ def _bare_shaped(word):
     return bool(re.search(r"[a-h][1-8]$", core) or _CASTLE_RE.match(core.replace(" ", "")))
 
 
+def _outside_brackets(words):
+    """The words (matches) that stand outside round and square brackets."""
+    out, depth = [], 0
+    for m in words:
+        w = m.group()
+        opens, closes = w.count("(") + w.count("["), w.count(")") + w.count("]")
+        if depth == 0 and not opens and not closes:
+            out.append(m)
+        depth = max(0, depth + opens - closes)
+    return out
+
+
+def _commented_bare(text, lo, outside):
+    """The index in outside (the words outside brackets after lo) of a move
+    printed without its number that begins its sentence and has only its
+    own comment, which ends a sentence and holds no other move, or brackets
+    after it; else None."""
+    j = next((j for j in range(len(outside) - 1, -1, -1) if _bare_shaped(outside[j].group())), None)
+    if j is None:
+        return None
+    after = outside[j + 1:]
+    if after and not re.search(r"[.!?]$", after[-1].group()):
+        return None
+    if any(_shape(w.group()) == "strong" and re.search(r"[a-h][1-8]", w.group()) for w in after):
+        return None
+    head = text[lo:lo + outside[j].start()].rstrip()
+    if head and head[-1] not in ".!?:":
+        return None
+    return j
+
+
 # The clause between a bare move after "if" and the numbered run that answers
 # it: "If Ke2 White can play 70.Kxc4!" (see bare_move_before).
 _BARE_REPLY_RE = re.compile(r"\s(?:White|Black|he|she)\s+(?:(?:can|could|may|might|should|must|will|"
@@ -4780,24 +4811,22 @@ class _Builder:
         plan or an idea ("Threat: Qxf7 mate!"). With main, a word such as
         "Or", "Instead", "If" or "After" before it keeps it an alternative.
         With commented, the move may also carry a comment of its own before
-        hi ("trick. Bxf2+! Overloaded piece. 18.Kxf2"): then it must begin
-        its sentence, and the comment, which ends a sentence, holds no other
-        move. Returns the move's token, with no number yet."""
+        hi ("trick. Bxf2+! Overloaded piece. 18.Kxf2"), or a bracket after it
+        ("draw. Kd4 (69...Ke2 70.Rxc4 is drawn too) 70.Rf3"), or both: then
+        it must begin its sentence, and the comment, which ends a sentence,
+        holds no other move outside brackets. Returns the move's token, with no number yet."""
         text = self.st.orig_text
         words = list(re.finditer(r"\S+", text[lo:hi]))
         k = len(words) - 1
         while k >= 0 and words[k].group().lower().strip(",;") in _BARE_JOIN_WORDS:
             k -= 1
-        if commented and k >= 1 and not _bare_shaped(words[k].group()) \
-                and re.search(r"[.!?]$", words[-1].group()):
-            # the last move-shaped word, with only its comment after it
-            j = next((j for j in range(k - 1, -1, -1) if _bare_shaped(words[j].group())), None)
-            if j is None or (j > 0 and not re.search(r"[.!?:]$", words[j - 1].group())):
-                return None
-            if any(_shape(w.group()) == "strong" and re.search(r"[a-h][1-8]", w.group())
-                   for w in words[j + 1:]):
-                return None
-            k = j
+        if commented and k >= 0 and not _bare_shaped(words[k].group()):
+            # the last move-shaped word outside brackets, with only its
+            # comment, or brackets, or both after it
+            outside = _outside_brackets(words)
+            j = _commented_bare(text, lo, outside)
+            if j is not None:
+                words, k = outside, j
         reply = _BARE_REPLY_RE.search(text[lo:hi])
         if reply is not None:
             # "If Ke2 White can play 70.Kxc4!": the clause names who answers
