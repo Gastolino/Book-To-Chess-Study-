@@ -128,6 +128,9 @@ RANK_READ: dict[str, dict[int, float]] = {
     "B": {7: 0.3, 2: 0.9}, "S": {7: 0.4, 4: 0.5}, "s": {7: 0.4, 4: 0.6},
     "b": {5: 0.5}, "G": {5: 0.5}, "Z": {1: 0.6}, "z": {1: 0.7}, "T": {6: 0.7},
     "A": {3: 0.9}, "?": {6: 1.0},
+    # OCR's "ffi" ligature, which it sets for an "f" and an 8 (the "fi" of it
+    # is the 8): looked up apart from the "i" of "fi", which is a 7 or a 1
+    "ffi": {7: 0.2},
 }
 # ClearScan's own signs for a whole square, printed after figurine junk: f3
 # as "o", "O" or "fJ" (the 3 a "J"), f1 as "n", and a square of the first
@@ -866,6 +869,15 @@ def _enumerate_parses(core: str) -> list:
                     continue
                 if fch == "f" and rch == "l":
                     rread, rch = RANK_READ["fl"], "fl"      # the "fl" ligature
+                if fch == "f" and rch == "i" and rest.endswith("f"):
+                    # the "ffi" ligature: the first f is the file, "fi" the 8
+                    dest = _dest_costs(fread, RANK_READ["ffi"])
+                    for cap, rest2 in _capture_opts(rest[:-1]):
+                        for dfile, drank, prefix in _disamb_opts(rest2, is_long):
+                            if cap == "-" and dfile is None:
+                                continue
+                            out.append(_Parse(_strip_spaces(prefix), dfile, drank, cap, dest, promo,
+                                              fch, "ffi"))
                 dest = _dest_costs(fread, rread)
                 for cap, rest2 in _capture_opts(rest):
                     for dfile, drank, prefix in _disamb_opts(rest2, is_long):

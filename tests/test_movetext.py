@@ -484,6 +484,18 @@ def test_fl_ligature_reads_as_f2_when_the_moves_need_it():
     assert sans("1.\x1dfl Kd7", b, glyphs=GlyphModel(seed=True)) == ["Rf1", "Kd7"]
 
 
+def test_ffi_ligature_reads_as_f8():
+    # OCR sets "f8" as the "ffi" ligature (the Soviet Chess Primer p342
+    # prints "26...Kf8" where the text layer has "\x14ffi"): the first f is
+    # the file and "fi" the 8, not a junk f before the f and the i of f7.
+    # Here both Kf8 and Kf7 are legal, and the print is Kf8.
+    b = chess.Board("6k1/8/8/8/8/8/8/4K3 b - - 0 1")
+    assert sans("1...\x14ffi 2.\x14e2", b, glyphs=GlyphModel(seed=True)) == ["Kf8", "Ke2"]
+    assert any("f8" in p["squares"] for p in parse_move_text("\x14ffi"))
+    # "fi" alone stays f7 or f1 (the Primer's "@fi" prints Kf7)
+    assert all("f8" not in p["squares"] for p in parse_move_text("@fi"))
+
+
 def test_clearscan_square_forms():
     # ClearScan prints f3 as "o", "O" or "fJ", f1 as "n" and the rank 1
     # after a file as "t" (The Art of Planning: "2 lbo d5", "2 ttJO e6",
