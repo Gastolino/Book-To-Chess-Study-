@@ -895,17 +895,7 @@ def _enumerate_parses(core: str) -> list:
     if is_long:
         # long notation ("Ng1-f3", "e2-e4", "d2xd3"): the square the piece leaves is
         # printed, so only readings that take it as that square count
-        # unless the square left is junk's look-alike: an f-file letter and
-        # an "l" or "I" for its rank, before a capture mark
-        # (OCR's "'flxe4" and "fIxh6" print Qxe4 and Qxh6 with the queen's
-        # figurine), where the short reading stays open as well
-        m = None
-        for m in _LONG_CORE_RE.finditer(core):
-            pass
-        loose = m is not None and core[m.start()] == "f" \
-            and core[m.start() + 1] in "lI" and core[m.start() + 2:m.start() + 3] in ("x", "X", ":", "×")
-        if not loose:
-            out = [q for q in out if q.dfile is not None and q.drank is not None] or out
+        out = [q for q in out if q.dfile is not None and q.drank is not None] or out
     return out
 
 
