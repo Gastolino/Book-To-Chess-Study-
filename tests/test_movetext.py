@@ -144,6 +144,23 @@ def test_number_glued_to_rook_glyph_starts_a_run():
     assert kinds("the bk7 and")[1] == ("other", "bk7")
 
 
+def test_a_word_glued_to_a_move_number():
+    """OCR glues a short word to the move number after it: "White reaches
+    Position 179 by6.liJf7t Mh7 7 . .id3t" is "by" and 6.Nf7+ Kh7 7.Bd3+,
+    "the threat of2.c6" is "of" and 2.c6. A capture glued to a number
+    ("axb5.Qh5") and a word whose remainder holds no square stay as they
+    are."""
+    toks = tokenize("White reaches Position 179 by6.liJf7t Mh7 7 . .id3t Mg8", dotless=True)
+    assert [(t.kind, t.raw, t.number, t.black) for t in toks if t.kind != "other"][:4] == [
+        ("number", "6.", 6, False), ("move", "liJf7t", 6, False), ("move", "Mh7", 6, True),
+        ("number", "7 .", 7, False)]
+    toks = tokenize("with the threat of2.c6 winning", dotless=True)
+    assert [(t.kind, t.raw, t.number) for t in toks if t.kind != "other"] == [
+        ("number", "2.", 2), ("move", "c6", 2)]
+    assert [t.raw for t in tokenize("on axb5.Qh5 and the diagonale5.is", dotless=True)
+            if t.kind == "number" and t.raw.startswith("5")] == []
+
+
 def test_ocr_number_forms_start_a_run():
     # OCR's text only (primer p271, p316, p194; gpa p125): a number glued to
     # a figurine's junk whose square OCR misread ("34J!bl!" for 34.Rb1!), or

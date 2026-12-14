@@ -34,14 +34,17 @@ def puzzle_fens():
     return out
 
 
-def make_puzzle_book(path):
+def make_puzzle_book(path, question=False):
     """A puzzle book in the manner of make_day_book: a title page, the
     contents, ten boards labelled 1 to 10 on pages 3 to 5 (two to a column),
     then a chapter "Solutions" (page 6) that gives the solutions under a
     heading "SOLUTIONS", each after its number: puzzles 1 to 8 as numbered
     moves (the first with a side line, "Or 1.Rd7"), puzzle 9 in words
     ("9. Nf6+ wins the queen."), and none for puzzle 10. Two pages of text
-    follow, so that the statistics have enough to learn from."""
+    follow, so that the statistics have enough to learn from. With question,
+    board 3 asks a question that prints moves ("After 1.Rd8+ Kh7, how does
+    White go on?", or the lines question gives), and its solution goes on
+    from them ("3. White goes on with 2.Rd7.")."""
     w = _Writer()
     w.page(head=False)
     w.pg.insert_text((80, 120), "Ten Puzzles", fontname="tiro", fontsize=26)
@@ -60,6 +63,10 @@ def make_puzzle_book(path):
             for _ in range(2):
                 if k <= 10:
                     w.picture(str(k))
+                    if question and k == 3:
+                        for text in (question if isinstance(question, tuple) else
+                                     ("After 1.Rd8+ Kh7, how", "does White go on?")):
+                            w.line(text)
                     k += 1
     w.page(head=False)
     w.pg.insert_text((40, 80), "Chapter 2", fontname="tiro", fontsize=24)
@@ -67,6 +74,9 @@ def make_puzzle_book(path):
     w.y = 150
     w.line("SOLUTIONS", bold=True, size=11, x=COLS[0] + 40)
     for k in range(1, 9):
+        if question and k == 3:
+            w.line("3. White goes on with 2.Rd7.")
+            continue
         w.line(f"{k}. {SOLUTIONS[k]}", bold=True)
         if k == 1:
             w.line("Or 1.Rd7 is slower.", indent=8)
@@ -131,6 +141,62 @@ def test_a_puzzle_book_is_found(puzzles):
     assert sol9["key"] == _key(6, sol9["bbox"], "Nf6+")
     assert items[9]["solution"] is None
 
+
+@pytest.mark.parametrize("question", [
+    True,
+    # the reply in a run of its own, a note to the question's line
+    ("After 1.Rd8+, why would", "1...Kh7 be a mistake?"),
+])
+def test_a_solution_goes_on_from_the_moves_of_its_question(tmp_path, question):
+    """A question that prints moves under its board ("After 1.Rd8+ Kh7, how
+    does White go on?", "After 1.Rd8+, why would 1...Kh7 be a mistake?")
+    draws them from the board, and the solution numbered past them ("3.
+    White goes on with 2.Rd7.") goes on from where they stop, not from the
+    board: the board shows the position before 1.Rd8+, where 2.Rd7 would be
+    the rook's move from d1."""
+    pdf = make_puzzle_book(tmp_path / "puzzles.pdf", question=question)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books",
+                      diagram_fens=puzzle_fens())
+    nodes = book["nodes"]
+
+    def main(L):
+        out, nid = [], L["root"]
+        while nodes[nid]["children"]:
+            nid = nodes[nid]["children"][0]
+            out.append(nid)
+        return out
+
+    by_title = {L["title"]: L for L in book["lines"]}
+    asked = by_title["Diagram 3"]
+    nid = asked["root"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+    assert (nodes[nodes[nid]["parent"]]["san"], nodes[nid]["san"]) == ("Rd8+", "Kh7")
+    sol = by_title["Solutions 3"]
+    assert sol["exercise"] == "3"
+    assert sol["start_fen"].split()[0] == nodes[nid]["fen"].split()[0]
+    assert [(nodes[n]["san"], nodes[n]["status"], nodes[n]["number"]) for n in main(sol)] == [
+        ("Rd7", "ok", 2)]
+    # the rook goes from d8 to d7, not from d1
+    assert nodes[main(sol)[0]]["fen"].split()[0] == "8/3R1ppk/7p/8/8/8/5PPP/6K1"
+
+
+
+def test_a_solution_does_not_go_on_from_a_doubtful_question(tmp_path):
+    """Where the program reads a move of the question doubtfully ("After
+    1.Xf1 Kh7": the king or the rook may go to f1), the solution numbered
+    past it does not go on from that move, since the board may stand
+    otherwise there: it starts from the question's board."""
+    pdf = make_puzzle_book(tmp_path / "puzzles.pdf",
+                           question=("After 1.Xf1 Kh7, how", "does White go on?"))
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books",
+                      diagram_fens=puzzle_fens())
+    nodes = book["nodes"]
+    by_title = {L["title"]: L for L in book["lines"]}
+    asked = by_title["Diagram 3"]
+    first = nodes[nodes[asked["root"]]["children"][0]]
+    assert first["status"] != "ok"
+    assert by_title["Solutions 3"]["start_fen"].split()[0] == ROOK_FEN.split()[0]
 
 def test_the_fields_puzzles_read(puzzles):
     """The diagrams carry the side printed with them and their series, and the

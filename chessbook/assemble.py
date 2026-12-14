@@ -374,6 +374,8 @@ _THREAT_RE = re.compile(
     r"\b(?:threat\w*|prepar(?:es|ing|ed) to|wants? to|wanting to|plans?|planning|"
     r"intend(?!ed\b)\w*(?! to (?:play|continue|answer|meet))|resulting from|with the idea|aim\w* (?:at|to))\b", re.I)
 THREAT_REASON = "the text gives these moves as a threat or a plan, not as moves played"
+UNNUMBERED_REASON = ("its first move carries no move number, and no word such as "
+                     "\"instead\" or \"better\" ties it to a move of the line")
 # The words that make "plan" a verb before it ("Black plans 12...Nd7"); after
 # any other word it is the noun, and the numbered moves right after it
 # ("falls in with White's plans: 12 Qh4 f6", "the normal plan 11...Bg4") are
@@ -457,6 +459,11 @@ _BARE_REPLY_RE = re.compile(r"\s(?:White|Black|he|she)\s+(?:(?:can|could|may|mig
 # Words that tie a run without a move number to the move it replaces.
 _ALT_CUE_RE = re.compile(r"\b(?:instead|better|stronger|weaker|preferable|worse|"
                          r"alternatively|or)\b", re.I)
+# Words that make a run without a move number the other side's reply to the
+# move printed right before them: "31.Rxh7 would have been met simply by
+# ...Rxh7", "18.Bh4 Daring Black to play ...g5", "in view of ...c6".
+_REPLY_CUE_RE = re.compile(r"\b(?:met|meets?|answer(?:s|ed)?|repl(?:y|ies|ied)|"
+                           r"respon(?:d|ds|ded|se)|in view of|dar(?:e|es|ed|ing))\b", re.I)
 # A move in long notation: the square the piece leaves, a separator, the square
 # it goes to ("e7-e6", "Ng1-f3", "d2xd3", "Bf1–b5").
 _LONG_RAW_RE = re.compile(r"[a-h][1-8]\s?[-–—x:×]\s?[a-h][1-8]")
@@ -493,6 +500,11 @@ _LONG_ALT_RE = re.compile(
 # "Diagram 430", "Position 262", "Diag. 12": the text names a diagram.
 _DIAGRAM_REF_RE = re.compile(r"\b(?:[DO][il1]a?gr[ae](?:m|rn|in)s?|Diag\.|Position|Pos\.)\s*"
                              r"([0-9lIOSB]{1,3}[a-d]?)\b")
+# A verb of reaching right before a diagram's name: the moves after it lead
+# to that diagram ("White reaches Position 179 by 6.Nf7+", "which could lead
+# to Diagram 421"), they do not start from it.
+_REACH_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|arriv(?:es|ed|ing|e) at|leads? to|led to|"
+                       r"transpos(?:es|ed|ing|e) (?:in)?to)\s+(?:the\s+)?$", re.I)
 # Words that introduce a sequence from the initial position.
 _OPENING_RE = re.compile(r"\b(?:opening|arises? after|begin\w*|after the moves|"
                          r"the game (?:began|went)|starts? with)\b", re.I)
@@ -1489,7 +1501,12 @@ class _Builder:
         self.diagrams = diagrams
         self.selection = selection
         self.dec = decoder
-        self.diagram_fens = diagram_fens or {}
+        fens = diagram_fens or {}
+        # boards drawn without a king (partial_board): a run starts from one
+        # only where the text names it or it is the one diagram since the
+        # last one named (see partial_start); nothing else reads them
+        self.partial_fens = {did: f for did, f in fens.items() if not _both_kings(f)}
+        self.diagram_fens = {did: f for did, f in fens.items() if did not in self.partial_fens}
         self.readings = readings or {}      # Stage 3's readings (doubtful squares, captions)
         self.checked = {}                   # diagram id -> node whose position it shows
         self.ids = sel.diagram_ids(diagrams)
@@ -2288,7 +2305,12 @@ class _Builder:
                     ends = [e for _, e, _ in a.main_tok]
                     k = bisect.bisect_right(ends, off) - 1
                     if k >= 0 and len(self.st.orig_text[ends[k]:off].strip()) < 120 and \
-                            self.nodes[a.main_tok[k][2]]["fen"]:
+                            self.nodes[a.main_tok[k][2]]["fen"] and \
+                            _both_kings(self.nodes[a.main_tok[k][2]]["fen"]) and \
+                            x not in self.partial_fens:
+                        # (a board drawn without a king shows no position
+                        # of a line, and a line on one no position that a
+                        # diagram after it can show)
                         self.after_node.setdefault(x, a.main_tok[k][2])
                 if a is not None and a.kind == "fragment" and a.main_tok:
                     self.hold(off, x)
@@ -2585,8 +2607,16 @@ class _Builder:
         diagram ("To return to Diagram 430, ... 1.Rg4+"), else None. A name in
         brackets right after a move ("10 exd6 Qxd6 (Diagram 28) is best: 11
         b3", OCR's "{Diagram 30)") shows the position of that move, and the run
-        goes on from it."""
+        goes on from it. A run set apart at the head of its paragraph takes
+        its lead from the paragraph before when that ends in a colon ("In
+        Position 261, White should continue as follows:" / "1.c4!")."""
         lead = self.lead_text(run.start, 300)
+        if not lead.strip():
+            end = len(self.st.orig_text[:run.start].rstrip())
+            if end and self.st.orig_text[end - 1] == ":":
+                seg = self.st.orig_text[max(0, end - 300):end]
+                ends = list(_SENTENCE_END_RE.finditer(seg))
+                lead = re.sub(r"\s+", " ", seg[ends[-1].end():] if ends else seg)
         hits = list(_DIAGRAM_REF_RE.finditer(lead))
         if not hits:
             return None
@@ -2594,7 +2624,7 @@ class _Builder:
         if before.endswith(("(", "{")) and lead[hits[-1].end():].lstrip().startswith((")", "}")) \
                 and _shape((before[:-1].split() or [""])[-1]) == "strong":
             return None
-        lab = hits[-1].group(1).translate(pt.DIGIT_FIX).replace("O", "0")
+        lab = self.ref_label(hits[-1], lead)
         for _, did in reversed(self.diagram_events):
             if self.diag_info[did].get("label") == lab:
                 return lab, did
@@ -2602,6 +2632,37 @@ class _Builder:
         main = [did for did in found if self.diag_info[did].get("series") == "main"]
         pick = main or found
         return lab, (pick[0] if len(pick) == 1 else None)
+
+    def ref_label(self, m, text):
+        """The label a diagram's name (a match of _DIAGRAM_REF_RE in text)
+        gives. OCR sets a space beside a narrow "1" ("In Position 1 18, White
+        has:"): the digits after the space belong to the label where the
+        joined label is a diagram's and a "1" stands beside the space."""
+        lab = m.group(1).translate(pt.DIGIT_FIX).replace("O", "0")
+        more = re.match(r"(?: [0-9lI]{1,2}(?![\w.…]))+", text[m.end():])
+        if not more or not lab.isdigit():
+            return lab
+        labels = {d.get("label") for d in self.diag_info.values()}
+        best, joined = lab, lab
+        for part in more.group().split():
+            part = part.translate(pt.DIGIT_FIX)
+            if not (joined.endswith("1") or part.startswith("1")):
+                break
+            joined += part
+            if len(joined) > 3:
+                break
+            if joined in labels:
+                best = joined          # "Position 3 1 1": Diagram 311
+        return best
+
+    def reaches_diagram(self, run):
+        """True when the sentence names its diagram as the position the run
+        leads to ("on 5...Kh6 White reaches Position 179 by 6.Nf7+ Kh7"): a
+        verb of reaching stands right before the name. The run then goes on
+        from the moves before it, not from that diagram."""
+        lead = self.lead_text(run.start, 300)
+        hits = list(_DIAGRAM_REF_RE.finditer(lead))
+        return bool(hits) and bool(_REACH_RE.search(lead[:hits[-1].start()]))
 
     def is_threat(self, run):
         """True when the text gives the run as a threat, a plan or an idea: a
@@ -2667,6 +2728,84 @@ class _Builder:
                 return ("last",)
             return None
         return ("main",) if mt is not None else None
+
+    def reply_anchor(self, L, run, state, blocks):
+        """Where a run printed without a move number stands when the words
+        between it and the move printed right before it name it as that
+        move's reply ("31.Rxh7 would have been met simply by ...Rxh7",
+        "18.Bh4 Daring Black to play ...g5"): ("main",) after a move of the
+        line's own text, ("last",) after the last move of the variation
+        placed right before it, or None. The words must stay in one sentence
+        and bracket, end in the cue and a few words after it, and give no
+        threat, plan or idea; no other move stands between (see do_reply)."""
+        if L.waiting or run.ci != self.ci or not run.moves:
+            return None
+        block = bisect.bisect_left(blocks, run.start)
+        mt = L.main_tok[block - 1][1] if 0 < block <= len(L.main_tok) else None
+        k = bisect.bisect_left(self.run_starts, run.start)
+        prev = next((r for r in reversed(self.all_runs[:k]) if r.end <= run.start
+                     and r is not run and r.kind != "main"), None)
+        if prev is not None and (mt is None or prev.start > mt):
+            if state["last"] is None or state.get("last_start") != prev.start:
+                return None
+            anchor, lo = ("last",), prev.end
+        elif mt is not None:
+            anchor, lo = ("main",), mt
+        else:
+            return None
+        gap = re.sub(r"[ \n\r]+", " ", self.st.orig_text[lo:run.start])
+        if len(gap) > 60 or re.search(r"[()\[\]{}]", gap) or _SENTENCE_END_RE.search(gap + " "):
+            return None
+        cues = list(_REPLY_CUE_RE.finditer(gap))
+        if not cues or _BARE_CUE_RE.search(gap) or _THREAT_RE.search(gap):
+            return None
+        after = [w for w in gap[cues[-1].end():].split() if not re.fullmatch(r"[.…•·]+", w)]
+        if len(after) > 4 or any(not w.isalpha() for w in after):
+            return None
+        return anchor
+
+    def do_reply(self, L, run, block, state, anchor):
+        """Place a run printed without a move number as the reply to the move
+        A printed right before it (reply_anchor): it goes on from A, as the
+        other side's move, where its dots do not name A's side and every move
+        reads as printed, each the one legal move its print shows."""
+        if anchor[0] == "last":
+            rec = state["last"]
+            if rec is None:
+                return False
+            A = rec["last"]
+        elif 0 < block <= len(L.main_tok):
+            A = L.main_tok[block - 1][2]
+        else:
+            return False
+        a = self.node_ply(A)
+        fen = self.nodes[A]["fen"] if A in self.nodes else None
+        if a is None or not fen:
+            return False
+        first = run.tokens[0]
+        black = bool((a + 1) % 2)
+        if first.kind == "number" and first.side_known and bool(first.black) != black:
+            return False
+        toks = list(run.tokens)
+        _relabel(toks, (a + 1) // 2 + 1, black)
+        moves = [t for t in toks if t.kind == "move"]
+        ext = replace(run, tokens=toks, moves=moves, ply=a + 1)
+        decs = self.dec.run(fen, ext.tokens)
+        if (not decs or _fit(decs)[0] != 0 or any(d.status != "ok" or not d.san for d in decs)
+                or any(d.capture_mark and "x" not in d.san for d in decs)):
+            return False
+        if not self.replaying:
+            self.dec.accepted.append(decs)
+        nodes = self.insert_decoded(L, A, ext, decs)
+        plies = {self.node_ply(n): n for n in nodes if self.node_ply(n) is not None}
+        rec = {"depth": run.depth, "plies": plies, "last": nodes[-1] if nodes else A,
+               "next": (max(plies) + 1) if plies else None, "bracket": run.bracket,
+               "end": run.end}
+        state["vars"][block].append(rec)
+        L.variations += 1
+        state["last"] = rec
+        state["last_start"] = run.start
+        return True
 
     def do_threat(self, L, run, block, state, anchor, past=False):
         """Place a numbered run that the text gives as a threat or a plan
@@ -2820,6 +2959,29 @@ class _Builder:
             return prev
         return None
 
+    def partial_start(self, run, did, named):
+        """Whether a run starts from did, a board drawn without a king
+        (partial_board): where the text names it for the run (named), or
+        where it is the one diagram printed since the last diagram the text
+        names, and that name is its own or stands before it. A board without
+        a king rules out few moves, so the run reads on the board beside it
+        as well ("In Position 261 ...: 1.c4!" under Diagrams 261 and 262)."""
+        if did not in self.partial_fens:
+            return False
+        if named == did:
+            return True
+        lo = max(0, run.start - 3000)
+        hits = list(_DIAGRAM_REF_RE.finditer(self.st.orig_text, lo, run.start))
+        if hits:
+            lo = hits[-1].start()
+        since = [d for doff, d in self.diagram_events if lo < doff <= run.start]
+        if since == [did]:
+            return True
+        if since or not hits:
+            return False
+        lab = self.ref_label(hits[-1], self.st.orig_text)
+        return self.diag_info.get(did, {}).get("label") == lab
+
     def diagram_offset(self, did):
         for doff, d in self.diagram_events:
             if d == did:
@@ -2883,10 +3045,11 @@ class _Builder:
                 return self.from_diagram(run, born, kind, title, did)
             finally:
                 self.pending_header, self.held_header = held, None
+        ref_did = None
         if did is None:
             ref = self.referenced_diagram(run)
             if ref and ref[1]:
-                did = ref[1]
+                did = ref_did = ref[1]
         did = did or self.usable_diagram(run.start)
         if did is None and born == "main":
             did = self.diagram_across(run)
@@ -2901,7 +3064,11 @@ class _Builder:
         if pick is not None and pick.get("line") is not None:
             # the run goes on from a position of the line before it
             prev = pick["line"]
-            if (born == "main" and prev.end_offset is not None and prev is not self.active
+            if pick.get("keep"):
+                # an exercise's solution after its question's moves (see
+                # after_question): a line of its own, named as the solution
+                title = title or self.title_for(run, did)
+            elif (born == "main" and prev.end_offset is not None and prev is not self.active
                     and prev.main_nodes
                     and self.nodes[prev.main_nodes[-1]]["fen"] == pick["fen"]
                     and self.pending_header is None and run.depth == 0
@@ -2936,6 +3103,8 @@ class _Builder:
         kind = kind or ("game" if header else "fragment")
         title = title or self.title_for(run, did)
         fen = pick["fen"] if pick is not None else self.diagram_fen(did, run)
+        if fen is None and pick is None and self.partial_start(run, did, ref_did):
+            fen = self.diagram_fen(did, run, self.partial_fens[did])
         unread = self.unread_numbers(run) if (fen is not None and born == "main"
                                               and (pick is None or pick.get("did") == did)) else None
         if unread is not None:
@@ -3128,6 +3297,45 @@ class _Builder:
         return sum(1 for d in decs if d.fen and placements.get(d.fen.split(" ")[0]) not in
                    (None, own))
 
+    def after_question(self, run, did):
+        """Where the solution of an exercise starts when the book numbers it
+        past moves its question printed ("After 1.h7, why would 1...Rxh7 be a
+        mistake?", then "2. Because of 2.Ng6+!!"): at the end of the line
+        those moves drew from the exercise's diagram, when the solution's
+        first move is the next one there and its first moves read cleanly
+        from it, and every move of the question read surely (a doubtful one
+        may stand on another square, and the solution with it). None keeps
+        the diagram as the start."""
+        if did is None or not run.ply:
+            return None
+        toks = _first_moves(run.tokens, 4)
+        for M in reversed(self.lines):
+            if (M.diagram != did or M is self.active or M.waiting or M.broken
+                    or len(M.main_nodes) <= 1):
+                continue
+            # where the moves stop: the line's last move, or the last of the
+            # moves a note printed after it ("After 1.h7, why would 1...Rxh7")
+            nid = M.main_nodes[-1]
+            while (self.nodes[nid].get("children")
+                   and self.nodes[self.nodes[nid]["children"][0]].get("status") != "failed"):
+                nid = self.nodes[nid]["children"][0]
+            node = self.nodes[nid]
+            chain, cur = [], nid
+            while cur is not None and cur != M.main_nodes[0]:
+                chain.append(cur)
+                cur = self.nodes[cur].get("parent")
+            if any(self.nodes[c].get("status") != "ok" for c in chain):
+                continue
+            if (not node.get("fen") or node.get("status") == "failed"
+                    or _board_ply(node["fen"]) != run.ply):
+                continue
+            if _fit(self.dec.run(node["fen"], toks))[0] != 0:
+                continue
+            return {"line": M, "fen": node["fen"], "keep": True,
+                    "note": (f"The solution goes on from the moves of the question, where the "
+                             f"line \"{M.title}\" stops, so the line starts there.")}
+        return None
+
     def choose_start(self, run, default):
         """Choose the position a run that needs one starts from.
 
@@ -3141,8 +3349,10 @@ class _Builder:
         position reached) and do not read worse. A doubtful square of the
         board reading that alone stops the moves from reading is corrected.
         Returns None to keep the default, else {"did" or "line", "fen", "note"}."""
-        if run.ply is None or self.exercise is not None:
+        if run.ply is None:
             return None
+        if self.exercise is not None:
+            return self.after_question(run, default)
         toks = self.lookahead(run)
         n = sum(1 for t in toks if t.kind == "move")
         if not n:
@@ -3350,6 +3560,9 @@ class _Builder:
                                "selection leaves out")
             return
         fen = self.diagram_fen(did, run)
+        if fen is None and did in self.partial_fens:
+            # a board drawn without a king, which the sentence names
+            fen = self.diagram_fen(did, run, self.partial_fens[did])
         L = self.start_line(run, "fragment", f"Diagram {lab}", fen is None, did, "note", None, fen)
         L.start_offset = run.start
         if fen is None:
@@ -3467,8 +3680,8 @@ class _Builder:
             state["detached"] = (self.lines[-1], block)
         return True
 
-    def diagram_fen(self, did, run):
-        fen = self.diagram_fens.get(did)
+    def diagram_fen(self, did, run, fen=None):
+        fen = fen or self.diagram_fens.get(did)
         if not fen:
             return None
         b = chess.Board(fen)
@@ -4352,14 +4565,20 @@ class _Builder:
                 past = bool(_PAST_THREAT_RE.search(self.lead_text(run.start)))
                 op = ("note", run, as_main, bisect.bisect_left(blocks, run.start), False, False,
                       False, ("threat", anchor, past))
-        elif (lambda ref: ref and ref[1] and ref[1] != L.diagram)(self.referenced_diagram(run)):
+        elif (lambda ref: ref and ref[1] and ref[1] != L.diagram
+              and not self.reaches_diagram(run))(self.referenced_diagram(run)):
             ref = self.referenced_diagram(run)
             self.detached_line(run, ref[1], ref[0])
             return
         elif run.ply is None and not _ALT_CUE_RE.search(self.lead_text(run.start, 60)):
-            op = ("unplaced", run, "its first move carries no move number, and no word such as "
-                                   "\"instead\" or \"better\" ties it to a move of the line")
-            self.tidy(L, run)
+            anchor = self.reply_anchor(L, run, state, blocks)
+            if anchor is None:
+                op = ("unplaced", run, UNNUMBERED_REASON)
+                self.tidy(L, run)
+            else:
+                # the reply to the move printed right before it (see do_reply)
+                op = ("note", run, as_main, bisect.bisect_left(blocks, run.start), False, False,
+                      False, ("reply", anchor))
         else:
             # the reply printed without its number after a comment
             # ("10.Nd3 Every swap helps Black. b5 11.Bb3") goes with the run
@@ -4624,6 +4843,13 @@ class _Builder:
             if self.do_threat(L, run, block, state, op[7][1], op[7][2]):
                 return True
             self.unplaced(run, THREAT_REASON, src=L)
+            if base:
+                self.tidy(L, run)
+            return False
+        if len(op) > 7 and op[7] and op[7][0] == "reply":
+            if self.do_reply(L, run, block, state, op[7][1]):
+                return True
+            self.unplaced(run, UNNUMBERED_REASON, src=L)
             if base:
                 self.tidy(L, run)
             return False
@@ -5474,7 +5700,9 @@ class _Builder:
             for doff, did in self.diagram_events:
                 if L.first_offset < doff < L.last_token_end:
                     k = bisect.bisect_right(ends, doff) - 1
-                    if k >= 0 and self.nodes[L.main_tok[k][2]]["fen"]:
+                    if k >= 0 and self.nodes[L.main_tok[k][2]]["fen"] and \
+                            _both_kings(self.nodes[L.main_tok[k][2]]["fen"]) and \
+                            did not in self.partial_fens:
                         self.after_node.setdefault(did, L.main_tok[k][2])
             self.checkpoints(L)
         if L.waiting:
@@ -8339,8 +8567,54 @@ def square_twins(builder, doc):
     return out
 
 
+PARTIAL_CONFIDENCE = 0.9        # the confidence of a board read surely that lacks a king
+
+
+def partial_board(reading):
+    """A board the book draws without a king (or without both), to show a
+    pattern of a few pieces: read surely on every square, no colour with two
+    kings, no doubtful square but the kings the reading holds (Stage 3 lists
+    them when a king is missing), and the position otherwise sound. A colour
+    without its king has no queen either: a king that the board reading
+    missed is most often read as the queen, its likeness."""
+    fen = reading.get("fen")
+    if not fen or (reading.get("confidence") or 0) < PARTIAL_CONFIDENCE:
+        return False
+    b = chess.Board(fen)
+    if not b.occupied:
+        return False
+    kings = b.pieces(chess.KING, chess.WHITE) | b.pieces(chess.KING, chess.BLACK)
+    if len(b.pieces(chess.KING, chess.WHITE)) > 1 or len(b.pieces(chess.KING, chess.BLACK)) > 1:
+        return False
+    if set(reading.get("doubtful") or []) - {chess.square_name(s) for s in kings}:
+        return False
+    if b.status() & ~(chess.STATUS_NO_WHITE_KING | chess.STATUS_NO_BLACK_KING):
+        return False
+    return not any(not b.pieces(chess.KING, c) and b.pieces(chess.QUEEN, c)
+                   for c in (chess.WHITE, chess.BLACK))
+
+
+def _both_kings(fen):
+    placement = fen.split(" ")[0]
+    return placement.count("K") == 1 and placement.count("k") == 1
+
+
+def on_full_board(decs):
+    """Whether a decoded run was read on a board with both kings. A run read
+    on a partial board (partial_board) teaches the glyph model nothing: with
+    no king, no check or pin rules a move out, so many more readings of its
+    junk stand there than in a game's position."""
+    for d in decs:
+        fen = getattr(d, "fen", None)
+        if fen:
+            placement = fen.split(" ")[0]
+            return "K" in placement and "k" in placement
+    return True
+
+
 def usable_fens(readings):
-    """The FENs of readings that make a position with one king of each colour."""
+    """The FENs of readings that make a position with one king of each
+    colour, or a partial board the book draws without a king (partial_board)."""
     out = {}
     for did, r in readings.items():
         fen = r.get("fen")
@@ -8348,6 +8622,8 @@ def usable_fens(readings):
             continue
         b = chess.Board(fen)
         if len(b.pieces(chess.KING, chess.WHITE)) == 1 and len(b.pieces(chess.KING, chess.BLACK)) == 1:
+            out[did] = fen
+        elif partial_board(r):
             out[did] = fen
     return out
 
@@ -8497,7 +8773,8 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
         if k + 1 < passes or fig_cands:
             learned = GlyphModel(exact=exact)
             for decs in dec.accepted:
-                learned.learn_run(decs)
+                if on_full_board(decs):
+                    learned.learn_run(decs)
             if k + 1 < passes:
                 glyphs = learned
         if fig_cands:
@@ -8756,7 +9033,8 @@ def _book_dict(pdf_path, doc, chapters, diagrams, selection, b, glyphs, structur
             "diagrams": [{"id": did, "rect": d["rect"], "label": d.get("label"),
                           "kind": kinds.get(did), "selected": b.selection.diagram_selected(did),
                           "side": d.get("side"), "series": d.get("series"),
-                          **_diagram_reading(did, b.fix_diagrams.get(did) or b.diagram_fens.get(did),
+                          **_diagram_reading(did, b.fix_diagrams.get(did) or b.diagram_fens.get(did)
+                                             or b.partial_fens.get(did),
                                              (readings or {}).get(did), did in fix["diagrams"]),
                           "after_node": b.after_node.get(did), "checked": did in b.checked,
                           "lines": diagram_lines.get(did, [])}

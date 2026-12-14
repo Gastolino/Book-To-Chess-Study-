@@ -1316,6 +1316,12 @@ _LEAD_DOTS_RE = re.compile(r"^([.…•·]+)(.+)$", re.S)
 _PAWN_AFTER_DOT_RE = re.compile(r"[a-h](?:x[a-h])?[1-8sS](?![a-zA-Z])")
 _GLUE_AFTER = set("12345678t+#!?)")
 _GLUED_NUM_RE = re.compile(r"([0-9][0-9lIOo]{0,2}|[lI][0-9lIOo]{0,2}|[sS])(?=[.…•·]+\S)")
+# A short word of prose that OCR glued to the move number after it, with the
+# move's square after the number's dots: "by6.liJf7t" is "by" and 6.Nf7+,
+# "of2.c6" is "of" and 2.c6. Only words that are no move's start (no file
+# letter before a capture or a rank) count.
+_GLUED_WORD_RE = re.compile(r"(?:of|by|on|in|to|or|and|after|with|then|from|via|for)"
+                            r"(?=[0-9]{1,3}[.…•·]+[^ ]*[a-h£][1-8])")
 _DOTLESS_RE = re.compile(r"^(\d{1,3})(?=[^\d.…•·])(.+)$", re.S)
 _ONE_GLYPH_RE = re.compile(r"^(?:[1Il](?=J[^ ])|U(?=[:J][^ ]))")
 # OCR's forms of a move number in a text it read (not one set in type): "1."
@@ -1457,6 +1463,10 @@ def _pieces(text: str) -> list[tuple[int, int]]:
             else:
                 break
         out.extend(lead)
+        gw = _GLUED_WORD_RE.match(text, s, e)
+        if gw:
+            out.append((s, gw.end()))       # "by6.liJf7t": the word, then the move
+            s = gw.end()
         if s < e:
             pos = s          # numbers glued to the end of the previous move: "xd4t10.Kc3"
             while True:

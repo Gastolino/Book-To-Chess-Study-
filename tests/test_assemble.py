@@ -969,6 +969,44 @@ def test_an_unnumbered_reply_or_a_plan_goes_on_with_its_variation(tmp_path, note
         [(u["text"], u["reason"]) for u in book["unattached"]]
 
 
+GAME_CHECK = ["1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", "4.Ng5 d5 5.exd5 Nxd5", "6.Nxf7 Kxf7 7.Qf3+",
+              "7...Ke6 8.Nc3"]
+
+
+@pytest.mark.parametrize("note7, want", [
+    # alekhine p8 "18.Bh4 Daring Black to play ...g5.": the reply to the
+    # line's move printed right before the words
+    ("Daring Black to play ...Kg8.", [(12, ["Kg8"])]),
+    # tangborn p142 "31.Rxh7 would have been met simply by ...Rxh7": the
+    # reply to the last move of the variation printed before the words
+    (["Not 7...Ke8 8.Bxd5, which would", "have been met simply by ...Qe7."],
+     [(12, ["Ke8", "Bxd5", "Qe7"])]),
+    # an idea, a regret, and a move of the side that has just moved stay out
+    ("Black wants to play ...Kg8.", []),
+    ("Black's failure to play ...Kg8.", []),
+    (["Not 7...Ke8, which would have", "been met by ...Qe7."], [(12, ["Ke8"])]),
+])
+def test_an_unnumbered_reply_goes_on_from_the_move_before_its_words(tmp_path, note7, want):
+    """A move printed without its number after words that name it the reply
+    to the move printed right before them ("met by", "Daring Black to play",
+    "in view of") goes on from that move, the line's own or the last of the
+    variation before it, where its dots name the other side and it reads as
+    printed. Words that make it an idea ("wants to play") or name no reply
+    leave it in no line, and so does a reply of the side that has just
+    moved."""
+    pdf = make_book(tmp_path / "little.pdf", game=GAME_CHECK, note7=note7)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    placed = {n.get("san") for n in book["nodes"].values()}
+    for at, chain in want:
+        assert _variation_after(book, ids[at], chain), \
+            [(u["text"], u["reason"]) for u in book["unattached"]]
+    if not want or want == [(12, ["Ke8"])]:
+        assert "Kg8" not in placed and "Qe7" not in placed
+        assert any(u["text"] in ("...Kg8", "...Qe7") for u in book["unattached"])
+
+
 def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     """Moves the text says a player intended ("Fischer probably intended
     29.hxg6 hxg6", tangborn p17) are a variation from where they would have
@@ -1081,6 +1119,56 @@ def test_notes_after_a_diagram_at_the_end_of_a_chapter(tmp_path):
                       books_dir=tmp_path / "books", diagram_fens={"p3-1": ENDING_FEN})
     marks = [m for m in book["pages"][2]["marks"]]
     assert [m["raw"] for m in marks] == ["Rd8+", "Kh7", "Rd7", "Kg6", "Rxf7", "Kxf7"]
+    assert all(m["status"] == "ok" and m["node"] for m in marks)
+
+
+
+# a pattern the book draws without White's king: Black's castled king and
+# rook, the knight on g5 and the bishop on c4
+PARTIAL_FEN = "5rk1/5ppp/8/6N1/2B5/8/8/8 w - - 0 1"
+
+
+def test_a_board_drawn_without_a_king_is_a_position(tmp_path):
+    """A diagram that the book draws without a king, to show a pattern of a
+    few pieces, and that the board reading read surely, is the position its
+    notes start from: they are read on it, not left waiting. A board that
+    lacks a king and has that colour's queen (the king read as its likeness),
+    or that has a doubtful square besides its kings, is not used."""
+    from chessbook.assemble import usable_fens
+    sure = {"fen": PARTIAL_FEN, "confidence": 1.0, "doubtful": ["g8"]}
+    assert usable_fens({"p3-1": sure}) == {"p3-1": PARTIAL_FEN}
+    queen = {"fen": "1R3Q1k/8/6Pp/3b4/4n3/8/8/8 w - - 0 1", "confidence": 1.0, "doubtful": ["h8"]}
+    unsure = dict(sure, doubtful=["g8", "c4"])
+    assert usable_fens({"p1-1": queen, "p2-1": unsure}) == {}
+    # runs read on such a board teach the glyph model nothing
+    from types import SimpleNamespace
+    from chessbook.assemble import on_full_board
+    assert not on_full_board([SimpleNamespace(fen=PARTIAL_FEN)])
+    assert on_full_board([SimpleNamespace(fen=ENDING_FEN)])
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=6)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    for k, part in enumerate(GAME_EN):
+        w.line(part, bold=True)
+        w.line("A natural move in this position.", indent=8)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.page()
+    w.prose(n=4)
+    w.picture("12")
+    w.line("White wins the exchange: 1.Nxf7 Rxf7 2.Bxf7+ Kxf7, and", indent=8)
+    w.line("the ending is a matter of technique.")
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books",
+                      diagram_fens=usable_fens({"p3-1": sure}))
+    marks = [m for m in book["pages"][2]["marks"]]
+    assert [m["raw"] for m in marks] == ["Nxf7", "Rxf7", "Bxf7+", "Kxf7"]
     assert all(m["status"] == "ok" and m["node"] for m in marks)
 
 

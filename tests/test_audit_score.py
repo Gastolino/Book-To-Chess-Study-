@@ -138,3 +138,15 @@ def test_glyph_for_a_piece_and_its_file():
     assert not fits("J\x1dM1t", "Rxd1", fen, g)     # a capture prints its mark
     assert fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", g)
     assert not fits("\xdfU6", "Rf6", "3q1rk1/6pp/8/8/8/8/6PP/3Q1NK1 b - - 0 16", {})
+
+
+def test_a_question_mark_for_a_seventh_rank():
+    # the Primer's OCR sets "?" for 7 after the file letter: p187 prints
+    # "1.Bh7+ Kh8" and "3...Kxh7" for "ih?t", "@xh?", p222 "33.Qxc7" for
+    # "\\Wxc?", p340 "6...Bc7+" for ".ic?t"
+    assert score.agrees("@xh?", "Kxh7") and score.agrees(".ic?t", "Bc7+")
+    assert score.agrees("\\Wxc?", "Qxc7")
+    assert not score.agrees("@xh?", "Kxh6")
+    # a question mark after a square is the book's sign, no square
+    assert score.squares("a3?") == [(0, {"a3"})]
+    assert not score.agrees("'Wb?", "Qf6+")
