@@ -496,6 +496,19 @@ def test_ffi_ligature_reads_as_f8():
     assert all("f8" not in p["squares"] for p in parse_move_text("@fi"))
 
 
+def test_a_after_a_file_reads_as_the_8():
+    # OCR reads a bold 8 as an "a" ("The King's Indian Attack" p206 prints
+    # "13...Re8" where the text layer has ".:tea", p137 "28...Qe8" for
+    # "'ilea"): after a file letter, the "a" is the 8, not the a-file of a
+    # move whose rank was lost (Ra7 here).
+    b = chess.Board("r4rk1/8/8/8/8/8/8/R5K1 b - - 0 1")
+    assert sans("1...\x1dea 2.\x1da7", b, glyphs=GlyphModel(seed=True)) == ["Rfe8", "Ra7"]
+    assert any("e8" in p["squares"] for p in parse_move_text(".:tea"))
+    # an "a" with no file letter before it is still the a-file, its rank lost
+    assert all(len(p["squares"]) == 8 and all(q[0] == "a" for q in p["squares"])
+               for p in parse_move_text(".:ta"))
+
+
 def test_clearscan_square_forms():
     # ClearScan prints f3 as "o", "O" or "fJ", f1 as "n" and the rank 1
     # after a file as "t" (The Art of Planning: "2 lbo d5", "2 ttJO e6",

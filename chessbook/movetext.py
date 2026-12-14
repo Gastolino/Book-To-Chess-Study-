@@ -132,6 +132,11 @@ RANK_READ: dict[str, dict[int, float]] = {
     # is the 8): looked up apart from the "i" of "fi", which is a 7 or a 1
     "ffi": {7: 0.2},
 }
+# OCR's reading of a bold 8 as an "a" ("The King's Indian Attack" sets "e8"
+# as "ea" and "f8" as "fa"): a rank only right after a file letter, so that
+# an "a" stays the a-file wherever no file stands before it, and never read
+# so in a text set in type (GlyphModel.exact).
+RANK_AFTER_FILE: dict[str, dict[int, float]] = {"a": {7: 0.8}}
 # ClearScan's own signs for a whole square, printed after figurine junk: f3
 # as "o", "O" or "fJ" (the 3 a "J"), f1 as "n", and a square of the first
 # rank as its file and a "t" ("lbo", "ttJO", "tbfJ" for Nf3, "tbn" for Nf1,
@@ -575,7 +580,7 @@ class GlyphModel:
         if hit is None and self.exact and rch is not None:
             hit = self._square_cache[key] = _exact(RANK_READ.get(rch, {}))
         if hit is None:
-            default = RANK_READ.get(rch, {}) if rch is not None else \
+            default = (RANK_READ.get(rch) or RANK_AFTER_FILE.get(rch, {})) if rch is not None else \
                 {r: C_MISSING_RANK for r in range(8)}
             hit = _blend(default, self.rank_counts.get((file_missing, rch or "")), rch is None)
             self._square_cache[key] = hit
@@ -848,6 +853,8 @@ def _enumerate_parses(core: str) -> list:
         if not head:
             continue
         rank_opts = []
+        if head[-1] in RANK_AFTER_FILE and len(head) >= 2 and head[-2] in _FILE_LETTERS:
+            rank_opts.append((RANK_AFTER_FILE[head[-1]], head[-1], head[:-1]))
         if head[-1] in RANK_READ:
             rank_opts.append((RANK_READ[head[-1]], head[-1], head[:-1]))
         elif is_long and head[-1] in LONG_RANK_EXTRA:
@@ -1386,8 +1393,11 @@ def _shape(w: str) -> Optional[str]:
     if core in _STOP_WORDS or core.lower() in _STOP_WORDS and core[1:].islower():
         return None
     parses = _parse_raw(w).parses
-    if not parses or (core.isalpha() and all(p.rch is None and not p.whole for p in parses)):
-        return None          # a word whose only reading lacks a rank ("Or", "and")
+    if not parses or (core.isalpha() and all((p.rch is None or p.rch in RANK_AFTER_FILE)
+                                             and not p.whole for p in parses)):
+        # a word whose only reading lacks a rank ("Or", "and"), or reads an
+        # "a" after a file letter as the 8 ("idea", "Theodora")
+        return None
     m = _STRONG_RE.search(core)
     if m:
         pre = core[:m.start()]
