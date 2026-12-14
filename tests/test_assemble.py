@@ -1121,6 +1121,86 @@ def test_notes_after_a_diagram_wait_for_the_move_it_leads_to(tmp_path):
     assert not [u for u in book["unattached"] if "does not reach" in (u["reason"] or "")]
 
 
+def test_note_after_a_diagram_the_game_does_not_reach_starts_from_it(tmp_path):
+    """A note of a game shows, in a diagram with no caption, the ending that
+    another game reached, and its moves go on right after the picture,
+    numbered for move 30, which the game never reaches: they start from the
+    diagram's position (they read there), and the note's next run, which
+    goes on with them, joins them. Before, both stood in no line: "the line
+    does not reach White's move 30"."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4", bold=True)
+    w.line("Years later the same opening led to this ending:", indent=8)
+    w.picture(" ", caption=" ")
+    w.line("Now 30.Rd8+ Kh7 31.Rd7 wins a pawn; after", indent=8)
+    w.line("that 31...Kg6 32.Rxf7 Kxf7 is a won ending.")
+    w.line("A knight would help: 33.Nd2 and then", indent=8)
+    w.line("33.Kf1 Ke6 34.Ke2 brings the king in.")
+    w.line("3...Nf6 4.Ng5 d5 5.exd5 Nxd5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": ENDING_FEN})
+    nodes = book["nodes"]
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Rd8+", "Kh7", "Rd7", "Kg6", "Rxf7", "Kxf7"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    frag = nodes[marks["Rd8+"]["node"]]["line"]
+    line = next(x for x in book["lines"] if x["id"] == frag)
+    assert line["diagram"] == "p2-1" and line["start_fen"].split()[:2] == ENDING_FEN.split()[:2]
+    assert nodes[marks["Kg6"]["node"]]["line"] == frag
+    assert nodes[marks["Kg6"]["node"]]["parent"] == marks["Rd7"]["node"]
+    # a run that found no place ("33.Nd2": no knight) ends the note's moves
+    # under the diagram: the run after it may not hang from them
+    assert marks["Nd2"]["status"] == "unattached"
+    assert marks["Kf1"]["status"] == "unattached" and not marks["Kf1"]["node"]
+    game = next(x for x in book["lines"] if x["title"].startswith("Smith"))
+    sans, nid = [], game["root"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+        sans.append(nodes[nid]["san"])
+    assert sans[:10] == ["e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "Ng5", "d5", "exd5", "Nxd5"]
+    assert not [u for u in book["unattached"] if "does not reach" in (u["reason"] or "")
+                and "Rd8" in u["text"]]
+
+
+def test_note_under_a_diagram_of_the_game_itself_stays_out(tmp_path):
+    """A diagram that shows the game's own position after 3.Bc4 (Black to
+    move) and a note under it, "Black is afraid of 12.Ng5", that the game
+    does not reach: the note is no line from the picture (that would play
+    Ng5 for White in a position where Black is to move)."""
+    fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4", bold=True)
+    w.line("The bishop eyes the weak pawn on f7.", indent=8)
+    w.picture(" ", caption=" ")
+    w.line("Black is afraid of 12.Ng5 here.", indent=8)
+    w.line("3...Bc5 4.c3 Nf6 5.d4 exd4", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": fen})
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Ng5"]["status"] == "unattached" and not marks["Ng5"]["node"]
+    assert [x["title"] for x in book["lines"]] == ["Smith - Jones, London 1901"]
+
+
 def test_game_goes_on_from_the_diagram_after_a_box(tmp_path):
     """A game whose text lacks Black's third move goes on from the diagram
     printed after 3.Bc4 (the picture shows 3...Bc5), even when a box that

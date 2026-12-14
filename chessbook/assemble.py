@@ -1307,6 +1307,7 @@ class _Line:
     ops: list = field(default_factory=list)           # how the line was built, for replaying it
     base_result: Optional[str] = None
     nseq: int = 0               # node ids handed out by replay_line
+    aside: bool = False         # a note's moves under a diagram, set apart (detach_after_diagram)
 
 
 class _Decoder:
@@ -3131,7 +3132,7 @@ class _Builder:
                 cands.append((k + 1, did, None, fen))
         # a game header starts another game: no position of a line before it
         # is a start for its moves
-        recent = [M for M in reversed(self.lines) if M.chapter == self.ci
+        recent = [M for M in reversed(self.lines) if M.chapter == self.ci and not M.aside
                   and M.end_offset is not None and M is not self.active][:2] \
             if not self.firm_header() else []
         for k, prev in enumerate(recent):
@@ -3300,6 +3301,77 @@ class _Builder:
         self.extend(L, run)
         L.end_offset = run.end
         self.finish_line(L)
+
+    def diagram_right_before(self, L, run):
+        """The diagram printed right before a note run of L that has no place
+        in L, when the run's moves start from it: no move stands between the
+        picture and the run, no game header or break either, the picture
+        lies inside L's text, it is neither L's own diagram nor one a line
+        reached at another move, the side the book prints with it (caption
+        or marker) is the side the run's numbering gives, and every move of
+        the run reads from its position as printed. None otherwise. The
+        print's rule: moves printed under a diagram start from the position
+        it shows."""
+        if run.ply is None or run.depth > 0 or L.waiting:
+            return None
+        k = bisect.bisect_left(self.diagram_events, (run.start, ""))
+        if k == 0:
+            return None
+        doff, did = self.diagram_events[k - 1]
+        if doff <= L.first_offset or did == L.diagram or not self.diagram_selected(did) \
+                or self.ply_conflict(did, run.ply):
+            return None
+        if any(doff < t.start < run.start for r in self.all_runs[
+                :bisect.bisect_left(self.run_starts, run.start)]
+               if r is not run and r.end > doff for t in r.moves):
+            return None
+        if any(ci == self.ci and doff < at < run.start for ci, at in self.header_at):
+            return None
+        reading = self.readings.get(did) or {}
+        side = self.diag_info.get(did, {}).get("side") or (
+            reading.get("turn") if reading.get("turn_from") in ("caption", "marker") else None)
+        if side is not None and (side == "b") != bool(run.ply % 2):
+            return None
+        fen = self.diagram_fen(did, run)
+        if not fen:
+            return None
+        placement = fen.split(" ")[0]
+        if any((self.nodes[n].get("fen") or "").split(" ")[0] == placement
+               for n in self.by_line.get(L.id, ())):
+            # the picture shows a position of L itself: the run that has no
+            # place there ("doesn't want his knight kicked back by 18 a5")
+            # is no line from it
+            return None
+        decs = self.dec.run(fen, run.tokens)
+        return did if self.threat_reads(decs) else None
+
+    def detach_after_diagram(self, L, run, block, state):
+        """A note run of L that has no place in L: it starts a line of its own
+        from the diagram printed right before it (diagram_right_before), and
+        the note runs right after it that have no place in L either go on in
+        that line where they read there, until a run of the note is placed in
+        L or in no line (attach_note): a run printed after one that found no
+        place may hang from a move the text does not give. True when the run
+        was placed so."""
+        held = state.get("detached")
+        if held is not None and held[1] == block:
+            D = held[0]
+            vars_ = D.note_state["vars"][len(D.main_tok)] if D.note_state is not None else None
+            if vars_ is not None and self.place(D, run, len(D.main_tok), vars_) is True:
+                D.variations += 1
+                D.ops.append(("note", run, False, len(D.main_tok), False, False))
+                return True
+        did = self.diagram_right_before(L, run)
+        if did is None:
+            return False
+        n = len(self.lines)
+        info = self.diag_info[did]
+        self.detached_line(run, did, info.get("label")
+                           or f"on page {self.page_label(info['page'])}")
+        if len(self.lines) > n:
+            self.lines[-1].aside = True
+            state["detached"] = (self.lines[-1], block)
+        return True
 
     def diagram_fen(self, did, run):
         fen = self.diagram_fens.get(did)
@@ -4192,8 +4264,12 @@ class _Builder:
             op = tuple(op)
         L.ops.append(op)
         placed = self.do_note(L, op, state, base=True)
-        if placed == "handed":
-            L.ops.pop()                 # the run is the next line's note
+        if placed != "detached":
+            # the note has left the moves under the diagram: what follows does
+            # not go on with them (see detach_after_diagram)
+            state.pop("detached", None)
+        if placed in ("handed", "detached"):
+            L.ops.pop()                 # the run is the next line's note, or a line's own
             return
         if placed and op[0] == "note" and len(op) <= 7:
             tail = self.bare_tail(L, run, state, op[3])
@@ -4498,6 +4574,9 @@ class _Builder:
             run.owner = run.home = None
             L.handed.append(run)
             return "handed"
+        if base and not follows and not self.replaying and self.detach_after_diagram(
+                L, run, block, state):
+            return "detached"           # the run stands in a line of its own
         self.unplaced(run, self.why_not(L, run, placed, follows), src=L)
         if base:
             self.tidy(L, run)
