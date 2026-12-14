@@ -2905,7 +2905,11 @@ class _Builder:
         if pick is not None and pick.get("line") is not None:
             # the run goes on from a position of the line before it
             prev = pick["line"]
-            if (born == "main" and prev.end_offset is not None and prev is not self.active
+            if pick.get("keep"):
+                # an exercise's solution after its question's moves (see
+                # after_question): a line of its own, named as the solution
+                title = title or self.title_for(run, did)
+            elif (born == "main" and prev.end_offset is not None and prev is not self.active
                     and prev.main_nodes
                     and self.nodes[prev.main_nodes[-1]]["fen"] == pick["fen"]
                     and self.pending_header is None and run.depth == 0
@@ -3131,6 +3135,45 @@ class _Builder:
         return sum(1 for d in decs if d.fen and placements.get(d.fen.split(" ")[0]) not in
                    (None, own))
 
+    def after_question(self, run, did):
+        """Where the solution of an exercise starts when the book numbers it
+        past moves its question printed ("After 1.h7, why would 1...Rxh7 be a
+        mistake?", then "2. Because of 2.Ng6+!!"): at the end of the line
+        those moves drew from the exercise's diagram, when the solution's
+        first move is the next one there and its first moves read cleanly
+        from it, and every move of the question read surely (a doubtful one
+        may stand on another square, and the solution with it). None keeps
+        the diagram as the start."""
+        if did is None or not run.ply:
+            return None
+        toks = _first_moves(run.tokens, 4)
+        for M in reversed(self.lines):
+            if (M.diagram != did or M is self.active or M.waiting or M.broken
+                    or len(M.main_nodes) <= 1):
+                continue
+            # where the moves stop: the line's last move, or the last of the
+            # moves a note printed after it ("After 1.h7, why would 1...Rxh7")
+            nid = M.main_nodes[-1]
+            while (self.nodes[nid].get("children")
+                   and self.nodes[self.nodes[nid]["children"][0]].get("status") != "failed"):
+                nid = self.nodes[nid]["children"][0]
+            node = self.nodes[nid]
+            chain, cur = [], nid
+            while cur is not None and cur != M.main_nodes[0]:
+                chain.append(cur)
+                cur = self.nodes[cur].get("parent")
+            if any(self.nodes[c].get("status") != "ok" for c in chain):
+                continue
+            if (not node.get("fen") or node.get("status") == "failed"
+                    or _board_ply(node["fen"]) != run.ply):
+                continue
+            if _fit(self.dec.run(node["fen"], toks))[0] != 0:
+                continue
+            return {"line": M, "fen": node["fen"], "keep": True,
+                    "note": (f"The solution goes on from the moves of the question, where the "
+                             f"line \"{M.title}\" stops, so the line starts there.")}
+        return None
+
     def choose_start(self, run, default):
         """Choose the position a run that needs one starts from.
 
@@ -3144,8 +3187,10 @@ class _Builder:
         position reached) and do not read worse. A doubtful square of the
         board reading that alone stops the moves from reading is corrected.
         Returns None to keep the default, else {"did" or "line", "fen", "note"}."""
-        if run.ply is None or self.exercise is not None:
+        if run.ply is None:
             return None
+        if self.exercise is not None:
+            return self.after_question(run, default)
         toks = self.lookahead(run)
         n = sum(1 for t in toks if t.kind == "move")
         if not n:
