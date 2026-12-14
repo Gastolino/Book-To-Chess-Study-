@@ -496,6 +496,19 @@ def test_ffi_ligature_reads_as_f8():
     assert all("f8" not in p["squares"] for p in parse_move_text("@fi"))
 
 
+def test_queen_junk_like_an_f_square_is_no_long_notation():
+    # OCR sets the queen's figurine as "'fl" or "fI" ("The King's Indian
+    # Attack" p153 prints "34...Qxe4" where the text layer has "'flxe4", The
+    # Art of Planning p221 "24...Qxc4" for "flxc4"): with an "l" or "I" for
+    # its rank, such a "square" before the capture mark may be the junk of
+    # a short move as well as the square long notation leaves.
+    b = chess.Board("b1n2rk1/p1QN1p1p/2q3p1/4p3/4P3/6PB/P4P1P/2R3K1 b - - 0 1")
+    assert sans("34...'flxe4 35.lLJf6+", b, glyphs=GlyphModel(seed=True)) == ["Qxe4", "Nf6+"]
+    # long notation whose square left is printed with a digit stays long
+    from chessbook.movetext import _parse_raw
+    assert all(q.dfile is not None and q.drank is not None for q in _parse_raw("Rf1xf7").parses)
+
+
 def test_clearscan_square_forms():
     # ClearScan prints f3 as "o", "O" or "fJ", f1 as "n" and the rank 1
     # after a file as "t" (The Art of Planning: "2 lbo d5", "2 ttJO e6",
