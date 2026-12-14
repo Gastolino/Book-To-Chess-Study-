@@ -2516,8 +2516,16 @@ class _Builder:
         diagram ("To return to Diagram 430, ... 1.Rg4+"), else None. A name in
         brackets right after a move ("10 exd6 Qxd6 (Diagram 28) is best: 11
         b3", OCR's "{Diagram 30)") shows the position of that move, and the run
-        goes on from it."""
+        goes on from it. A run set apart at the head of its paragraph takes
+        its lead from the paragraph before when that ends in a colon ("In
+        Position 261, White should continue as follows:" / "1.c4!")."""
         lead = self.lead_text(run.start, 300)
+        if not lead.strip():
+            end = len(self.st.orig_text[:run.start].rstrip())
+            if end and self.st.orig_text[end - 1] == ":":
+                seg = self.st.orig_text[max(0, end - 300):end]
+                ends = list(_SENTENCE_END_RE.finditer(seg))
+                lead = re.sub(r"\s+", " ", seg[ends[-1].end():] if ends else seg)
         hits = list(_DIAGRAM_REF_RE.finditer(lead))
         if not hits:
             return None

@@ -1000,3 +1000,29 @@ def test_bare_move_the_moves_do_not_confirm_is_an_item_to_join(tmp_path):
     assert nodes[gap]["status"] == "failed" and nodes[gap]["raw"] == "Qb2"
     assert not [u for u in book["unattached"] if u["text"] == "Nbd7"]
     assert _comparable(book) == _comparable(_fresh(tmp, pdf, fix))
+
+
+def test_a_run_set_apart_after_a_lead_that_names_its_diagram(tmp_path):
+    """"In Diagram 1, White should continue as follows:" and, set apart on a
+    line of its own after the colon, "1.Rd7! Kh8": the lead names the
+    diagram the run starts from, though the run begins a paragraph of its
+    own. The run starts from Diagram 1, not from Diagram 2, the diagram
+    nearest before it, on which its moves are legal as well."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 2")
+    b.prose(2)
+    b.line("In Diagram 1, White should continue as")
+    b.line("follows:")
+    b.y += 10
+    b.line("1.Rd7! Kh8", bold=True)
+    b.y += 10
+    b.line("and the rook on the seventh rank decides.")
+    b.prose(2)
+    other = "6k1/6p1/5p1p/8/8/8/5PPP/3R2K1 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": other})
+    line = _line_with(book, "Rd7")
+    assert line["diagram"] == "p3-1"
+    assert _sans(book, line)[:2] == ["Rd7", "Kh8"]
