@@ -1424,7 +1424,12 @@ class _Builder:
         self.diagrams = diagrams
         self.selection = selection
         self.dec = decoder
-        self.diagram_fens = diagram_fens or {}
+        fens = diagram_fens or {}
+        # boards drawn without a king (partial_board): a run starts from one
+        # only where the text names it or it is the one diagram since the
+        # last one named (see partial_start); nothing else reads them
+        self.partial_fens = {did: f for did, f in fens.items() if not _both_kings(f)}
+        self.diagram_fens = {did: f for did, f in fens.items() if did not in self.partial_fens}
         self.readings = readings or {}      # Stage 3's readings (doubtful squares, captions)
         self.checked = {}                   # diagram id -> node whose position it shows
         self.ids = sel.diagram_ids(diagrams)
@@ -2219,7 +2224,10 @@ class _Builder:
                     ends = [e for _, e, _ in a.main_tok]
                     k = bisect.bisect_right(ends, off) - 1
                     if k >= 0 and len(self.st.orig_text[ends[k]:off].strip()) < 120 and \
-                            self.nodes[a.main_tok[k][2]]["fen"]:
+                            self.nodes[a.main_tok[k][2]]["fen"] and \
+                            _both_kings(self.nodes[a.main_tok[k][2]]["fen"]):
+                        # (a board drawn without a king shows no position
+                        # that a diagram after it can show)
                         self.after_node.setdefault(x, a.main_tok[k][2])
                 if a is not None and a.kind == "fragment" and a.main_tok:
                     self.hold(off, x)
@@ -2846,6 +2854,29 @@ class _Builder:
             return prev
         return None
 
+    def partial_start(self, run, did, named):
+        """Whether a run starts from did, a board drawn without a king
+        (partial_board): where the text names it for the run (named), or
+        where it is the one diagram printed since the last diagram the text
+        names, and that name is its own or stands before it. A board without
+        a king rules out few moves, so the run reads on the board beside it
+        as well ("In Position 261 ...: 1.c4!" under Diagrams 261 and 262)."""
+        if did not in self.partial_fens:
+            return False
+        if named == did:
+            return True
+        lo = max(0, run.start - 3000)
+        hits = list(_DIAGRAM_REF_RE.finditer(self.st.orig_text, lo, run.start))
+        if hits:
+            lo = hits[-1].start()
+        since = [d for doff, d in self.diagram_events if lo < doff <= run.start]
+        if since == [did]:
+            return True
+        if since or not hits:
+            return False
+        lab = hits[-1].group(1).translate(pt.DIGIT_FIX).replace("O", "0")
+        return self.diag_info.get(did, {}).get("label") == lab
+
     def diagram_offset(self, did):
         for doff, d in self.diagram_events:
             if d == did:
@@ -2909,10 +2940,11 @@ class _Builder:
                 return self.from_diagram(run, born, kind, title, did)
             finally:
                 self.pending_header, self.held_header = held, None
+        ref_did = None
         if did is None:
             ref = self.referenced_diagram(run)
             if ref and ref[1]:
-                did = ref[1]
+                did = ref_did = ref[1]
         did = did or self.usable_diagram(run.start)
         if did is None and born == "main":
             did = self.diagram_across(run)
@@ -2965,6 +2997,8 @@ class _Builder:
         kind = kind or ("game" if header else "fragment")
         title = title or self.title_for(run, did)
         fen = pick["fen"] if pick is not None else self.diagram_fen(did, run)
+        if fen is None and pick is None and self.partial_start(run, did, ref_did):
+            fen = self.diagram_fen(did, run, self.partial_fens[did])
         unread = self.unread_numbers(run) if (fen is not None and born == "main"
                                               and (pick is None or pick.get("did") == did)) else None
         if unread is not None:
@@ -3411,8 +3445,8 @@ class _Builder:
         L.end_offset = run.end
         self.finish_line(L)
 
-    def diagram_fen(self, did, run):
-        fen = self.diagram_fens.get(did)
+    def diagram_fen(self, did, run, fen=None):
+        fen = fen or self.diagram_fens.get(did)
         if not fen:
             return None
         b = chess.Board(fen)
@@ -5397,7 +5431,8 @@ class _Builder:
             for doff, did in self.diagram_events:
                 if L.first_offset < doff < L.last_token_end:
                     k = bisect.bisect_right(ends, doff) - 1
-                    if k >= 0 and self.nodes[L.main_tok[k][2]]["fen"]:
+                    if k >= 0 and self.nodes[L.main_tok[k][2]]["fen"] and \
+                            _both_kings(self.nodes[L.main_tok[k][2]]["fen"]):
                         self.after_node.setdefault(did, L.main_tok[k][2])
             self.checkpoints(L)
         if L.waiting:
@@ -8090,8 +8125,54 @@ def square_twins(builder, doc):
     return out
 
 
+PARTIAL_CONFIDENCE = 0.9        # the confidence of a board read surely that lacks a king
+
+
+def partial_board(reading):
+    """A board the book draws without a king (or without both), to show a
+    pattern of a few pieces: read surely on every square, no colour with two
+    kings, no doubtful square but the kings the reading holds (Stage 3 lists
+    them when a king is missing), and the position otherwise sound. A colour
+    without its king has no queen either: a king that the board reading
+    missed is most often read as the queen, its likeness."""
+    fen = reading.get("fen")
+    if not fen or (reading.get("confidence") or 0) < PARTIAL_CONFIDENCE:
+        return False
+    b = chess.Board(fen)
+    if not b.occupied:
+        return False
+    kings = b.pieces(chess.KING, chess.WHITE) | b.pieces(chess.KING, chess.BLACK)
+    if len(b.pieces(chess.KING, chess.WHITE)) > 1 or len(b.pieces(chess.KING, chess.BLACK)) > 1:
+        return False
+    if set(reading.get("doubtful") or []) - {chess.square_name(s) for s in kings}:
+        return False
+    if b.status() & ~(chess.STATUS_NO_WHITE_KING | chess.STATUS_NO_BLACK_KING):
+        return False
+    return not any(not b.pieces(chess.KING, c) and b.pieces(chess.QUEEN, c)
+                   for c in (chess.WHITE, chess.BLACK))
+
+
+def _both_kings(fen):
+    placement = fen.split(" ")[0]
+    return placement.count("K") == 1 and placement.count("k") == 1
+
+
+def on_full_board(decs):
+    """Whether a decoded run was read on a board with both kings. A run read
+    on a partial board (partial_board) teaches the glyph model nothing: with
+    no king, no check or pin rules a move out, so many more readings of its
+    junk stand there than in a game's position."""
+    for d in decs:
+        fen = getattr(d, "fen", None)
+        if fen:
+            placement = fen.split(" ")[0]
+            return "K" in placement and "k" in placement
+    return True
+
+
 def usable_fens(readings):
-    """The FENs of readings that make a position with one king of each colour."""
+    """The FENs of readings that make a position with one king of each
+    colour, or a partial board the book draws without a king (partial_board)."""
     out = {}
     for did, r in readings.items():
         fen = r.get("fen")
@@ -8099,6 +8180,8 @@ def usable_fens(readings):
             continue
         b = chess.Board(fen)
         if len(b.pieces(chess.KING, chess.WHITE)) == 1 and len(b.pieces(chess.KING, chess.BLACK)) == 1:
+            out[did] = fen
+        elif partial_board(r):
             out[did] = fen
     return out
 
@@ -8248,7 +8331,8 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
         if k + 1 < passes or fig_cands:
             learned = GlyphModel(exact=exact)
             for decs in dec.accepted:
-                learned.learn_run(decs)
+                if on_full_board(decs):
+                    learned.learn_run(decs)
             if k + 1 < passes:
                 glyphs = learned
         if fig_cands:
@@ -8507,7 +8591,8 @@ def _book_dict(pdf_path, doc, chapters, diagrams, selection, b, glyphs, structur
             "diagrams": [{"id": did, "rect": d["rect"], "label": d.get("label"),
                           "kind": kinds.get(did), "selected": b.selection.diagram_selected(did),
                           "side": d.get("side"), "series": d.get("series"),
-                          **_diagram_reading(did, b.fix_diagrams.get(did) or b.diagram_fens.get(did),
+                          **_diagram_reading(did, b.fix_diagrams.get(did) or b.diagram_fens.get(did)
+                                             or b.partial_fens.get(did),
                                              (readings or {}).get(did), did in fix["diagrams"]),
                           "after_node": b.after_node.get(did), "checked": did in b.checked,
                           "lines": diagram_lines.get(did, [])}

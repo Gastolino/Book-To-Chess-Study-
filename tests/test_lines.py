@@ -1026,3 +1026,45 @@ def test_a_run_set_apart_after_a_lead_that_names_its_diagram(tmp_path):
     line = _line_with(book, "Rd7")
     assert line["diagram"] == "p3-1"
     assert _sans(book, line)[:2] == ["Rd7", "Kh8"]
+
+
+def test_a_run_on_a_board_without_kings_starts_from_the_diagram_named(tmp_path):
+    """Two diagrams drawn without kings, side by side, and their moves legal
+    on both: "In Diagram 1, White should continue as follows: 1.c4! a5
+    2.b3" starts from Diagram 1, the diagram the lead names, not from
+    Diagram 2 beside it. A run whose own sentence names no diagram, after a
+    sentence that names the diagram before the nearest ("Diagram 3 is the
+    easier one. Here 1.b4 a6 2.a4 wins."), does not start from Diagram 4,
+    the diagram nearest before it: it waits for the reader."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 2")
+    b.line("In both of these positions White has three pawns")
+    b.line("against two. In Diagram 1, White should continue as")
+    b.line("follows:")
+    b.y += 10
+    b.line("1.c4! a5 2.b3", bold=True)
+    b.y += 10
+    b.line("and the pawns go forward to make a passed pawn.")
+    b.prose(2)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 3", "Diagram 4")
+    b.line("Two more pawn majorities. Diagram 3 is the easier one.")
+    b.line("Here 1.b4 a6 2.a4 wins.")
+    b.prose(2)
+    one = "8/pp6/8/8/8/8/PPP5/8 w - - 0 1"
+    two = "8/p1p5/8/8/8/8/PPP5/8 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": one, "p3-2": two, "p4-1": one, "p4-2": two})
+    line = _line_with(book, "c4")
+    assert line["diagram"] == "p3-1"
+    assert _sans(book, line) == ["c4", "a5", "b3"]
+    assert all(book["nodes"][n]["status"] == "ok" for n in _main_line(book, line))
+    nodes = [n for n in book["nodes"].values() if n["san"] in ("b4", "a6", "a4")]
+    assert not [n for n in nodes if n["status"] == "ok"]
+    # no diagram is tied as the position after a move on a board without kings
+    for pg in book["pages"]:
+        for d in pg.get("diagrams") or []:
+            assert not d.get("after_node")
