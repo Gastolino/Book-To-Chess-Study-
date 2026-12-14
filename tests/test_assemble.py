@@ -950,13 +950,18 @@ def _variation_after(book, parent, want):
     "Safer is 5...Na5 6.Bb5+ and the bishop pins. If c6 White can play",
     # gpa p45 "11...0-0 ... falls in with White's plans: 12 Qh4 f6"
     "Safer is 5...Na5, which falls in with White's plans: 6.Bb5+ c6",
+    # kasparov p462 "The sharp plan with 8 0-0-0 has lost its popularity due to 8 ... Qa5!"
+    "Safer is the quiet plan with 5...Na5 6.Bb5+ c6",
+    # kasparov p321 "A more intricate plan was 52 Ng5+ Ke8 53 Qg6+"
+    "A safer plan was 5...Na5 6.Bb5+ c6",
 ])
 def test_an_unnumbered_reply_or_a_plan_goes_on_with_its_variation(tmp_path, note5):
     """A reply printed without its number, set after a colon ("6.Bb5+ : c6")
     or after "if" with the side that answers it ("If c6 White can play
     7.dxc6"), is the variation's next move, so that the numbered moves after
-    it go on from it; and numbered moves right after the noun "plans" are
-    the line the plan is, not a threat that stays in no line."""
+    it go on from it; and numbered moves right after the noun "plans" (or
+    after "the plan with", "a plan was") are the line the plan is, not a
+    threat that stays in no line."""
     pdf = make_book(tmp_path / "little.pdf", note5=note5)
     book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
     ids = main_line(book, line_titled(book, "Smith - Jones"))
