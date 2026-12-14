@@ -1099,3 +1099,31 @@ def test_a_diagram_name_that_ocr_split_beside_a_one(tmp_path):
     book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": ENDING, "p4-1": other, "p5-1": third})
     starts = sorted(L["diagram"] for L in book["lines"] if _sans(book, L)[:1] == ["Rd7"])
     assert starts == ["p4-1", "p5-1"]
+
+
+def test_a_note_that_names_another_board_without_kings(tmp_path):
+    """Under two diagrams drawn without kings, the notes of the line from
+    Diagram 2 say "It would be a mistake in Diagram 1 to play 1.b4": the
+    run starts its own line from Diagram 1, the board its sentence names,
+    and is read on it."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 2")
+    b.line("In both of these positions White has three pawns")
+    b.line("against two. In Diagram 2, the correct continuation is:")
+    b.y += 10
+    b.line("1.b4! c5 2.bxc5", bold=True)
+    b.y += 10
+    b.line("and White has a passed pawn. It would be a mistake")
+    b.line("in Diagram 1 to play 1.b4 b5, and the pawns are stopped.")
+    b.prose(2)
+    one = "8/pp6/8/8/8/8/PPP5/8 w - - 0 1"
+    two = "8/p1p5/8/8/8/8/PPP5/8 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": one, "p3-2": two})
+    line = _line_with(book, "bxc5")
+    assert line["diagram"] == "p3-2"
+    other = [L for L in book["lines"] if L["diagram"] == "p3-1"]
+    assert len(other) == 1 and _sans(book, other[0]) == ["b4", "b5"]
+    assert all(book["nodes"][n]["status"] == "ok" for n in _main_line(book, other[0]))

@@ -3458,6 +3458,9 @@ class _Builder:
                                "selection leaves out")
             return
         fen = self.diagram_fen(did, run)
+        if fen is None and did in self.partial_fens:
+            # a board drawn without a king, which the sentence names
+            fen = self.diagram_fen(did, run, self.partial_fens[did])
         L = self.start_line(run, "fragment", f"Diagram {lab}", fen is None, did, "note", None, fen)
         L.start_offset = run.start
         if fen is None:
