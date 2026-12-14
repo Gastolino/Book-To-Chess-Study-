@@ -1309,6 +1309,7 @@ class _Line:
     base_result: Optional[str] = None
     nseq: int = 0               # node ids handed out by replay_line
     aside: bool = False         # a note's moves under a diagram, set apart (detach_after_diagram)
+    cautious: bool = False      # started on the moves' own evidence: no green after a failed move
 
 
 class _Decoder:
@@ -2886,6 +2887,7 @@ class _Builder:
             L = self.start_line(run, kind or ("game" if header else "fragment"), title, False,
                                 None, born, header, pick["fen"])
             L.start_note = pick["note"]
+            L.cautious = bool(pick.get("cautious"))
             self.pending_header = None
             return L
         if pick is not None:
@@ -3238,7 +3240,8 @@ class _Builder:
             return {"skip": True}
         if best is None or (best is base and not note):
             return None
-        return {"did": best["did"], "line": best["line"], "fen": best["fen"], "note": note}
+        return {"did": best["did"], "line": best["line"], "fen": best["fen"], "note": note,
+                "cautious": best["order"] >= 20}
 
     def shows_reached(self, run, toks, did):
         """True when the diagram shows the position the run reaches rather
@@ -3432,6 +3435,7 @@ class _Builder:
                            or f"on page {self.page_label(info['page'])}")
         if len(self.lines) > n:
             self.lines[-1].aside = True
+            self.lines[-1].cautious = True
             state["detached"] = (self.lines[-1], block)
         return True
 
@@ -5659,6 +5663,39 @@ class _Builder:
                 pages.add(n["page"])
         return pages
 
+    def doubt_after_failed(self):
+        """The moves after a failed move in a line started on its moves' own
+        evidence (_Line.cautious: a note run under a diagram, analysis that
+        goes back into a finished game): the move filled in for the failed
+        one is a guess, and the moves after it are shown as "guessed" where
+        the line reads them as "ok". A move the reader gave stays as it is.
+        Returns the pages whose marks changed."""
+        pages = set()
+        for L in self.lines:
+            if not L.cautious:
+                continue
+            doubted = set()
+            for nid in self.by_line.get(L.id, ()):
+                n = self.nodes.get(nid)
+                if n is None:
+                    continue
+                parent = self.nodes.get(n["parent"]) if n["parent"] else None
+                if parent is None or n.get("corrected") or not (
+                        (parent["status"] == "failed" and not parent.get("corrected"))
+                        or n["parent"] in doubted):
+                    continue
+                doubted.add(nid)
+                if n["status"] != "ok":
+                    continue
+                n["status"] = "guessed"
+                for mk in self.marks.get(n["page"], ()):
+                    if mk["node"] == nid:
+                        mk["status"] = "guessed"
+                if L.status == "ok":
+                    L.status = "guessed"
+                pages.add(n["page"])
+        return pages
+
     def doubt_resynced(self):
         """The moves of a line that a diagram overruled (on_main, resync by
         diagram_resync): the line went wrong before the diagram, somewhere
@@ -6799,6 +6836,7 @@ class _Builder:
                 self.checked = out
         pages |= self.doubt_unreached()
         pages |= self.doubt_resynced()
+        pages |= self.doubt_after_failed()
         self.derived = sigs
         return {"lines": [L.id for L in todo], "removed": removed, "pages": sorted(pages),
                 "pending": sorted(pending)}

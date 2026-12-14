@@ -1317,6 +1317,41 @@ def test_note_under_a_diagram_of_the_move_just_printed_stays_out(tmp_path):
         assert marks[raw]["status"] != "ok" and not marks[raw]["node"], marks[raw]
 
 
+def test_analysis_after_the_game_shows_no_green_after_a_failed_move(tmp_path):
+    """Analysis after the game's result that starts from an earlier move of
+    the game (test_analysis_after_the_game_goes_back_to_its_moves) holds a
+    move that reads nowhere ("14...h4": the pawn cannot get there), after
+    more moves than a start is tested with: the move filled in for it is a
+    guess, and the moves after it are not shown as read."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    for part in GAME_EN:
+        w.line(part, bold=True)
+        w.line("A natural move in this position.", indent=8)
+    w.line("1-0", bold=True)
+    w.line("Afterwards Jones showed that the right course was:", indent=8)
+    w.line("4...Bc5 5.Nxf7 Bxf2+ 6.Kf1 Qe7 7.Nxh8 d5 8.exd5", bold=True)
+    w.line("Nd4 9.c3 Bg4 10.Qa4+ Kf8 11.cxd4 Bxd4 12.h3", bold=True)
+    w.line("Bh5 13.Nc3 Re8 14.d3 h4 15.Bb5 a6 16.Bd2", bold=True)
+    w.line("with a wild game.", indent=8)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Bc5", "Bxf2+", "Kf1", "Qe7"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    assert marks["h4"]["status"] == "failed"
+    for raw in ("Bb5", "a6", "Bd2"):
+        assert marks[raw]["status"] != "ok", marks[raw]
+
+
 def test_misprinted_move_number_confirmed_by_the_next_number(tmp_path):
     """The game's next move is printed with a number one digit off ("4...h6"
     for 8...h6, a move legal at both places) and the moves after it go on
