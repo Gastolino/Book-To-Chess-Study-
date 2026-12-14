@@ -1284,6 +1284,39 @@ def test_one_move_or_a_doubtful_board_starts_no_line_under_a_diagram(tmp_path):
     assert marks["Rd8+"]["status"] == "ok" and marks["Kh7"]["status"] == "ok"
 
 
+def test_note_under_a_diagram_of_the_move_just_printed_stays_out(tmp_path):
+    """A note of the game gives "29.Qxh5 Rf8 30.Qg4 Rf6" (moves its line
+    does not reach) and then a diagram with no side printed, which shows the position
+    after 30...Rf6; the note under it, "30...Rf5 31.Qh4 h5", is an
+    alternative to 30...Rf6 and starts from the position before it, not from
+    the picture (where it would move the rook from f6, with Black to move in
+    a position where White is)."""
+    fen = "6k1/5pp1/5r2/7p/6Q1/8/5PPP/6K1 w - - 0 1"
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", bold=True)
+    w.line("Many moves later the game went 29.Qxh5 Rf8 30.Qg4 Rf6", indent=8)
+    w.picture(" ", caption=" ")
+    w.line("Better was 30...Rf5 31.Qh4 Kh7 with chances.", indent=8)
+    w.line("4.Ng5 d5 5.exd5 Nxd5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": fen},
+                      readings={"p2-1": {"fen": fen, "confidence": 1.0, "doubtful": [],
+                                         "turn": "w", "turn_from": "default"}})
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Rf5", "Qh4", "Kh7"):
+        assert marks[raw]["status"] != "ok" and not marks[raw]["node"], marks[raw]
+
+
 def test_misprinted_move_number_confirmed_by_the_next_number(tmp_path):
     """The game's next move is printed with a number one digit off ("4...h6"
     for 8...h6, a move legal at both places) and the moves after it go on

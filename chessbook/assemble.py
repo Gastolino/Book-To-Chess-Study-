@@ -3334,10 +3334,11 @@ class _Builder:
         picture and the run, no game header or break either, the picture
         lies inside L's text, it is neither L's own diagram nor one a line
         reached at another move, the side the book prints with it (caption
-        or marker) is the side the run's numbering gives, every move of the
-        run reads from its position as printed, and with the runs that go on
-        with its numbering two moves at least do so (three on a doubtful
-        reading). None otherwise. The
+        or marker) is the side the run's numbering gives (with no side
+        printed, the run is no alternative to the last move printed before
+        the picture), every move of the run reads from its position as
+        printed, and with the runs that go on with its numbering two moves at
+        least do so (three on a doubtful reading). None otherwise. The
         print's rule: moves printed under a diagram start from the position
         it shows."""
         if run.ply is None or run.depth > 0 or L.waiting:
@@ -3360,6 +3361,17 @@ class _Builder:
             reading.get("turn") if reading.get("turn_from") in ("caption", "marker") else None)
         if side is not None and (side == "b") != bool(run.ply % 2):
             return None
+        if side is None:
+            # no side printed with the picture: it shows the position after the
+            # last move printed before it ("30.Qg4 Rf6" [diagram] "30...Rf5"),
+            # and a run that starts at that very move is an alternative to it,
+            # from the position before it; so is a run of the same side's next
+            # move (the other side's move between is not printed). (A run at
+            # an earlier move may follow a note on another game, and one
+            # further on moves the text does not give, as in a box of text.)
+            last = self.last_move_before(doff)
+            if last is not None and run.ply in (last, last + 2):
+                return None
         fen = self.diagram_fen(did, run)
         if not fen:
             return None
@@ -3382,6 +3394,18 @@ class _Builder:
         ahead = self.dec.run(fen, self.lookahead(run))
         proved = next((i for i, d in enumerate(ahead) if not self.threat_reads([d])), len(ahead))
         return did if proved >= DIAGRAM_START_MOVES + int(doubtful) else None
+
+    def last_move_before(self, off):
+        """The ply of the last move printed before offset off in the chapter
+        (in any run, placed or not), or None when none is printed or its
+        number is unknown."""
+        k = bisect.bisect_left(self.run_starts, off)
+        best = None
+        for r in self.all_runs[max(0, k - 12):k]:
+            for t in r.moves:
+                if t.start < off and (best is None or t.start > best.start):
+                    best = t
+        return _ply(best) if best is not None else None
 
     def detach_after_diagram(self, L, run, block, state):
         """A note run of L that has no place in L: it starts a line of its own
