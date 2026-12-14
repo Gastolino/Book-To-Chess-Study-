@@ -370,9 +370,6 @@ THREAT_REASON = "the text gives these moves as a threat or a plan, not as moves 
 # any other word it is the noun, and the numbered moves right after it
 # ("falls in with White's plans: 12 Qh4 f6", "the normal plan 11...Bg4") are
 # the line the plan is, read as moves (see is_threat).
-# What may stand between the noun "plan" and the numbered moves that are the
-# plan's line ("the sharp plan with 8 0-0-0", "a better plan was 52 Ng5+").
-_PLAN_NAMES = {"", ":", "with", "of", "was", "is"}
 _PLAN_SUBJECTS = {"white", "black", "he", "she", "who", "i", "we", "they", "it", "which", "that",
                   "and", "also", "now", "then", "still"}
 # A threat the text says was made before the move it follows ("White was
@@ -2534,12 +2531,10 @@ class _Builder:
         if not hits:
             return False
         tail = lead[hits[-1].end():]
-        if hits[-1].group().lower() in ("plan", "plans") and tail.strip() in _PLAN_NAMES:
+        if hits[-1].group().lower() in ("plan", "plans") and tail.strip() in ("", ":"):
             before = lead[:hits[-1].start()].split()
             if before and before[-1].lower().strip(",;") not in _PLAN_SUBJECTS:
-                # the noun: "White's plans: 12 Qh4 f6", "the sharp plan with
-                # 8 0-0-0", "a more intricate plan was 52 Ng5+"
-                return False
+                return False             # the noun: "White's plans: 12 Qh4 f6"
         if ")" in tail:
             return False                 # the threat was given in brackets before the run
         if _MOVE_STOP_RE.search(tail):
