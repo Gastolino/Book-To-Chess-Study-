@@ -2225,9 +2225,11 @@ class _Builder:
                     k = bisect.bisect_right(ends, off) - 1
                     if k >= 0 and len(self.st.orig_text[ends[k]:off].strip()) < 120 and \
                             self.nodes[a.main_tok[k][2]]["fen"] and \
-                            _both_kings(self.nodes[a.main_tok[k][2]]["fen"]):
+                            _both_kings(self.nodes[a.main_tok[k][2]]["fen"]) and \
+                            x not in self.partial_fens:
                         # (a board drawn without a king shows no position
-                        # that a diagram after it can show)
+                        # of a line, and a line on one no position that a
+                        # diagram after it can show)
                         self.after_node.setdefault(x, a.main_tok[k][2])
                 if a is not None and a.kind == "fragment" and a.main_tok:
                     self.hold(off, x)
@@ -5457,7 +5459,8 @@ class _Builder:
                 if L.first_offset < doff < L.last_token_end:
                     k = bisect.bisect_right(ends, doff) - 1
                     if k >= 0 and self.nodes[L.main_tok[k][2]]["fen"] and \
-                            _both_kings(self.nodes[L.main_tok[k][2]]["fen"]):
+                            _both_kings(self.nodes[L.main_tok[k][2]]["fen"]) and \
+                            did not in self.partial_fens:
                         self.after_node.setdefault(did, L.main_tok[k][2])
             self.checkpoints(L)
         if L.waiting:

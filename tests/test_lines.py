@@ -1127,3 +1127,24 @@ def test_a_note_that_names_another_board_without_kings(tmp_path):
     other = [L for L in book["lines"] if L["diagram"] == "p3-1"]
     assert len(other) == 1 and _sans(book, other[0]) == ["b4", "b5"]
     assert all(book["nodes"][n]["status"] == "ok" for n in _main_line(book, other[0]))
+
+
+def test_a_board_without_kings_is_no_position_a_line_reaches(tmp_path):
+    """A diagram drawn without kings, printed right after the moves of a
+    line from a full board, shows a pattern of its own: it is not tied as
+    the position after the line's last move."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1")
+    b.line("White wins with 1.Rd7 Kh8 2.Rxf7 Kg8 3.Rb7")
+    b.pictures("Diagram 2")
+    b.line("Here the pawns decide the game.")
+    b.prose(2)
+    pattern = "8/pp6/8/8/8/8/PPP5/8 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": pattern})
+    line = _line_with(book, "Rb7")
+    assert line["diagram"] == "p3-1"
+    d2 = next(d for pg in book["pages"] for d in pg.get("diagrams") or [] if d["id"] == "p3-2")
+    assert not d2.get("after_node")
