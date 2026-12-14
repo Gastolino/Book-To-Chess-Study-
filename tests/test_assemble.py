@@ -918,6 +918,31 @@ def test_a_threat_that_no_longer_reads_stays_in_no_line(tmp_path):
     assert len(qf7) == 1 and book["nodes"][qf7[0]]["parent"] == ids[13]
 
 
+@pytest.mark.parametrize("third, clean", [("Qa5", False), ("Rf8", True)])
+def test_a_note_that_looks_ahead_is_doubtful_where_it_does_not_read(tmp_path, third, clean):
+    """A note printed before the move of the line it would branch from (kia
+    p214: an imagined run "22...Be7 23 Bb2 Qd7 24 Be5!" printed two pages
+    before the game's 22.Nc4) may hang from that move; but where one of its
+    moves does not read there ("9...Qa5", the queen's way blocked), the
+    place is a guess: none of its moves is shown as certain, rather than the
+    moves around the failed one green on a board the book does not give.
+    Where every move reads, they are green."""
+    pdf = make_book(tmp_path / "ahead.pdf",
+                    note7=["Had White waited,", f"8...Be7 9.d3 {third} 10.Qh5", "g6 11.Qh6 might follow."])
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids[:15]) == MAIN_SAN
+    nodes = book["nodes"]
+    if clean:
+        assert _variation_after(book, ids[14], ["Be7", "d3", third, "Qh5", "g6", "Qh6"])
+        return
+    note = [i for i, n in nodes.items() if n.get("san") in ("Be7", "d3", "Qh5", "g6", "Qh6")
+            and not n.get("main")]
+    assert len(note) == 5 and all(nodes[i]["status"] == "guessed" for i in note)
+    marks = [m for p in book["pages"] for m in p["marks"] if m.get("node") in note]
+    assert marks and all(m["status"] == "guessed" for m in marks)
+
+
 def test_game_named_in_a_note_across_a_line_break_is_no_header(tmp_path):
     # Alekhine p103: "The position is unclear as in S." over "Lakatos-D.Majer,
     # correspondence 2009" over "since White ...": the sentence names a game

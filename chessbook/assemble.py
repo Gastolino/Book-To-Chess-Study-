@@ -1455,6 +1455,7 @@ class _Builder:
         self.misread = {}               # token key -> (move, text's move): misread_squares
         self.unreached = {}             # diagram id -> (placement, doubtful squares): misread_squares
         self.resynced = {}              # diagram id -> key of the last move of the line it overruled
+        self.ahead_doubt = set()        # moves of notes hung on a guess at a later move: place
 
     def __getstate__(self):
         # (the caches of suggest and read_on are not part of a stored reading)
@@ -4650,10 +4651,19 @@ class _Builder:
                 best = deep[0]
             if best is None:
                 return False, self.unread_reason(L, run, tried)
-            _, parent, decs = best
+            f, parent, decs = best
             if not self.replaying:
                 self.dec.accepted.append(decs)
+            # a note hung from a move of the line that the book prints after
+            # it (a plan, an imagined position) that reads there only through
+            # a failed move: the place is a guess, and none of its moves is
+            # shown as certain, nor any of the notes that go on from them
+            ahead = (f[0] > 0 and parent in {nid for _, _, nid in L.main_tok[block:]}) \
+                or parent in self.__dict__.get("ahead_doubt", ())
+            known = set(self.nodes) if ahead else None
             nodes = self.insert_decoded(L, parent, run, decs)
+            if ahead:
+                self.doubt_nodes([n for n in nodes if n not in known])
         plies = {}
         for nid in nodes:
             ply = self.node_ply(nid)
@@ -4664,6 +4674,19 @@ class _Builder:
                       "next": (max(plies) + 1) if plies else None, "bracket": run.bracket,
                       "end": run.end})
         return True
+
+    def doubt_nodes(self, nids):
+        """Show the moves nids as guessed where they read as ok (but for a
+        move the reader gave), and remember them (ahead_doubt)."""
+        for nid in nids:
+            self.__dict__.setdefault("ahead_doubt", set()).add(nid)
+            n = self.nodes[nid]
+            if n["status"] != "ok" or n.get("corrected") or not n.get("san"):
+                continue
+            n["status"] = "guessed"
+            for mk in self.marks.get(n["page"], ()):
+                if mk["node"] == nid:
+                    mk["status"] = "guessed"
 
     def other_reading(self, L, run, block, vars_, limit=None):
         """The note run read with another value of its first move number, as
