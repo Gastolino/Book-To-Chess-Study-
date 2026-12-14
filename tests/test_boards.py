@@ -37,11 +37,15 @@ def _pieces(design="svg"):
     return {str(sym): z["pieces"][k][i] for i, sym in enumerate(z["order"])}
 
 
-def draw_board(fen, hatched=False, flip=False, design="svg", border=6, halo=True):
+def draw_board(fen, hatched=False, flip=False, design="svg", border=6, halo=True, scale=1.0,
+               outline=0):
     """A grey picture of the position: dark squares hatched or grey, white
     pieces filled with paper (as diagram fonts draw them), a frame round it.
     halo: a rim of paper round every piece; without it the square's colour
-    shows wherever the drawing does not cover it (between a crown's points)."""
+    shows wherever the drawing does not cover it (between a crown's points).
+    scale: the picture is shrunk by this factor (a small picture, whose
+    outlines the reading enlarges into thin grey lines). outline: the grey
+    of the white pieces' outlines (0, black)."""
     pieces = _pieces(design)
     n = 8 * SQ + 2 * border
     img = np.full((n, n), 255, np.uint8)
@@ -69,7 +73,9 @@ def draw_board(fen, hatched=False, flip=False, design="svg", border=6, halo=True
                 filled = cv2.dilate(filled.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
             cell = img[y:y + SQ, x:x + SQ]
             cell[filled] = 255
-            cell[ink] = 0
+            cell[ink] = outline if p.color else 0
+    if scale != 1.0:
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     return img
 
 
@@ -138,6 +144,20 @@ def test_synthetic_boards_read(tmp_path, hatched):
     first = res["p1-1"]
     assert set(first) >= {"fen", "confidence", "doubtful", "status"}
     assert first["status"] in ("read", "doubtful")
+
+
+def test_small_pictures_keep_their_white_pieces(tmp_path):
+    """Boards printed as small pictures (an EPUB's, about 18 pixels a square):
+    enlarged, a white piece's outline is a thin grey line. The paper of a
+    light square is learnt from the squares that hold nothing, not from
+    those that hold a white piece (whose middle is paper too), so that the
+    outline is no paper and the piece's inside stays the piece's."""
+    fens = positions(8, seed=3)
+    pdf = tmp_path / "small.pdf"
+    recs = make_pdf(pdf, fens, hatched=True, scale=0.45)
+    res = boards.read_book_boards(pdf, recs)
+    sq, whole = score(res, fens)
+    assert sq >= 0.97 and whole >= 0.75, (sq, whole)
 
 
 def test_white_queen_on_a_dark_square(tmp_path):

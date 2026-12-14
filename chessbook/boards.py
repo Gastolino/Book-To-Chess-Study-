@@ -438,7 +438,20 @@ def _local_stats(a, sigma):
     return m, np.sqrt(np.maximum(m2 - m * m, 0))
 
 
-def segment(a):
+SPREAD_MAX = 0.25      # the most that the grey of an empty square may stray
+ENLARGED = 0.75        # a picture whose squares are below this share of N is enlarged much
+
+
+def _spread(cm, cs, mb, sb):
+    """How far the mean grey and the texture of empty squares stray from the
+    usual (mb, sb), learnt from the samples cm, cs of the squares taken as
+    empty: (tm, ts), at most SPREAD_MAX."""
+    tm = min(SPREAD_MAX, max(0.08, 2 * float(np.percentile(np.abs(cm - mb), 98))))
+    ts = min(SPREAD_MAX, max(0.06, 2 * float(np.percentile(np.abs(cs - sb), 98))))
+    return tm, ts
+
+
+def segment(a, enlarged=False):
     """Piece masks (8, 8, N, N) of the squares of a cleaned board image, each
     mask's area before thin strokes were removed, and the pixels (8, 8, N, N)
     of an occupied dark square that have the square's own shade.
@@ -446,7 +459,8 @@ def segment(a):
     A pixel belongs to the background when its neighbourhood looks like the
     empty squares of its colour (mean grey and texture). The piece is what
     the background, spreading from the square's edge, does not reach: a
-    white piece's inside is enclosed by its outline."""
+    white piece's inside is enclosed by its outline. enlarged: the picture's
+    squares were much smaller than N pixels (see ENLARGED)."""
     # the blur is narrow, so neighbours bleed only into the ring, which
     # counts as background anyway
     Mi, Si = _local_stats(a, N / 64)
@@ -466,10 +480,17 @@ def segment(a):
         k = int(np.argmax((dist < 0.05).sum(1)))
         calm = dist[k] < 0.05
         mb, sb = float(np.median(cm[calm])), float(np.median(cs[calm]))
-        dm = np.abs(cm_all[PAR == p][calm] - mb)
-        ds = np.abs(cs_all[PAR == p][calm] - sb)
-        tm = min(0.25, max(0.08, 2 * float(np.percentile(dm, 98))))
-        ts = min(0.25, max(0.06, 2 * float(np.percentile(ds, 98))))
+        if enlarged:
+            # a white piece has the paper's middle, so its square may be taken
+            # as empty, and its outline, enlarged into a thin grey line, would
+            # teach that such grey is paper: the background would seep into
+            # the piece. The spread is learnt from the squares whose grey
+            # strays far over a few pixels only (a speck), not over a stretch
+            # (an outline)
+            clear = calm & ((np.abs(cm_all[PAR == p] - mb) > 0.3).mean(axis=1) < 0.03)
+            if clear.sum() >= 3:
+                calm = clear
+        tm, ts = _spread(cm_all[PAR == p][calm], cs_all[PAR == p][calm], mb, sb)
         info[p] = (mb, sb, tm, ts)
     masks = np.zeros((8, 8, N, N), bool)
     shade = np.zeros((8, 8, N, N), bool)
@@ -537,7 +558,7 @@ def board_cells(gray):
         return out
     a = board_image(gray, x0, y0, s)
     c, hatch = remove_hatching(a)
-    masks, raw, shade = segment(c)
+    masks, raw, shade = segment(c, enlarged=s < ENLARGED * N)
     C = c.reshape(8, N, 8, N).transpose(0, 2, 1, 3)
     occ = {}
     areas = masks.mean(axis=(2, 3))
