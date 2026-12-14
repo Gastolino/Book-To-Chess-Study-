@@ -1239,6 +1239,39 @@ def test_analysis_after_the_game_goes_back_to_its_moves(tmp_path):
     assert game["moves"] == 15
 
 
+def test_misprinted_move_number_confirmed_by_the_next_number(tmp_path):
+    """The game's next move is printed with a number one digit off ("4...h6"
+    for 8...h6, a move legal at both places) and the moves after it go on
+    with the right numbers ("9.h3"): the game goes on with it, rather than
+    taking it as a variation at move 4 and losing the moves after it."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6", bold=True)
+    w.line("5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3", bold=True)
+    w.line("The usual position of the Spanish game.", indent=8)
+    w.line("4...h6 9.h3 Na5 10.Bc2 c5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books")
+    nodes = book["nodes"]
+    game = next(x for x in book["lines"] if x["title"].startswith("Smith"))
+    sans, nid = [], game["root"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+        sans.append(nodes[nid]["san"])
+    assert sans[14:] == ["c3", "h6", "h3", "Na5", "Bc2", "c5"], sans
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Bc2"]["status"] == "ok"
+
+
 def test_game_goes_on_from_the_diagram_after_a_box(tmp_path):
     """A game whose text lacks Black's third move goes on from the diagram
     printed after 3.Bc4 (the picture shows 3...Bc5), even when a box that

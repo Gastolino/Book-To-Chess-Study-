@@ -1439,6 +1439,14 @@ def _fit(decs):
     return (2, failed, mean)
 
 
+def _one_digit_off(printed: int, want: int) -> bool:
+    """True when two move numbers of as many digits differ in one digit: a
+    misprint ("24...Bf5 35.Rxf5" for 34...Bf5) where the number printed after
+    the move confirms the one the line expects (see _Builder.numbered_on)."""
+    p, w = str(printed), str(want)
+    return len(p) == len(w) and sum(a != b for a, b in zip(p, w)) == 1
+
+
 class _Builder:
     def __init__(self, doc, fonts, chapters, diagrams, selection, decoder, diagram_fens=None,
                  dotless=False, readings=None, fix=None, shapes=None):
@@ -3783,7 +3791,8 @@ class _Builder:
         toks = list(run.tokens)
         after = _relabel(toks, n, black)
         if not _ocr_digit_slip(first.raw, n) and not (
-                abs(first.number - n) == 1 and self.numbered_on(run, after)):
+                (abs(first.number - n) == 1 or _one_digit_off(first.number, n))
+                and self.numbered_on(run, after)):
             return None
         if _fit(self.dec.run(L.last_fen, toks))[0] != 0:
             return None
@@ -3794,9 +3803,10 @@ class _Builder:
         """True when the main run printed right after run, with nothing but
         spaces between them, opens with the number of slot ((number, black),
         the move that would follow run read from the line's next move): a
-        number one move off that its own printed line contradicts is the
-        book's misprint ("20...Nxe3+ 20.Qxe3" for 19...Nxe3+, "40.Ke1 Bh4+
-        40.Kf1" for 39.Ke1)."""
+        number one move off, or one digit off, that its own printed line
+        contradicts is the book's misprint ("20...Nxe3+ 20.Qxe3" for
+        19...Nxe3+, "40.Ke1 Bh4+ 40.Kf1" for 39.Ke1, "24...Bf5 35.Rxf5" for
+        34...Bf5)."""
         if run.ci != self.ci or not self.all_runs:
             return False
         k = bisect.bisect_right(self.run_starts, run.start)
