@@ -450,6 +450,11 @@ _LONG_ALT_RE = re.compile(
 # "Diagram 430", "Position 262", "Diag. 12": the text names a diagram.
 _DIAGRAM_REF_RE = re.compile(r"\b(?:[DO][il1]a?gr[ae](?:m|rn|in)s?|Diag\.|Position|Pos\.)\s*"
                              r"([0-9lIOSB]{1,3}[a-d]?)\b")
+# A verb of reaching right before a diagram's name: the moves after it lead
+# to that diagram ("White reaches Position 179 by 6.Nf7+", "which could lead
+# to Diagram 421"), they do not start from it.
+_REACH_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|arriv(?:es|ed|ing|e) at|leads? to|led to|"
+                       r"transpos(?:es|ed|ing|e) (?:in)?to)\s+(?:the\s+)?$", re.I)
 # Words that introduce a sequence from the initial position.
 _OPENING_RE = re.compile(r"\b(?:opening|arises? after|begin\w*|after the moves|"
                          r"the game (?:began|went)|starts? with)\b", re.I)
@@ -2529,6 +2534,15 @@ class _Builder:
         pick = main or found
         return lab, (pick[0] if len(pick) == 1 else None)
 
+    def reaches_diagram(self, run):
+        """True when the sentence names its diagram as the position the run
+        leads to ("on 5...Kh6 White reaches Position 179 by 6.Nf7+ Kh7"): a
+        verb of reaching stands right before the name. The run then goes on
+        from the moves before it, not from that diagram."""
+        lead = self.lead_text(run.start, 300)
+        hits = list(_DIAGRAM_REF_RE.finditer(lead))
+        return bool(hits) and bool(_REACH_RE.search(lead[:hits[-1].start()]))
+
     def is_threat(self, run):
         """True when the text gives the run as a threat, a plan or an idea: a
         cue such as "threatening" stands before it in its sentence, with only
@@ -4258,7 +4272,8 @@ class _Builder:
                 past = bool(_PAST_THREAT_RE.search(self.lead_text(run.start)))
                 op = ("note", run, as_main, bisect.bisect_left(blocks, run.start), False, False,
                       False, ("threat", anchor, past))
-        elif (lambda ref: ref and ref[1] and ref[1] != L.diagram)(self.referenced_diagram(run)):
+        elif (lambda ref: ref and ref[1] and ref[1] != L.diagram
+              and not self.reaches_diagram(run))(self.referenced_diagram(run)):
             ref = self.referenced_diagram(run)
             self.detached_line(run, ref[1], ref[0])
             return
