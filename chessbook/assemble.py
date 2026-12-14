@@ -321,6 +321,7 @@ RESYNC_MOVES = 8                # printed moves after a diagram read from it and
 RESYNC_MARGIN = 2.0             # ... the line's reading of them dearer by this much at least ...
 RESYNC_STRETCH = 1.5            # ... with a move it fails or reads at this cost or more (diagram_resync)
 RESYNC_CONFIDENCE = 0.6         # the confidence of a diagram's reading that may overrule its line
+DIAGRAM_START_MOVES = 2         # the moves of a note run that start a line from the diagram above it
 TWIN_MIN = 3                    # moves that read a glyph as another letter (square_twins) ...
 TWIN_SHARE = 2 / 3              # ... and their share of the glyph's moves that tell
 SUGGEST_GAP = 4                 # plies a run's number may lie ahead of the line it follows (suggest)
@@ -3333,8 +3334,10 @@ class _Builder:
         picture and the run, no game header or break either, the picture
         lies inside L's text, it is neither L's own diagram nor one a line
         reached at another move, the side the book prints with it (caption
-        or marker) is the side the run's numbering gives, and every move of
-        the run reads from its position as printed. None otherwise. The
+        or marker) is the side the run's numbering gives, every move of the
+        run reads from its position as printed, and with the runs that go on
+        with its numbering two moves at least do so (three on a doubtful
+        reading). None otherwise. The
         print's rule: moves printed under a diagram start from the position
         it shows."""
         if run.ply is None or run.depth > 0 or L.waiting:
@@ -3368,7 +3371,17 @@ class _Builder:
             # is no line from it
             return None
         decs = self.dec.run(fen, run.tokens)
-        return did if self.threat_reads(decs) else None
+        if not self.threat_reads(decs):
+            return None
+        # the moves prove the board: two at least that read as printed from
+        # it, the run's and those of the runs that go on with its numbering,
+        # and three where the reading of the picture is doubtful (a square
+        # misread that the moves do not touch would else pass unseen)
+        doubtful = bool(reading.get("doubtful")) or (
+            reading.get("confidence") or 0) < RESYNC_CONFIDENCE
+        ahead = self.dec.run(fen, self.lookahead(run))
+        proved = next((i for i, d in enumerate(ahead) if not self.threat_reads([d])), len(ahead))
+        return did if proved >= DIAGRAM_START_MOVES + int(doubtful) else None
 
     def detach_after_diagram(self, L, run, block, state):
         """A note run of L that has no place in L: it starts a line of its own

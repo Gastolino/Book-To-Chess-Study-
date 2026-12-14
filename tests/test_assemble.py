@@ -1239,6 +1239,51 @@ def test_analysis_after_the_game_goes_back_to_its_moves(tmp_path):
     assert game["moves"] == 15
 
 
+def _note_under_ending(tmp_path, note, readings=None, name="little.pdf"):
+    """The little book of test_note_after_a_diagram_the_game_does_not_reach_
+    starts_from_it, with the note printed under the ending's diagram given."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", bold=True)
+    w.line("Years later the same opening led to this ending:", indent=8)
+    w.picture(" ", caption=" ")
+    w.line(note, indent=8)
+    w.line("4.Ng5 d5 5.exd5 Nxd5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / name)
+    return build_book(tmp_path / name, output_dir=tmp_path / ("out-" + name),
+                      books_dir=tmp_path / ("books-" + name), diagram_fens={"p2-1": ENDING_FEN},
+                      readings=readings)
+
+
+def test_one_move_or_a_doubtful_board_starts_no_line_under_a_diagram(tmp_path):
+    """A note under a diagram starts a line from it only when its moves prove
+    the board: one move does not ("Now 30.Rd8+ wins"), and two do not where
+    the reading of the picture is doubtful (a square misread that the moves
+    do not touch would pass unseen); two moves on a confident reading do."""
+    sure = {"p2-1": {"fen": ENDING_FEN, "confidence": 0.95, "doubtful": [], "turn": "w",
+                     "turn_from": "default"}}
+    doubt = {"p2-1": {"fen": ENDING_FEN, "confidence": 0.02, "doubtful": ["f2", "a1"],
+                      "turn": "w", "turn_from": "default"}}
+    book = _note_under_ending(tmp_path, "Now 30.Rd8+ wins a pawn at once.", sure, "one.pdf")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Rd8+"]["status"] == "unattached" and not marks["Rd8+"]["node"]
+    book = _note_under_ending(tmp_path, "Now 30.Rd8+ Kh7 wins a pawn.", doubt, "doubt.pdf")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Rd8+"]["status"] == "unattached" and not marks["Rd8+"]["node"]
+    assert marks["Kh7"]["status"] == "unattached" and not marks["Kh7"]["node"]
+    book = _note_under_ending(tmp_path, "Now 30.Rd8+ Kh7 wins a pawn.", sure, "sure.pdf")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Rd8+"]["status"] == "ok" and marks["Kh7"]["status"] == "ok"
+
+
 def test_misprinted_move_number_confirmed_by_the_next_number(tmp_path):
     """The game's next move is printed with a number one digit off ("4...h6"
     for 8...h6, a move legal at both places) and the moves after it go on
