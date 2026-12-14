@@ -496,6 +496,32 @@ def test_ffi_ligature_reads_as_f8():
     assert all("f8" not in p["squares"] for p in parse_move_text("@fi"))
 
 
+def test_a_whole_square_before_a_bang_is_no_figurine_junk():
+    # OCR prints "!" as 1, l or I after a whole square ("ltlb31" for Nb3!).
+    # In a book whose OCR loses the f-file letter (a rank alone reads as an
+    # f-file square), the junk "ltlb3" and the rank 1 also read as a
+    # knight's move to f1: that reading leaves the printed b3 unread, and
+    # must not make the printed move a guess (the figurine's shape, or the
+    # learnt "ltl" inside the junk, vouches for the figurine, not the square).
+    g = GlyphModel(seed=True)
+    g.learn_squares([(None, "1", chess.F1)] * 20 + [(None, "8", chess.F8)] * 20)
+    g.learn([("ltl", "N")] * 20)
+    b = chess.Board("6k1/8/8/8/8/8/3N4/6K1 w - - 0 1")
+    for shape in (None, ("N", 0.99)):
+        toks = find_sequences("1.ltlb31 Kh8 2.Nd4 Kg8")[0].tokens
+        [t for t in toks if t.kind == "move"][0].shape = shape
+        d = decode(b, toks, glyphs=g)[0]
+        assert (d.san, d.status, d.annotation) == ("Nb3", "ok", "!")
+    # nor does the reading of that square as the square the piece leaves,
+    # the 1 a rank with no file ("We21" for Qe2!, not Qc2-d1)
+    g.learn([("W", "Q")] * 20)
+    q = chess.Board("6k1/8/8/8/8/8/2Q5/6K1 w - - 0 1")
+    d = decode(q, find_sequences("1.We21 Kh8 2.Qe4 Kg8")[0].tokens, glyphs=g)[0]
+    assert (d.san, d.status) == ("Qe2", "ok")
+    # a rank after junk that holds no whole square still reads alone
+    assert sans("1.ltl1 Kh8", b, glyphs=g)[0] == "Nf1"
+
+
 def test_clearscan_square_forms():
     # ClearScan prints f3 as "o", "O" or "fJ", f1 as "n" and the rank 1
     # after a file as "t" (The Art of Planning: "2 lbo d5", "2 ttJO e6",

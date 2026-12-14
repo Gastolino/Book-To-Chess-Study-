@@ -695,6 +695,7 @@ class _Parse:
     fch: Optional[str] = None  # the character read as the destination file (None: absent)
     rch: Optional[str] = None  # the character read as the destination rank (None: absent)
     bang: bool = False         # the token's last 1, l or I read as "!" (_BANG_RE)
+    swallow: bool = False      # that 1, l or I read as a rank with no file (_rival)
     whole: Optional[str] = None  # a sign for the whole square (SQUARE_FORMS), dest its square
     nocheck: bool = False      # the final "t" read as that sign's rank 1, not as a check sign
     long: bool = False         # long notation: dfile and drank name the square the piece leaves
@@ -960,6 +961,13 @@ def _parse_raw(raw: str) -> _Parsed:
     if not castle and not check and core.endswith("H") and any(q.long for q in parses):
         check = 1               # "/bf4-hH": the H is a digit and the check sign (LONG_RANK_EXTRA)
     if not castle and _BANG_RE.search(core):
+        # the square before the last 1, l or I is printed whole: a reading
+        # that takes the 1, l or I for a rank with no file reads that square
+        # as the figurine's junk or as the square the piece leaves, whatever
+        # the junk before it stands for ("ltlb31": Nb3!, not a knight's
+        # move to f1; "We21": Qe2!, not the queen's move from e2 to d1)
+        parses = [replace(q, swallow=True) if q.fch is None and q.rch == core[-1]
+                  and not q.whole else q for q in parses]
         parses += [replace(q, bang=True) for q in _enumerate_parses(core[:-1])]
     if not parses and not castle and check and text.endswith("t"):
         # the final 't' was not a check sign after all
@@ -2946,6 +2954,14 @@ def _other_square(prs, parsed, m, board) -> bool:
     return prs.rch in ("l", "I", "|") and prs.fch in "abcdefgh" and rank != 0
 
 
+def _rival(q, prs) -> bool:
+    """False for a reading q that makes no rival to the move read through
+    prs: q takes the 1, l or I printed after a whole square for a rank with
+    no file (_Parse.swallow), where prs reads it as the "!" it was, so that
+    q leaves the printed square unread ("ltlb31": Nb3!, never Nf1)."""
+    return not (q is not None and q.swallow and prs is not None and prs.bang)
+
+
 def _has_failure(node) -> bool:
     while node is not None:
         node, entry = node
@@ -3116,9 +3132,9 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             continue
         cands = _adjusted(_shape_candidates(scorer, b, tok, parsed), b, gmap, scorer)
         mine_c = next((cc for mm, cc, *_ in cands if mm == m), c)
-        lo = min([cc for _, cc, *_ in cands] + [mine_c])
-        others = [(mm, cc, gg) for mm, cc, gg, *_ in cands
-                  if mm != m and cc <= max(lo, mine_c) + FIT_MARGIN]
+        lo = min([cc for _, cc, _, _, _, pp in cands if _rival(pp, prs)] + [mine_c])
+        others = [(mm, cc, gg) for mm, cc, gg, _, _, pp in cands
+                  if mm != m and cc <= max(lo, mine_c) + FIT_MARGIN and _rival(pp, prs)]
         score_c = mine_c
         if not others and mine_c <= lo + FIT_MARGIN and scorer.weak_glyph(glyph) \
                 and not _shape_sure(tok, b.piece_type_at(m.from_square)):
@@ -3128,9 +3144,10 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             plain = scorer.plain().candidates(b, parsed)
             p_mine = next((cc for mm, cc, *_ in plain if mm == m), None)
             if p_mine is not None:
-                p_lo = min(cc for _, cc, *_ in plain)
-                others = [(mm, cc, gg) for mm, cc, gg, *_ in plain
-                          if mm != m and cc <= max(p_lo, p_mine) + FIT_MARGIN]
+                p_lo = min([cc for _, cc, _, _, _, pp in plain if _rival(pp, prs)] + [p_mine])
+                others = [(mm, cc, gg) for mm, cc, gg, _, _, pp in plain
+                          if mm != m and cc <= max(p_lo, p_mine) + FIT_MARGIN
+                          and _rival(pp, prs)]
                 if others:
                     score_c = p_mine
         status, alts = "ok", []
