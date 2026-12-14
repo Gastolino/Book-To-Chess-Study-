@@ -4553,9 +4553,14 @@ class _Builder:
                     if v["last"] in went_on:
                         break
                     add(v["last"], "resume")
-            for v in reversed(vars_):
-                if ply in v["plies"]:
-                    add(self.nodes[v["plies"][ply]]["parent"], "branch")
+            # a move of the run's number in an earlier variation: the run is
+            # the other move there, the nearest first, and one printed inside
+            # a bracket that the run stands outside of only after those that
+            # are not ("22 Qh5 (22 Nxg7!? Nxg7 ...) 22...d3" goes after 22 Qh5)
+            for deep in (False, True):
+                for v in reversed(vars_):
+                    if ply in v["plies"] and (v["depth"] > run.depth) == deep:
+                        add(self.nodes[v["plies"][ply]]["parent"], "branch")
             if ply in L.ply_node and ply - 1 in L.ply_node:
                 add(L.ply_node[ply - 1], "main")
             if ply == L.next_ply and not L.broken:

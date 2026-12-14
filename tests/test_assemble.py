@@ -1017,6 +1017,20 @@ def test_a_reply_goes_with_the_last_move_of_its_number_not_a_continued_one(tmp_p
     assert d3 and _variation_after(book, d3, ["Nf4", "Qe4+"])
 
 
+def test_a_reply_outside_a_bracket_branches_from_a_move_outside_it(tmp_path):
+    """KIA p25: "22 Qh5 (Adly suggests 22 Nxg7!? ... 22...Nxg7 23 Nf6 ...)
+    22...d3": a reply printed after a bracket is the other move to the one
+    before the bracket, not to a move inside it."""
+    pdf = make_book(tmp_path / "bracket.pdf", note7=[
+        "White can try 8.d4 Nxd4 (8.Qg4+ Kd6",
+        "9.Qg3), and 8...Kd6 9.Nc3 is good."])
+    book = build_book(pdf, output_dir=tmp_path / "output4", books_dir=tmp_path / "books4")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    d4 = _variation_after(book, ids[13], ["d4"])
+    assert d4 and _variation_after(book, d4, ["Nxd4"]) and _variation_after(book, d4, ["Kd6", "Nc3"])
+
+
 def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     """Moves the text says a player intended ("Fischer probably intended
     29.hxg6 hxg6", tangborn p17) are a variation from where they would have
