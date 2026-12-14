@@ -2541,7 +2541,7 @@ class _Builder:
         if before.endswith(("(", "{")) and lead[hits[-1].end():].lstrip().startswith((")", "}")) \
                 and _shape((before[:-1].split() or [""])[-1]) == "strong":
             return None
-        lab = hits[-1].group(1).translate(pt.DIGIT_FIX).replace("O", "0")
+        lab = self.ref_label(hits[-1], lead)
         for _, did in reversed(self.diagram_events):
             if self.diag_info[did].get("label") == lab:
                 return lab, did
@@ -2549,6 +2549,28 @@ class _Builder:
         main = [did for did in found if self.diag_info[did].get("series") == "main"]
         pick = main or found
         return lab, (pick[0] if len(pick) == 1 else None)
+
+    def ref_label(self, m, text):
+        """The label a diagram's name (a match of _DIAGRAM_REF_RE in text)
+        gives. OCR sets a space beside a narrow "1" ("In Position 1 18, White
+        has:"): the digits after the space belong to the label where the
+        joined label is a diagram's and a "1" stands beside the space."""
+        lab = m.group(1).translate(pt.DIGIT_FIX).replace("O", "0")
+        more = re.match(r"(?: [0-9lI]{1,2}(?![\w.…]))+", text[m.end():])
+        if not more or not lab.isdigit():
+            return lab
+        labels = {d.get("label") for d in self.diag_info.values()}
+        best, joined = lab, lab
+        for part in more.group().split():
+            part = part.translate(pt.DIGIT_FIX)
+            if not (joined.endswith("1") or part.startswith("1")):
+                break
+            joined += part
+            if len(joined) > 3:
+                break
+            if joined in labels:
+                best = joined          # "Position 3 1 1": Diagram 311
+        return best
 
     def reaches_diagram(self, run):
         """True when the sentence names its diagram as the position the run
@@ -2874,7 +2896,7 @@ class _Builder:
             return True
         if since or not hits:
             return False
-        lab = hits[-1].group(1).translate(pt.DIGIT_FIX).replace("O", "0")
+        lab = self.ref_label(hits[-1], self.st.orig_text)
         return self.diag_info.get(did, {}).get("label") == lab
 
     def diagram_offset(self, did):

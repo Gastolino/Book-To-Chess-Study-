@@ -1068,3 +1068,34 @@ def test_a_run_on_a_board_without_kings_starts_from_the_diagram_named(tmp_path):
     for pg in book["pages"]:
         for d in pg.get("diagrams") or []:
             assert not d.get("after_node")
+
+
+def test_a_diagram_name_that_ocr_split_beside_a_one(tmp_path):
+    """OCR sets a space beside a narrow "1": "In Diagram 1 2, White has:"
+    names Diagram 12, not Diagram 1, and "In Diagram 1 1 2" names Diagram
+    112, not Diagram 11, where the book has those diagrams. The run after
+    each starts from the diagram named, though its moves are legal on the
+    others as well."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 11")
+    b.line("Here 1.Rd8+ Kh7 2.Rf8 is a quiet way.")
+    b.prose(2)
+    for lab, said in (("Diagram 12", "Diagram 1 2"), ("Diagram 112", "Diagram 1 1 2")):
+        b.page()
+        b.prose(1)
+        b.pictures(lab)
+        b.prose(1)
+        b.line(f"In {said}, White has:")
+        b.y += 10
+        b.line("1.Rd7! Kh8", bold=True)
+        b.y += 10
+        b.line("and the rook on the seventh rank decides.")
+        b.prose(2)
+    other = "6k1/6p1/5p1p/8/8/8/5PPP/3R2K1 w - - 0 1"
+    third = "6k1/5p2/6pp/8/8/8/5PPP/3R2K1 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": ENDING, "p4-1": other, "p5-1": third})
+    starts = sorted(L["diagram"] for L in book["lines"] if _sans(book, L)[:1] == ["Rd7"])
+    assert starts == ["p4-1", "p5-1"]
