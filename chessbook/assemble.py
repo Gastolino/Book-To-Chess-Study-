@@ -461,6 +461,9 @@ _NUMBER_LINE_RE = re.compile(r"^[0-9lIOS]{1,3}(?: [0-9lIOS])?(?: ?[.…•·]+)*
 _DOTS_RE = re.compile(r"^[.…•·]+$")
 # A move number at the end of a stretch of the notes ("... Perhaps I S ... ").
 _NOTE_NUMBER_END_RE = re.compile(r"(?:^|\s)[0-9lIOS]{1,3}(?: [0-9lIOS])?\s*(?:[.…•·]\s*){1,3}$")
+# White's move number at the end of the notes' text, in a book that prints
+# numbers without dots ("then 3 1", OCR's split "31")
+_NOTE_WHITE_NUMBER_END_RE = re.compile(r"(?:^|\s)(?=[0-9lIOS ]*\d)[0-9lIOS]{1,3}(?: [0-9lIOS])?\s*$")
 _RESULT_NORM = {"1-0": "1-0", "l-0": "1-0", "1:0": "1-0", "1-o": "1-0", "l-o": "1-0",
                 "0-1": "0-1", "0-l": "0-1", "0:1": "0-1", "o-1": "0-1", "o-l": "0-1"}
 
@@ -2057,13 +2060,18 @@ class _Builder:
         still the best"): in the main-font text it follows the main line's
         last move directly, and find_sequences would take it for the next
         move. It starts a run of its own (a note, see inline_run) that ends
-        where a move number begins a new line."""
+        where a move number begins a new line. In a book that prints White's
+        numbers without a dot, a bare number does so too where the main-font
+        text gives that number again next, for the game's own move ("If
+        Black waits, then 3 1 Bf1 ... 31 Nxb4 Bd7")."""
         out, cur, inline = [], [], False
-        for t in toks:
+        for i, t in enumerate(toks):
             line = self.line_index(st, t.start)
             new_line = bool(cur) and self.line_index(st, cur[-1].start) != line
+            before = st.note_text[max(0, t.start - 40):t.start]
             if new_line and t.kind == "move" and self.inline_at(st, t.start) \
-                    and _NOTE_NUMBER_END_RE.search(st.note_text[max(0, t.start - 40):t.start]):
+                    and (_NOTE_NUMBER_END_RE.search(before)
+                         or (self.dotless and self.restated_number(before, toks[i + 1:]))):
                 out.append(cur)
                 cur, inline = [], True
             elif new_line and inline and t.kind == "number":
@@ -2073,6 +2081,19 @@ class _Builder:
         if cur:
             out.append(cur)
         return out
+
+    @staticmethod
+    def restated_number(before, rest):
+        """True when the notes' text before ends in a bare move number (OCR may
+        split its digits: "3 1") and the next move number of the tokens rest
+        is that number again."""
+        m = _NOTE_WHITE_NUMBER_END_RE.search(before)
+        nxt = next((t for t in rest if t.kind == "number"), None)
+        if m is None or nxt is None or nxt.number is None:
+            return False
+        raw = m.group().replace(" ", "").translate(pt.DIGIT_FIX).replace("O", "0")
+        return any(r.isdigit() and int(r) == nxt.number
+                   for r in {raw.replace("S", "5"), raw.replace("S", "8")})
 
     # -------------------------------------------------------- chapter
     def chapter(self, ci, ch):

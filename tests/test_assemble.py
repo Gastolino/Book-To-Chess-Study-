@@ -180,7 +180,7 @@ def make_book(path, game=GAME_EN, note7="The king has to walk into the open.", s
     w.col(1)
     put(game[2], True)
     for text in [note7] if isinstance(note7, str) else note7:
-        w.line(text, indent=8)
+        put(text, False, indent=8)
     put(game[3], True)
     if box:
         rect = pymupdf.Rect(w.x0, w.y - 4, w.x0 + COL_W, w.y + 36)
@@ -1996,3 +1996,22 @@ def test_a_run_that_reads_after_two_variations_is_not_placed(tmp_path):
         for m in pg["marks"]:
             marks.setdefault(m["raw"], m)
     assert marks["d6"]["status"] != "ok" or not marks["d6"]["node"], marks["d6"]
+
+
+def test_a_move_after_a_bare_white_number_in_a_sentence_is_an_aside(tmp_path):
+    """In a book that prints move numbers without dots, a move set in the move
+    font inside a sentence whose number stands bare in the notes' font ("If
+    Black waits, then 3 1 Bf1", planning p223) is an aside, not the game's
+    next move: the game's own "8 Nc3" on a line of its own goes on from the
+    line's last move, and the aside hangs beside it."""
+    game = [[(g.replace(".", " "), True)] for g in GAME_EN]
+    note7 = [[("If Black waits, then 8 ", False), ("Qe4", True), (" would win", False)],
+             "the pawn."]
+    pdf = make_book(tmp_path / "little.pdf", game=game, note7=note7)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    nodes = book["nodes"]
+    assert all(nodes[i]["status"] == "ok" for i in ids)
+    qe4 = [i for i, n in nodes.items() if n.get("san") == "Qe4"]
+    assert len(qe4) == 1 and nodes[qe4[0]]["parent"] == ids[13]
