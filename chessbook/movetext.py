@@ -720,6 +720,12 @@ _QUOTE_OPEN = "‘“„«"
 _QUOTE_CLOSE = "’”»"
 
 
+# a file letter, the rank OCR prints as a capital (S for 8 or 5, B for 8)
+# and the check sign "t" before a "!": "cSt!" is c8+!, the capital no piece
+# letter of "Nt!" (Nf1)
+_RANK_LETTER_CHECK_RE = re.compile(r"[a-h£][SB]t!$")
+
+
 def _strip_suffix(s: str):
     """Split annotation and check signs off the end of a token."""
     ann = ""
@@ -733,8 +739,8 @@ def _strip_suffix(s: str):
             continue
         ch = s[-1]
         if (ch == "!" and len(s) >= 3 and s[-2] in "abcdefgh£tqo"
-                and (len(s) == 3 or s[-3].isupper() or s[-3] == "x"
-                     or not (s[-3].isalpha() or s[-3].isdigit()))):
+                and (len(s) == 3 or (s[-3].isupper() and not _RANK_LETTER_CHECK_RE.search(s))
+                     or s[-3] == "x" or not (s[-3].isalpha() or s[-3].isdigit()))):
             break               # "Qa!+", "Rxe!", "Nt!": the "!" is the rank 1 ("h5t!" is not)
         if ch in "!?":
             ann = ch + ann

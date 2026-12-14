@@ -332,6 +332,22 @@ def test_check_sign_before_annotation_is_not_a_rank():
     assert parse_move_text("Nt!")[0]["squares"] == ["f1"]
 
 
+def test_check_sign_after_a_rank_read_as_a_capital():
+    # The Primer p168 prints "1.Rc8+!", which OCR sets as "a:cSt!": the S is
+    # the 8 of c8, the "t" the check sign and the "!" the annotation, not a
+    # piece letter S with the f-file's "t" and the rank 1 ("Nt!" for Nf1)
+    p = parse_move_text("a:cSt!")
+    assert all(q["check"] == 1 and q["annotation"] == "!" for q in p)
+    assert any("c8" in q["squares"] for q in p)
+    # so the check decides between the rook's moves to c8 and e5
+    g = GlyphModel(seed=True)
+    g.learn([("a:", "R")] * 20)
+    b = chess.Board("1k5r/1P2q1p1/1Q3pP1/2R2K2/8/8/8/8 w - - 0 1")
+    d = decode(b, find_sequences("1.a:cSt! Rxc8")[0].tokens, glyphs=g)[0]
+    assert (d.san, d.status, d.annotation) == ("Rc8+", "ok", "!")
+    assert parse_move_text("Nt!")[0]["squares"] == ["f1"]
+
+
 def test_square_like_short_word_between_moves():
     (seq,) = find_sequences("14.d4 e5 15.Qf3 es 16.fxe5")
     assert [t.raw for t in seq.moves] == ["d4", "e5", "Qf3", "es", "fxe5"]
