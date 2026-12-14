@@ -834,3 +834,37 @@ def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
     board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
     d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
     assert d.san == "Rd8+" and not d.lone_slip
+
+
+def test_a_promotion_piece_printed_as_five_characters_of_junk():
+    """Brunthaler p155 prints "3.h7-h8Q+" with its queen's figurine, which
+    the text layer holds as five characters ("h7-h8'l!i'+", the junk its
+    queen's moves show too): the junk after the pawn's last-rank square is
+    the new piece, however long the book's junk for it is."""
+    g = GlyphModel()
+    g.learn([("'l!i'", "Q")] * 5)
+    board = chess.Board("8/6kP/8/8/8/8/8/K7 w - - 0 1")
+    for text in ("1.h7-h8'l!i'+ Kxh8", "1.h8'l!i'+ Kxh8"):
+        decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+        assert [(d.san, d.status) for d in decs] == [("h8=Q+", "ok"), ("Kxh8", "ok")], text
+    # five letters after a letter that reads as a last rank end a word: the
+    # players of a game in a list (planning p246) are no move
+    assert [t.raw for t in tokenize("8 Carlsen-Malakhov 18 Avrukh-Kasparov", dotless=True)
+            if t.kind == "move"] == []
+
+
+def test_a_file_letter_taken_into_the_junk_is_a_lone_slip():
+    """Brunthaler p156 prints "2.Qb3-c4" ("'iWb3"C4" in its text) in a note
+    the program hung under the wrong move, where the queen stood on a2: the
+    token was read as the queen's move to a4, its "C" (OCR's c-file) taken
+    into the figurine's junk and the rank read with another file. Such a
+    reading reads the printed square as another and is a guess; the move to
+    c4 itself is none, and neither is a move whose file the print lost after
+    a piece letter of the notation (French "C" for the knight)."""
+    def one(fen, text, **kw):
+        (d,) = decode(chess.Board(fen), find_sequences(text)[0].tokens, **kw)
+        return d.san, d.lone_slip
+    hung = "r4k2/2p2ppp/2P3q1/8/1PB5/7P/Q1b2PP1/3R2K1 w - - 2 2"
+    assert one(hung, "2.'iWb3\"C4") == ("Qa4", True)
+    assert one("4k3/8/8/8/8/1Q6/8/4K3 w - - 0 1", "1.'iWb3\"C4") == ("Qc4", False)
+    assert one("4k3/8/8/8/8/8/8/4K2N w - - 0 1", "1.C3", letters="French") == ("Ng3", False)

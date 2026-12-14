@@ -836,7 +836,13 @@ def _enumerate_parses(core: str) -> list:
         heads.append((core[:eq], core[eq + 1:]))
     else:
         heads.append((core, None))
-        for t in (1, 2, 3, 4):
+        # a promotion's piece after the last rank, printed without "=": a
+        # letter or a figurine's junk, which OCR may make five characters
+        # long (Brunthaler's queen "'l!i'" in "h7-h8'l!i'+"); five letters
+        # there end a word ("Carlsen-Malakhov"), not a promotion
+        for t in (1, 2, 3, 4, 5):
+            if t == 5 and core[n - t:].isalpha():
+                continue
             if n - t >= 2 and core[n - t - 1] in RANK_READ:
                 rr = RANK_READ[core[n - t - 1]]
                 if 0 in rr or 7 in rr:
@@ -1068,6 +1074,14 @@ class _Scorer:
         if self.glyphs.ligature(prefix):
             return False
         return not (len(self.glyphs) and self.glyphs.strong(prefix))
+
+    def shared_glyph(self, prefix: Optional[str]) -> bool:
+        """True for junk that the book has shown whole often enough, as no
+        one piece nearly always: OCR prints it for several pieces."""
+        if not prefix or prefix in self.letters:
+            return False
+        n, share = self.glyphs.support(prefix)
+        return n >= GLYPH_STRONG_N and share < GLYPH_STRONG_SHARE
 
     def glyph_agrees(self, prefix: str, piece: str) -> bool:
         """True when the glyph model has learnt prefix well, as piece."""
@@ -2464,7 +2478,20 @@ def _token_candidates(scorer, board, tok, parsed, gmap):
         hit = _forced_candidates(board, tok.prefer)
         if hit:
             return hit
-    return _adjusted(_shape_candidates(scorer, board, tok, parsed), board, gmap, scorer)
+    return _run_candidates(scorer, board, tok, parsed, gmap)
+
+
+def _run_candidates(scorer, board, tok, parsed, gmap):
+    """The token's candidates (_shape_candidates), updated by the glyph's
+    earlier uses in the run (_adjusted), unless the picture of the token's
+    figurine was read and the book prints its junk for several pieces
+    (Scorer.shared_glyph: OCR gives the king and the queen the same "W"):
+    the run's count then only guesses that the junk stands for the piece it
+    stood for before, where the shape speaks for this token itself."""
+    cands = _shape_candidates(scorer, board, tok, parsed)
+    if getattr(tok, "shape", None) and cands and scorer.shared_glyph(cands[0][2]):
+        return cands
+    return _adjusted(cands, board, gmap, scorer)
 
 
 def _shape_candidates(scorer, board, tok, parsed):
@@ -2508,15 +2535,18 @@ def junk_prefix(raw: str, letters=None) -> Optional[str]:
     """The piece symbol of a move token that is neither a piece letter of the
     notation nor a figurine: the junk OCR made of a figurine ("tLl" in
     "tLlxf6"), normalised as GlyphModel keys it. None for a pawn move, a
-    castling, a clean letter or a token with no square."""
+    castling, a clean letter or a token with no square. In long notation
+    ("tLlg8-f7") the symbol stands before the square the piece leaves; a
+    lone file or rank before the square ("tLlgxf7") may be the junk's own
+    last character, so such a reading gives no symbol."""
     parsed = _parse_raw(raw)
     if parsed.castle:
         return None
     known = _resolve_letters(letters)
     best = None
     for p in parsed.parses:
-        if not p.prefix or p.fch is None or p.rch is None or p.dfile is not None \
-                or p.drank is not None or p.promo is not None:
+        if not p.prefix or p.fch is None or p.rch is None or p.promo is not None or \
+                (not p.long and (p.dfile is not None or p.drank is not None)):
             continue
         key = (p.cap is not True, len(p.prefix))
         if best is None or key < best[0]:
@@ -2913,17 +2943,27 @@ def _names_other(prs, raw, m, pt, is_cap, scorer) -> bool:
                 and not scorer.implies_capture(prs.prefix))
 
 
-def _other_square(prs, parsed, m, board) -> bool:
+def _other_square(prs, parsed, m, board, letters=()) -> bool:
     """True when the reading prs of move m takes the square the print names
     for another square: a file letter read as another file ("Nc6" as Ne6),
     a rank digit after its file letter as another rank ("Qe1" as Qe7), an
     "l", "I" or "|" after a file letter as another rank than the first
     ("Qdl" as Qd7; the "fl" that OCR sets for an f-file square is read apart,
-    RANK_READ), or castling as castling to the other side."""
+    RANK_READ), castling as castling to the other side, or a file letter
+    right before the rank taken into the piece's junk, the rank read with
+    another file (Brunthaler's "'iWb3"C4", printed Qb3-c4, read as a queen's
+    move to a4: OCR's "C" is the c-file). A letter of the notation (letters)
+    before the rank is the piece's, its file lost."""
     if parsed.castle:
         return (parsed.castle == "K") != board.is_kingside_castling(m)
-    if prs is None or prs.whole or prs.fch is None:
+    if prs is None or prs.whole:
         return False
+    if prs.fch is None:
+        # (the junk ends right before the rank: no capture mark, no square left)
+        last = _strip_spaces(prs.prefix or "").rstrip(NOISE_CHARS)[-1:]
+        return bool(prs.rch is not None and prs.cap is False and prs.dfile is None
+                    and prs.drank is None and last in FILE_READ and last not in letters
+                    and chess.square_file(m.to_square) not in FILE_READ[last])
     if prs.fch in "abcdefgh" and "abcdefgh".index(prs.fch) != chess.square_file(m.to_square):
         return True
     if prs.rch is None:
@@ -3102,7 +3142,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                                b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
                                missing, None, False))
             continue
-        cands = _adjusted(_shape_candidates(scorer, b, tok, parsed), b, gmap, scorer)
+        cands = _run_candidates(scorer, b, tok, parsed, gmap)
         mine_c = next((cc for mm, cc, *_ in cands if mm == m), c)
         lo = min([cc for _, cc, *_ in cands] + [mine_c])
         others = [(mm, cc, gg) for mm, cc, gg, *_ in cands
@@ -3161,7 +3201,7 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                 lost = scorer.letters[prs.prefix] != pt
         slip = _names_other(prs, tok.raw, m, pt, is_cap, scorer)
         lone = _square_unread(m, prs) or _promotion_unread(m, tok.raw) \
-            or (_other_square(prs, parsed, m, b) and not (
+            or (_other_square(prs, parsed, m, b, scorer.letters) and not (
             (parsed.check and b.gives_check(m))
             or (prs is not None and ((prs.cap is True and is_cap) or prs.long))))
         san = b.san(m)
