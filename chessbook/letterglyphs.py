@@ -52,11 +52,12 @@ MIN_USES = 5        # glyphs used this often are samples of their character
 SIZE = 30           # points at which a glyph is drawn ...
 ZOOM = 1.6          # ... and the zoom of its picture
 CELL = 3.0          # side of a glyph's cell in the grid, in sizes
-MEAN_USES = 10      # uses of a font's samples of a character, at least, for its mean
+NEAREST = 5         # the samples of each character a glyph is compared with
+VOTE = 0.8          # the share of the nearest samples of the pair that must be the twin
 FLIP = 0.5          # how far past the middle, on the twin's side, a glyph draws the twin
-SPREAD_MIN = 0.11   # the least spread of the samples (a typeset font draws each the same)
-NEAR = 1.5          # how much farther from the twin's mean than its samples, at most
-NEAR_MAX = 0.23      # ... and in any case (RMS of the pictures, 0..1): farther, it is another sign
+RATIO = 0.7         # how much nearer the twin's mean than its own character's, at least
+NEAR_MAX = 0.17     # how far from the twin's mean, at most (RMS of the pictures, 0..1)
+TALL = 1.3          # how much taller or shorter than the twin's samples, at most
 
 
 def glyph_texts(doc):
@@ -142,64 +143,102 @@ def draw_glyphs(doc, where, keys):
     return out
 
 
-def name_glyphs(pictures, named, uses, known=None, why=None):
+def name_glyphs(pictures, named, uses, known=None, why=None, heights=None):
     """{(font, gid): character} of the glyphs whose picture draws the twin of
     the character they are named by. pictures: {key: vector}; named: {key:
     character}; uses: {key: count}; known: {key: character} that the moves
-    showed some glyphs to draw (they are samples of that character)."""
+    showed some glyphs to draw (they are samples of that character, and are
+    left out of the answer); heights: {key: height of the drawn ink}.
+
+    The glyphs of a pair are compared across all the fonts of the book, each
+    with the samples that look most like it (NEAREST of each character of the
+    pair): the means of those samples, and the line between them, weighed by
+    how much the samples of each character vary pixel by pixel (a blot where
+    both have ink counts for nothing). A glyph is the twin where it lies FLIP
+    or more past the middle on the twin's side, nearer the twin's mean than
+    RATIO times its own character's (and NEAR_MAX at most), where most of the
+    nearest samples of the pair (VOTE) are the twin, and where its ink is as
+    tall as theirs. The often used glyphs are named first, so that a sample
+    named by OCR's slip (a blotted "h" named "b" on 17 pages) counts as the
+    character it draws before the seldom used glyphs are named."""
     known = known or {}
-    label = {k: known.get(k, c) for k, c in named.items()}
-    keys = [k for k in pictures if k in label]
+    heights = heights or {}
+    keys = [k for k in pictures if k in named]
     if not keys:
         return {}
     X = np.array([pictures[k] for k in keys], np.float32)
-    lab = np.array([label[k] for k in keys])
-    fonts = np.array([k[0] for k in keys])
-    sure = np.array([uses.get(k, 0) >= MIN_USES for k in keys])
+    txt = np.array([named[k] for k in keys])
+    lab = np.array([known.get(k, named[k]) for k in keys])
+    us = np.array([uses.get(k, 0) for k in keys])
+    tall = np.array([heights.get(k, 0) for k in keys], np.float32)
+    is_known = np.array([k in known for k in keys])
     out = {}
     for a, b in PAIRS:
-        # the means of each character in each font, from its samples
-        means = {}
-        for x in (a, b):
-            for f in set(fonts[sure & (lab == x)]):
-                sel = sure & (lab == x) & (fonts == f)
-                w = np.array([uses[keys[i]] for i in np.nonzero(sel)[0]], np.float32)
-                if w.sum() < MEAN_USES:
-                    continue
-                means[(f, x)] = (X[sel] * w[:, None]).sum(0) / w.sum()
-        both = sorted(f for f in set(fonts) if (f, a) in means and (f, b) in means)
-        if not both:
+        pair = np.isin(txt, (a, b)) | np.isin(lab, (a, b))
+        sure = pair & ((us >= MIN_USES) | is_known)
+        if not (sure & (lab == a)).any() or not (sure & (lab == b)).any():
             continue
-        # the spread of the samples about their own font's mean
-        dev = [X[i] - means[(fonts[i], lab[i])] for i in np.nonzero(sure & np.isin(lab, (a, b)))[0]
-               if fonts[i] in both]
-        if len(dev) < 2:
-            continue
-        D = np.array(dev)
-        var = (D ** 2).mean(0) + 0.01
-        spread = max(float(np.quantile(np.sqrt((D ** 2).mean(1)), 0.9)), SPREAD_MIN)
-        for f in both:
-            ma, mb = means[(f, a)], means[(f, b)]
-            w = (mb - ma) / var
-            mid = (ma + mb) / 2
-            scale = float((mb - mid) @ w)
+
+        def judge(i):
+            own = lab[i] if lab[i] in (a, b) else txt[i]
+            if own not in (a, b):
+                return None
+            twin = b if own == a else a
+            near, d_all = {}, {}
+            for c in (a, b):
+                idx = np.nonzero(sure & (lab == c))[0]
+                idx = idx[idx != i]
+                if not len(idx):
+                    return None
+                d = np.sqrt(((X[idx] - X[i]) ** 2).mean(1))
+                o = np.argsort(d)[:NEAREST]
+                near[c] = idx[o]
+                d_all[c] = d[o]
+            # the vote of the nearest samples of the pair
+            # (as many as the fewer character has samples, NEAREST at most)
+            votes = sorted([(dd, c) for c in (a, b) for dd in d_all[c]])[:min(len(d_all[a]), len(d_all[b]))]
+            if sum(c == twin for _, c in votes) < VOTE * len(votes):
+                return None
+            means, dev = {}, []
+            for c in (a, b):
+                w = np.minimum(us[near[c]], 50).astype(np.float32) + 1
+                means[c] = (X[near[c]] * w[:, None]).sum(0) / w.sum()
+                dev.append(X[near[c]] - means[c])
+            D = np.vstack(dev)
+            var = (D ** 2).mean(0) + 0.01
+            w = (means[twin] - means[own]) / var
+            mid = (means[a] + means[b]) / 2
+            scale = float((means[twin] - mid) @ w)
             if scale <= 0:
-                continue
-            for i in np.nonzero((fonts == f) & np.isin(lab, (a, b)))[0]:
-                k = keys[i]
-                if k in known or named[k] not in (a, b):
-                    continue
-                t = float((X[i] - mid) @ w) / scale
-                twin, m = (b, mb) if named[k] == a else (a, ma)
-                if (t if twin == b else -t) < FLIP:
-                    continue
-                own = ma if twin == b else mb
-                near, far = np.sqrt(((X[i] - m) ** 2).mean()), np.sqrt(((X[i] - own) ** 2).mean())
-                if why is not None:
-                    why[k] = (round(t, 2), round(float(near), 3), round(float(far), 3), round(spread, 3))
-                if near > min(NEAR * spread, NEAR_MAX):
-                    continue
-                out[k] = twin
+                return None
+            t = float((X[i] - mid) @ w) / scale
+            d_twin = float(np.sqrt(((X[i] - means[twin]) ** 2).mean()))
+            d_own = float(np.sqrt(((X[i] - means[own]) ** 2).mean()))
+            hs = tall[near[twin]]
+            h_ok = not tall[i] or not hs.all() or 1 / TALL <= tall[i] / float(np.median(hs)) <= TALL
+            if why is not None:
+                why[keys[i]] = (twin, round(t, 2), round(d_twin, 3), round(d_own, 3), bool(h_ok))
+            if t >= FLIP and d_twin <= NEAR_MAX and d_twin <= RATIO * d_own and h_ok:
+                return twin
+            return None
+
+        # the samples first (twice: a sample named anew changes the means of
+        # the others), then the glyphs used seldom
+        for _ in range(2):
+            moved = False
+            for i in np.nonzero(sure & ~is_known)[0]:
+                twin = judge(i)
+                if twin and twin != lab[i]:
+                    lab[i], moved = twin, True
+            if not moved:
+                break
+        for i in np.nonzero(pair & ~sure)[0]:
+            twin = judge(i)
+            if twin:
+                lab[i] = twin
+    for i, k in enumerate(keys):
+        if k not in known and lab[i] != txt[i]:
+            out[k] = str(lab[i])
     return out
 
 
@@ -218,7 +257,8 @@ def drawn_squares(doc, known=None, why=None):
         return {}
     masks = draw_glyphs(doc, where, list(named))
     pictures = {k: normalise_glyph(m) for k, m in masks.items()}
-    return name_glyphs(pictures, named, uses, known, why)
+    heights = {k: m.shape[0] for k, m in masks.items()}
+    return name_glyphs(pictures, named, uses, known, why, heights)
 
 
 def normalise_glyph(mask):

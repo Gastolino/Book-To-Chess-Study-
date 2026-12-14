@@ -7,6 +7,7 @@ drawn as an a, is named "8"; that of the Cyrillic "х", drawn as an x, is
 named "b" too.
 """
 import re
+from collections import defaultdict
 
 import pymupdf
 import pytest
@@ -120,3 +121,48 @@ def test_square_twins_takes_the_pictures_where_the_moves_do_not_tell(tmp_path):
     doc = fake_clearscan(tmp_path / "cs.pdf")
     twins = square_twins(SimpleNamespace(nodes={}), doc)
     assert twins == {glyph_of(doc, "һ"): "h", glyph_of(doc, "а"): "a"}
+
+
+def fake_two_fonts(path):
+    """A page set in two fonts, as ClearScan traces a book's body and its
+    bold moves into fonts of their own: the regular font draws b and h often,
+    the bold font draws one line, "22 һ4! b5 b6", whose Cyrillic "һ" (an h)
+    the text layer names "b", and no h of its own."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=420, height=200)
+    page.insert_font(fontname="F0", fontbuffer=pymupdf.Font("tiro").buffer)
+    page.insert_font(fontname="F1", fontbuffer=pymupdf.Font("tibo").buffer)
+    y = 40
+    for line in ["1 b4 h5 b6 h3 b4 h5 2 b3 h4 b5 h6 b2 h2",
+                 "3 b5 h6 b3 h4 b1 h1 b7 h7 b8 h8 b2 h3"]:
+        page.insert_text((20, y), line, fontname="F0", fontsize=12)
+        y += 22
+    page.insert_text((20, y), "22 һ4! b5 b6", fontname="F1", fontsize=12)
+    names = defaultdict(dict)
+    for span in page.get_texttrace():
+        for ch in span["chars"]:
+            names[span["font"]][ch[1]] = NAMED.get(chr(ch[0]), chr(ch[0]))
+    for f in page.get_fonts():
+        font = next(k for k in names if k.replace("-", "") == f[3].replace(" ", ""))
+        body = "".join(f"<{gid:04x}> <{ord(c):04x}>\n" for gid, c in sorted(names[font].items())
+                       if gid >= 0)
+        cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+                "/CIDSystemInfo <</Registry(Adobe)/Ordering(UCS)/Supplement 0>> def\n"
+                "/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n"
+                "1 begincodespacerange <0000> <FFFF> endcodespacerange\n"
+                f"{len(names[font])} beginbfchar\n{body}endbfchar\n"
+                "endcmap CMapName currentdict /CMap defineresource pop end end")
+        doc.update_stream(int(doc.xref_get_key(f[0], "ToUnicode")[1].split()[0]), cmap.encode())
+    doc.save(path)
+    return pymupdf.open(path)
+
+
+def test_glyph_of_a_font_with_few_samples_is_compared_across_fonts(tmp_path):
+    """A glyph of a font that draws too few b's and h's of its own to tell
+    them apart (the bold "һ" named "b") is compared with the samples of the
+    book's other fonts: it is nearer their h than their b, and reads as h."""
+    doc = fake_two_fonts(tmp_path / "two.pdf")
+    assert "22 b4!" in doc[0].get_text()
+    bold = next(s["font"] for s in doc[0].get_texttrace() if "Bold" in s["font"])
+    gid = pymupdf.Font("tibo").has_glyph(ord("һ"))
+    assert lg.drawn_squares(doc) == {(bold, gid): "h"}
