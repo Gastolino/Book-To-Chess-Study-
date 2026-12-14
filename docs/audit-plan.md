@@ -107,6 +107,35 @@ as old ones go out.
   ClearScan kept as pictures still need OCR of the pictures.
 - `tools/audit/why.py CODE BOOK` groups each book's unread moves by cause.
 
+## Side lanes of cycle 6
+
+Branch `claude/cycle6-side-merged` brings the two side lanes together:
+`claude/cycle6-side` (the reviewed "small-leftovers" fixes for the Primer:
+a reply cue, a solution after its question's moves, a glued word, a run
+that reaches a named diagram, a lead that ends in a colon, a diagram drawn
+without a king, a diagram name split by OCR, and the score's Primer slip
+"?" for 7) and `claude/cycle6-unseen`. The unseen lane holds only the
+books script, which the side lane already has, so the merge adds nothing;
+its reading fixes (Super-GM's superscript, small board pictures) are still
+under review on `audit/c6-unseen-books` and are not in this branch.
+
+Measured on code 6c01534f12b1 against cycle 5's fe861637a9ec, all eight
+books and Kasparov read:
+
+- the branch's score.py: 82.7% (52,826 read, 68 wrong) to 82.8% (52,897,
+  68 wrong); only the Primer changes, 79.8% to 80.3% (9,984 to 10,055);
+- cycle 5's score.py: 82.6% (52,809, 74 wrong) to 82.7% (52,874, 76
+  wrong); the 2 new wrong are the Primer p187 1.Bh7+ and 3...Kxh7, which
+  the page prints (OCR "ih?t", "@xh?");
+- the path check (`audit/c6-path-check`): 81.5% (52,079, 74 wrong, 1,114
+  misplaced) to 81.6% (52,147, 76 wrong, 1,102 misplaced);
+- Kasparov: 96.6% (42,658 of 44,164) on both, 654 misplaced on both.
+
+Not merged from the side lanes: the threats rule (`threats-rest`, +1
+wrong that the page shows right: Planning p26 12...Bg7?), Planning's
+prose f2 tokens (`planning-rest`, nothing passed the gate), the unseen
+books' reading fixes and the Kasparov start rule (`audit/c6-kasparov-2`).
+
 ## Where things are
 
 - The auditor: `tools/audit/`, `.claude/workflows/book-audit.js`,

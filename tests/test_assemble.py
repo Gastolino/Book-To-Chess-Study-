@@ -969,6 +969,44 @@ def test_an_unnumbered_reply_or_a_plan_goes_on_with_its_variation(tmp_path, note
         [(u["text"], u["reason"]) for u in book["unattached"]]
 
 
+GAME_CHECK = ["1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", "4.Ng5 d5 5.exd5 Nxd5", "6.Nxf7 Kxf7 7.Qf3+",
+              "7...Ke6 8.Nc3"]
+
+
+@pytest.mark.parametrize("note7, want", [
+    # alekhine p8 "18.Bh4 Daring Black to play ...g5.": the reply to the
+    # line's move printed right before the words
+    ("Daring Black to play ...Kg8.", [(12, ["Kg8"])]),
+    # tangborn p142 "31.Rxh7 would have been met simply by ...Rxh7": the
+    # reply to the last move of the variation printed before the words
+    (["Not 7...Ke8 8.Bxd5, which would", "have been met simply by ...Qe7."],
+     [(12, ["Ke8", "Bxd5", "Qe7"])]),
+    # an idea, a regret, and a move of the side that has just moved stay out
+    ("Black wants to play ...Kg8.", []),
+    ("Black's failure to play ...Kg8.", []),
+    (["Not 7...Ke8, which would have", "been met by ...Qe7."], [(12, ["Ke8"])]),
+])
+def test_an_unnumbered_reply_goes_on_from_the_move_before_its_words(tmp_path, note7, want):
+    """A move printed without its number after words that name it the reply
+    to the move printed right before them ("met by", "Daring Black to play",
+    "in view of") goes on from that move, the line's own or the last of the
+    variation before it, where its dots name the other side and it reads as
+    printed. Words that make it an idea ("wants to play") or name no reply
+    leave it in no line, and so does a reply of the side that has just
+    moved."""
+    pdf = make_book(tmp_path / "little.pdf", game=GAME_CHECK, note7=note7)
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    placed = {n.get("san") for n in book["nodes"].values()}
+    for at, chain in want:
+        assert _variation_after(book, ids[at], chain), \
+            [(u["text"], u["reason"]) for u in book["unattached"]]
+    if not want or want == [(12, ["Ke8"])]:
+        assert "Kg8" not in placed and "Qe7" not in placed
+        assert any(u["text"] in ("...Kg8", "...Qe7") for u in book["unattached"])
+
+
 def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     """Moves the text says a player intended ("Fischer probably intended
     29.hxg6 hxg6", tangborn p17) are a variation from where they would have
@@ -1084,6 +1122,56 @@ def test_notes_after_a_diagram_at_the_end_of_a_chapter(tmp_path):
     assert all(m["status"] == "ok" and m["node"] for m in marks)
 
 
+
+# a pattern the book draws without White's king: Black's castled king and
+# rook, the knight on g5 and the bishop on c4
+PARTIAL_FEN = "5rk1/5ppp/8/6N1/2B5/8/8/8 w - - 0 1"
+
+
+def test_a_board_drawn_without_a_king_is_a_position(tmp_path):
+    """A diagram that the book draws without a king, to show a pattern of a
+    few pieces, and that the board reading read surely, is the position its
+    notes start from: they are read on it, not left waiting. A board that
+    lacks a king and has that colour's queen (the king read as its likeness),
+    or that has a doubtful square besides its kings, is not used."""
+    from chessbook.assemble import usable_fens
+    sure = {"fen": PARTIAL_FEN, "confidence": 1.0, "doubtful": ["g8"]}
+    assert usable_fens({"p3-1": sure}) == {"p3-1": PARTIAL_FEN}
+    queen = {"fen": "1R3Q1k/8/6Pp/3b4/4n3/8/8/8 w - - 0 1", "confidence": 1.0, "doubtful": ["h8"]}
+    unsure = dict(sure, doubtful=["g8", "c4"])
+    assert usable_fens({"p1-1": queen, "p2-1": unsure}) == {}
+    # runs read on such a board teach the glyph model nothing
+    from types import SimpleNamespace
+    from chessbook.assemble import on_full_board
+    assert not on_full_board([SimpleNamespace(fen=PARTIAL_FEN)])
+    assert on_full_board([SimpleNamespace(fen=ENDING_FEN)])
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=6)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    for k, part in enumerate(GAME_EN):
+        w.line(part, bold=True)
+        w.line("A natural move in this position.", indent=8)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.page()
+    w.prose(n=4)
+    w.picture("12")
+    w.line("White wins the exchange: 1.Nxf7 Rxf7 2.Bxf7+ Kxf7, and", indent=8)
+    w.line("the ending is a matter of technique.")
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books",
+                      diagram_fens=usable_fens({"p3-1": sure}))
+    marks = [m for m in book["pages"][2]["marks"]]
+    assert [m["raw"] for m in marks] == ["Nxf7", "Rxf7", "Bxf7+", "Kxf7"]
+    assert all(m["status"] == "ok" and m["node"] for m in marks)
+
+
 # the position after 1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5, White to move
 GIUOCO_FEN = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
 
@@ -1123,6 +1211,270 @@ def test_notes_after_a_diagram_wait_for_the_move_it_leads_to(tmp_path):
     for raw in ("b4", "Bxb4", "d3", "d6"):
         assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
     assert not [u for u in book["unattached"] if "does not reach" in (u["reason"] or "")]
+
+
+def test_note_after_a_diagram_the_game_does_not_reach_starts_from_it(tmp_path):
+    """A note of a game shows, in a diagram with no caption, the ending that
+    another game reached, and its moves go on right after the picture,
+    numbered for move 30, which the game never reaches: they start from the
+    diagram's position (they read there), and the note's next run, which
+    goes on with them, joins them. Before, both stood in no line: "the line
+    does not reach White's move 30"."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4", bold=True)
+    w.line("Years later the same opening led to this ending:", indent=8)
+    w.picture(" ", caption=" ")
+    w.line("Now 30.Rd8+ Kh7 31.Rd7 wins a pawn; after", indent=8)
+    w.line("that 31...Kg6 32.Rxf7 Kxf7 is a won ending.")
+    w.line("A knight would help: 33.Nd2 and then", indent=8)
+    w.line("33.Kf1 Ke6 34.Ke2 brings the king in.")
+    w.line("3...Nf6 4.Ng5 d5 5.exd5 Nxd5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": ENDING_FEN})
+    nodes = book["nodes"]
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Rd8+", "Kh7", "Rd7", "Kg6", "Rxf7", "Kxf7"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    frag = nodes[marks["Rd8+"]["node"]]["line"]
+    line = next(x for x in book["lines"] if x["id"] == frag)
+    assert line["diagram"] == "p2-1" and line["start_fen"].split()[:2] == ENDING_FEN.split()[:2]
+    assert nodes[marks["Kg6"]["node"]]["line"] == frag
+    assert nodes[marks["Kg6"]["node"]]["parent"] == marks["Rd7"]["node"]
+    # a run that found no place ("33.Nd2": no knight) ends the note's moves
+    # under the diagram: the run after it may not hang from them
+    assert marks["Nd2"]["status"] == "unattached"
+    assert marks["Kf1"]["status"] == "unattached" and not marks["Kf1"]["node"]
+    game = next(x for x in book["lines"] if x["title"].startswith("Smith"))
+    sans, nid = [], game["root"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+        sans.append(nodes[nid]["san"])
+    assert sans[:10] == ["e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "Ng5", "d5", "exd5", "Nxd5"]
+    assert not [u for u in book["unattached"] if "does not reach" in (u["reason"] or "")
+                and "Rd8" in u["text"]]
+
+
+def test_note_under_a_diagram_of_the_game_itself_stays_out(tmp_path):
+    """A diagram that shows the game's own position after 3.Bc4 (Black to
+    move) and a note under it, "Black is afraid of 12.Ng5", that the game
+    does not reach: the note is no line from the picture (that would play
+    Ng5 for White in a position where Black is to move)."""
+    fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4", bold=True)
+    w.line("The bishop eyes the weak pawn on f7.", indent=8)
+    w.picture(" ", caption=" ")
+    w.line("Black is afraid of 12.Ng5 here.", indent=8)
+    w.line("3...Bc5 4.c3 Nf6 5.d4 exd4", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": fen})
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Ng5"]["status"] == "unattached" and not marks["Ng5"]["node"]
+    assert [x["title"] for x in book["lines"]] == ["Smith - Jones, London 1901"]
+
+
+def test_analysis_after_the_game_goes_back_to_its_moves(tmp_path):
+    """After the game's result, the analysis printed in the moves' font goes
+    back to an earlier move of the game ("the right course was: 4...Bc5"):
+    it starts from the position the game reached before that move, when its
+    moves read there cleanly, rather than standing in no line because no
+    diagram comes before it."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    for part in GAME_EN:
+        w.line(part, bold=True)
+        w.line("A natural move in this position.", indent=8)
+    w.line("1-0", bold=True)
+    w.line("Afterwards Jones showed that the right course was:", indent=8)
+    w.line("4...Bc5 5.Nxf7 Bxf2+ 6.Kf1 Qe7", bold=True)
+    w.line("with a wild game.", indent=8)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books")
+    nodes = book["nodes"]
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Bc5", "Bxf2+", "Kf1", "Qe7"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    first = nodes[marks["Bc5"]["node"]]
+    parent = nodes[first["parent"]]
+    # from the position after 4.Ng5, Black to move
+    assert parent["fen"].split()[:2] == [
+        "r1bqkb1r/pppp1ppp/2n2n2/4p1N1/2B1P3/8/PPPP1PPP/RNBQK2R", "b"]
+    game = next(x for x in book["lines"] if x["title"].startswith("Smith"))
+    assert game["moves"] == 15
+
+
+def _note_under_ending(tmp_path, note, readings=None, name="little.pdf"):
+    """The little book of test_note_after_a_diagram_the_game_does_not_reach_
+    starts_from_it, with the note printed under the ending's diagram given."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", bold=True)
+    w.line("Years later the same opening led to this ending:", indent=8)
+    w.picture(" ", caption=" ")
+    w.line(note, indent=8)
+    w.line("4.Ng5 d5 5.exd5 Nxd5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / name)
+    return build_book(tmp_path / name, output_dir=tmp_path / ("out-" + name),
+                      books_dir=tmp_path / ("books-" + name), diagram_fens={"p2-1": ENDING_FEN},
+                      readings=readings)
+
+
+def test_one_move_or_a_doubtful_board_starts_no_line_under_a_diagram(tmp_path):
+    """A note under a diagram starts a line from it only when its moves prove
+    the board: one move does not ("Now 30.Rd8+ wins"), and two do not where
+    the reading of the picture is doubtful (a square misread that the moves
+    do not touch would pass unseen); two moves on a confident reading do."""
+    sure = {"p2-1": {"fen": ENDING_FEN, "confidence": 0.95, "doubtful": [], "turn": "w",
+                     "turn_from": "default"}}
+    doubt = {"p2-1": {"fen": ENDING_FEN, "confidence": 0.02, "doubtful": ["f2", "a1"],
+                      "turn": "w", "turn_from": "default"}}
+    book = _note_under_ending(tmp_path, "Now 30.Rd8+ wins a pawn at once.", sure, "one.pdf")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Rd8+"]["status"] == "unattached" and not marks["Rd8+"]["node"]
+    book = _note_under_ending(tmp_path, "Now 30.Rd8+ Kh7 wins a pawn.", doubt, "doubt.pdf")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Rd8+"]["status"] == "unattached" and not marks["Rd8+"]["node"]
+    assert marks["Kh7"]["status"] == "unattached" and not marks["Kh7"]["node"]
+    book = _note_under_ending(tmp_path, "Now 30.Rd8+ Kh7 wins a pawn.", sure, "sure.pdf")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Rd8+"]["status"] == "ok" and marks["Kh7"]["status"] == "ok"
+
+
+def test_note_under_a_diagram_of_the_move_just_printed_stays_out(tmp_path):
+    """A note of the game gives "29.Qxh5 Rf8 30.Qg4 Rf6" (moves its line
+    does not reach) and then a diagram with no side printed, which shows the position
+    after 30...Rf6; the note under it, "30...Rf5 31.Qh4 h5", is an
+    alternative to 30...Rf6 and starts from the position before it, not from
+    the picture (where it would move the rook from f6, with Black to move in
+    a position where White is)."""
+    fen = "6k1/5pp1/5r2/7p/6Q1/8/5PPP/6K1 w - - 0 1"
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6", bold=True)
+    w.line("Many moves later the game went 29.Qxh5 Rf8 30.Qg4 Rf6", indent=8)
+    w.picture(" ", caption=" ")
+    w.line("Better was 30...Rf5 31.Qh4 Kh7 with chances.", indent=8)
+    w.line("4.Ng5 d5 5.exd5 Nxd5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books", diagram_fens={"p2-1": fen},
+                      readings={"p2-1": {"fen": fen, "confidence": 1.0, "doubtful": [],
+                                         "turn": "w", "turn_from": "default"}})
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Rf5", "Qh4", "Kh7"):
+        assert marks[raw]["status"] != "ok" and not marks[raw]["node"], marks[raw]
+
+
+def test_analysis_after_the_game_shows_no_green_after_a_failed_move(tmp_path):
+    """Analysis after the game's result that starts from an earlier move of
+    the game (test_analysis_after_the_game_goes_back_to_its_moves) holds a
+    move that reads nowhere ("14...h4": the pawn cannot get there), after
+    more moves than a start is tested with: the move filled in for it is a
+    guess, and the moves after it are not shown as read."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    for part in GAME_EN:
+        w.line(part, bold=True)
+        w.line("A natural move in this position.", indent=8)
+    w.line("1-0", bold=True)
+    w.line("Afterwards Jones showed that the right course was:", indent=8)
+    w.line("4...Bc5 5.Nxf7 Bxf2+ 6.Kf1 Qe7 7.Nxh8 d5 8.exd5", bold=True)
+    w.line("Nd4 9.c3 Bg4 10.Qa4+ Kf8 11.cxd4 Bxd4 12.h3", bold=True)
+    w.line("Bh5 13.Nc3 Re8 14.d3 h4 15.Bb5 a6 16.Bd2", bold=True)
+    w.line("with a wild game.", indent=8)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books")
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Bc5", "Bxf2+", "Kf1", "Qe7"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    assert marks["h4"]["status"] == "failed"
+    for raw in ("Bb5", "a6", "Bd2"):
+        assert marks[raw]["status"] != "ok", marks[raw]
+
+
+def test_misprinted_move_number_confirmed_by_the_next_number(tmp_path):
+    """The game's next move is printed with a number one digit off ("4...h6"
+    for 8...h6, a move legal at both places) and the moves after it go on
+    with the right numbers ("9.h3"): the game goes on with it, rather than
+    taking it as a variation at move 4 and losing the moves after it."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    w.line("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6", bold=True)
+    w.line("5.O-O Be7 6.Re1 b5 7.Bb3 d6 8.c3", bold=True)
+    w.line("The usual position of the Spanish game.", indent=8)
+    w.line("4...h6 9.h3 Na5 10.Bc2 c5", bold=True)
+    w.line("1-0", bold=True)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books")
+    nodes = book["nodes"]
+    game = next(x for x in book["lines"] if x["title"].startswith("Smith"))
+    sans, nid = [], game["root"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+        sans.append(nodes[nid]["san"])
+    assert sans[14:] == ["c3", "h6", "h3", "Na5", "Bc2", "c5"], sans
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    assert marks["Bc2"]["status"] == "ok"
 
 
 def test_game_goes_on_from_the_diagram_after_a_box(tmp_path):

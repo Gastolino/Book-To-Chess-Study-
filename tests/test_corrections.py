@@ -195,6 +195,10 @@ def test_junk_prefix():
     for clean in ("Nf3", "exd5", "e4", "O-O", "Rd8+", "♘f3"):
         assert junk_prefix(clean) is None, clean
     assert junk_prefix("Sf3", "German") is None and junk_prefix("Sf3") == "S"
+    # in long notation the symbol stands before the square the piece leaves
+    assert junk_prefix("tLlg8-f7#") == "tLl" and junk_prefix("llf8xd8") == "ll"
+    for clean in ("Ng1-f3", "e2-e4", "d2xd3", "Qh4xe1"):
+        assert junk_prefix(clean) is None, clean
 
 
 def test_make_reader_corrections_option(tmp_path, monkeypatch):

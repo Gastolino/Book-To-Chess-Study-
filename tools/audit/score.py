@@ -14,7 +14,7 @@ such as "ANSWER:" that are not moves), the token counts as READ when
     (a move that only looks right in a line gone wrong does not count).
 
 OCR's slips of shape that change no move ("cs" for c5, "Khl" for Kh1,
-"£4" for f4, "o-o" for castling, a space inside a square: "Ng4-e 3+", and
+"£4" for f4, "h?" for h7, "o-o" for castling, a space inside a square: "Ng4-e 3+", and
 ClearScan's signs for f3 and f1 after a figurine: "tLlo", "tLlfJ", "tLln")
 read as the square they show, and so does "C4" for c4 (the gpa and KIA
 text layers). In the scanned books (Planning, KIA, the Primer, Brunthaler), a letter
@@ -71,7 +71,11 @@ CASTLE = re.compile(r"[0Oo]-?[0Oo]")
 # the same move; any other difference of square or piece is a misreading.
 FILE_SLIP = {"£": "f", "C": "c"}
 RANK_SLIP = {"l": "1", "I": "1", "i": "1", "!": "1", "|": "1", "t": "1",
-             "s": "58", "S": "58", "B": "8", "Z": "2", "z": "2", "O": "0", "G": "6"}
+             "s": "58", "S": "58", "B": "8", "Z": "2", "z": "2", "O": "0", "G": "6",
+             # the Primer's OCR sets "?" for a 7 right after its file letter
+             # (pp. 187, 200, 222, 291, 340 print 1.Bh7+, 14.Qe7+, 33.Qxc7,
+             # 1.Rg7+, 6...Bc7+ for "ih?t", "\\We?t", "\\Wxc?", "l:!g?t", ".ic?t")
+             "?": "7"}
 
 
 def _norm(s):

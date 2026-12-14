@@ -745,6 +745,51 @@ def test_a_run_in_a_bracket_continues_the_variation_before_it(tmp_path):
     assert [nodes[c]["san"] for c in nodes[replies["f5"]]["children"]] == ["Rd8+"]
 
 
+def test_a_run_that_reaches_a_named_diagram_goes_on_from_its_variation(tmp_path):
+    """"Or 1...Kh7, after which White reaches Diagram 2 by 2.f4 Kg8 3.f5": the
+    sentence names Diagram 2 as the position those moves reach. The run goes
+    on from 1...Kh7, the variation before it, and no line starts from
+    Diagram 2 with it. A run whose sentence names a diagram without a verb
+    of reaching ("To return to Diagram 2, 3...h5") still starts from it."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1")
+    b.line("1.Rd7 Kh8", bold=True)
+    b.line("Or 1...Kh7, after which White")
+    b.line("reaches Diagram 2 by 2.f4 Kg8 3.f5")
+    b.line("and wins slowly.")
+    b.line("2.Rxf7 Kg8", bold=True)
+    b.prose(2)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 2")
+    b.line("Here 3...Kh8 4.Rxf7 is hopeless for Black.")
+    b.prose(1)
+    b.page()
+    b.prose(1)
+    b.line("To return to Diagram 2, 3...h5 4.Rxf7 also wins.")
+    b.prose(2)
+    reached = "6k1/3R1pp1/7p/5P2/8/8/6PP/6K1 b - - 0 3"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p4-1": reached})
+    nodes = book["nodes"]
+    rd7 = next(n for n in nodes.values() if n["san"] == "Rd7" and n["number"] == 1)
+    replies = {nodes[c]["san"]: c for c in rd7["children"]}
+    assert set(replies) == {"Kh8", "Kh7"}
+    chain, nid = [], replies["Kh7"]
+    while nodes[nid]["children"]:
+        nid = nodes[nid]["children"][0]
+        chain.append((nodes[nid]["san"], nodes[nid]["status"]))
+    assert chain == [("f4", "ok"), ("Kg8", "ok"), ("f5", "ok")]
+    # the position the variation reaches is the one Diagram 2 shows
+    assert nodes[nid]["fen"].split()[0] == reached.split()[0]
+    assert not [n for n in nodes.values() if n["san"] == "f4" and n["status"] != "ok"]
+    # "To return to Diagram 2, 3...h5": a move on that board, from it
+    h5 = next(n for n in nodes.values() if n["san"] == "h5")
+    assert next(L for L in book["lines"] if L["id"] == h5["line"])["diagram"] == "p4-1"
+
+
 def test_moves_after_a_diagram_in_a_run_that_starts_nowhere(tmp_path):
     """A run from move 1 that does not read from the initial position, with
     no diagram before it, goes on across a diagram: the moves after the
@@ -876,6 +921,54 @@ def test_bare_reply_after_a_comment_goes_on_with_the_variation(tmp_path):
     assert not book["unattached"]
 
 
+def test_bare_reply_with_its_own_comment_goes_on_with_the_variation(tmp_path):
+    """"7.Nf3 White hopes for a quiet game. Nbd7! A useful move. 8.Qc2 Re8":
+    the reply printed without its number begins a sentence and has a
+    comment of its own after it, with no other move, before the numbered
+    run that skips it; the numbered run reads on from it, so the variation
+    goes on with the reply and the run."""
+    book = _build(tmp_path, _bare_book([
+        "A good alternative is 7.Nf3 White hopes for a quiet game. Nbd7!",
+        "A useful move, as so often. 8.Qc2 Re8 9.h3 and both sides are fine."]))
+    nodes = book["nodes"]
+    h3 = nodes[_var(book, *QGD, "Nf3", "Nbd7", "Qc2", "Re8", "h3")]
+    assert h3["number"] == 9 and not h3["main"] and h3["status"] == "ok"
+    nbd7 = _var(book, *QGD, "Nf3", "Nbd7")
+    assert nodes[nbd7]["number"] == 7 and nodes[nbd7]["black"] and nodes[nbd7]["status"] == "ok"
+    assert not book["unattached"]
+
+
+def test_bare_reply_before_a_bracket_goes_on_with_the_variation(tmp_path):
+    """"7.Nf3 White hopes for a quiet game. Nbd7 (7...c5 8.dxc5 is also
+    fine) 8.Qc2 Re8": the reply printed without its number begins its
+    sentence, a bracket with an alternative to it follows, and the numbered
+    run after the bracket skips the reply and reads on from it: the
+    variation goes on with the reply and the run, the bracket's moves stand
+    beside the reply."""
+    book = _build(tmp_path, _bare_book([
+        "A good alternative is 7.Nf3 White hopes for a quiet game. Nbd7",
+        "(7...c5 8.dxc5 is also fine) 8.Qc2 Re8 9.h3 and both sides are fine."]))
+    nodes = book["nodes"]
+    h3 = nodes[_var(book, *QGD, "Nf3", "Nbd7", "Qc2", "Re8", "h3")]
+    assert h3["number"] == 9 and not h3["main"] and h3["status"] == "ok"
+    nbd7 = _var(book, *QGD, "Nf3", "Nbd7")
+    assert nodes[nbd7]["status"] == "ok" and nodes[nbd7]["black"]
+    assert nodes[_var(book, *QGD, "Nf3", "c5", "dxc5")]["number"] == 8
+    assert not book["unattached"]
+
+
+def test_bare_move_in_a_sentence_about_moves_before_a_comment_stays_text(tmp_path):
+    """A move inside a sentence ("... aims for Nbd7 and e5. A plan.") is no
+    reply printed without its number, though the numbered run after the
+    sentence would read on from it: it does not begin its sentence."""
+    book = _build(tmp_path, _bare_book([
+        "A good alternative is 7.Nf3 when Black simply plays Nbd7 here.",
+        "A useful move, as so often. 8.Qc2 Re8 9.h3 and both sides are fine."]))
+    nodes = book["nodes"]
+    nf3 = nodes[_var(book, *QGD, "Nf3")]
+    assert not nf3["children"]
+
+
 def test_bare_reply_in_the_main_font_goes_on_with_the_game(tmp_path):
     """The same in the game itself: the reply in the notes' font after a
     comment, then the numbered moves in the move font."""
@@ -955,3 +1048,151 @@ def test_bare_move_the_moves_do_not_confirm_is_an_item_to_join(tmp_path):
     assert nodes[gap]["status"] == "failed" and nodes[gap]["raw"] == "Qb2"
     assert not [u for u in book["unattached"] if u["text"] == "Nbd7"]
     assert _comparable(book) == _comparable(_fresh(tmp, pdf, fix))
+
+
+def test_a_run_set_apart_after_a_lead_that_names_its_diagram(tmp_path):
+    """"In Diagram 1, White should continue as follows:" and, set apart on a
+    line of its own after the colon, "1.Rd7! Kh8": the lead names the
+    diagram the run starts from, though the run begins a paragraph of its
+    own. The run starts from Diagram 1, not from Diagram 2, the diagram
+    nearest before it, on which its moves are legal as well."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 2")
+    b.prose(2)
+    b.line("In Diagram 1, White should continue as")
+    b.line("follows:")
+    b.y += 10
+    b.line("1.Rd7! Kh8", bold=True)
+    b.y += 10
+    b.line("and the rook on the seventh rank decides.")
+    b.prose(2)
+    other = "6k1/6p1/5p1p/8/8/8/5PPP/3R2K1 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": other})
+    line = _line_with(book, "Rd7")
+    assert line["diagram"] == "p3-1"
+    assert _sans(book, line)[:2] == ["Rd7", "Kh8"]
+
+
+def test_a_run_on_a_board_without_kings_starts_from_the_diagram_named(tmp_path):
+    """Two diagrams drawn without kings, side by side, and their moves legal
+    on both: "In Diagram 1, White should continue as follows: 1.c4! a5
+    2.b3" starts from Diagram 1, the diagram the lead names, not from
+    Diagram 2 beside it. A run whose own sentence names no diagram, after a
+    sentence that names the diagram before the nearest ("Diagram 3 is the
+    easier one. Here 1.b4 a6 2.a4 wins."), does not start from Diagram 4,
+    the diagram nearest before it: it waits for the reader."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 2")
+    b.line("In both of these positions White has three pawns")
+    b.line("against two. In Diagram 1, White should continue as")
+    b.line("follows:")
+    b.y += 10
+    b.line("1.c4! a5 2.b3", bold=True)
+    b.y += 10
+    b.line("and the pawns go forward to make a passed pawn.")
+    b.prose(2)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 3", "Diagram 4")
+    b.line("Two more pawn majorities. Diagram 3 is the easier one.")
+    b.line("Here 1.b4 a6 2.a4 wins.")
+    b.prose(2)
+    one = "8/pp6/8/8/8/8/PPP5/8 w - - 0 1"
+    two = "8/p1p5/8/8/8/8/PPP5/8 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": one, "p3-2": two, "p4-1": one, "p4-2": two})
+    line = _line_with(book, "c4")
+    assert line["diagram"] == "p3-1"
+    assert _sans(book, line) == ["c4", "a5", "b3"]
+    assert all(book["nodes"][n]["status"] == "ok" for n in _main_line(book, line))
+    nodes = [n for n in book["nodes"].values() if n["san"] in ("b4", "a6", "a4")]
+    assert not [n for n in nodes if n["status"] == "ok"]
+    # no diagram is tied as the position after a move on a board without kings
+    for pg in book["pages"]:
+        for d in pg.get("diagrams") or []:
+            assert not d.get("after_node")
+
+
+def test_a_diagram_name_that_ocr_split_beside_a_one(tmp_path):
+    """OCR sets a space beside a narrow "1": "In Diagram 1 2, White has:"
+    names Diagram 12, not Diagram 1, and "In Diagram 1 1 2" names Diagram
+    112, not Diagram 11, where the book has those diagrams. The run after
+    each starts from the diagram named, though its moves are legal on the
+    others as well."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 11")
+    b.line("Here 1.Rd8+ Kh7 2.Rf8 is a quiet way.")
+    b.prose(2)
+    for lab, said in (("Diagram 12", "Diagram 1 2"), ("Diagram 112", "Diagram 1 1 2")):
+        b.page()
+        b.prose(1)
+        b.pictures(lab)
+        b.prose(1)
+        b.line(f"In {said}, White has:")
+        b.y += 10
+        b.line("1.Rd7! Kh8", bold=True)
+        b.y += 10
+        b.line("and the rook on the seventh rank decides.")
+        b.prose(2)
+    other = "6k1/6p1/5p1p/8/8/8/5PPP/3R2K1 w - - 0 1"
+    third = "6k1/5p2/6pp/8/8/8/5PPP/3R2K1 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": ENDING, "p4-1": other, "p5-1": third})
+    starts = sorted(L["diagram"] for L in book["lines"] if _sans(book, L)[:1] == ["Rd7"])
+    assert starts == ["p4-1", "p5-1"]
+
+
+def test_a_note_that_names_another_board_without_kings(tmp_path):
+    """Under two diagrams drawn without kings, the notes of the line from
+    Diagram 2 say "It would be a mistake in Diagram 1 to play 1.b4": the
+    run starts its own line from Diagram 1, the board its sentence names,
+    and is read on it."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1", "Diagram 2")
+    b.line("In both of these positions White has three pawns")
+    b.line("against two. In Diagram 2, the correct continuation is:")
+    b.y += 10
+    b.line("1.b4! c5 2.bxc5", bold=True)
+    b.y += 10
+    b.line("and White has a passed pawn. It would be a mistake")
+    b.line("in Diagram 1 to play 1.b4 b5, and the pawns are stopped.")
+    b.prose(2)
+    one = "8/pp6/8/8/8/8/PPP5/8 w - - 0 1"
+    two = "8/p1p5/8/8/8/8/PPP5/8 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": one, "p3-2": two})
+    line = _line_with(book, "bxc5")
+    assert line["diagram"] == "p3-2"
+    other = [L for L in book["lines"] if L["diagram"] == "p3-1"]
+    assert len(other) == 1 and _sans(book, other[0]) == ["b4", "b5"]
+    assert all(book["nodes"][n]["status"] == "ok" for n in _main_line(book, other[0]))
+
+
+def test_a_board_without_kings_is_no_position_a_line_reaches(tmp_path):
+    """A diagram drawn without kings, printed right after the moves of a
+    line from a full board, shows a pattern of its own: it is not tied as
+    the position after the line's last move."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(1)
+    b.pictures("Diagram 1")
+    b.line("White wins with 1.Rd7 Kh8 2.Rxf7 Kg8 3.Rb7")
+    b.pictures("Diagram 2")
+    b.line("Here the pawns decide the game.")
+    b.prose(2)
+    pattern = "8/pp6/8/8/8/8/PPP5/8 w - - 0 1"
+    book = _build(tmp_path, b, {"p3-1": ENDING, "p3-2": pattern})
+    line = _line_with(book, "Rb7")
+    assert line["diagram"] == "p3-1"
+    d2 = next(d for pg in book["pages"] for d in pg.get("diagrams") or [] if d["id"] == "p3-2")
+    assert not d2.get("after_node")

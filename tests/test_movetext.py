@@ -104,6 +104,21 @@ def test_number_glued_to_previous_move():
         ("move", "\x1bxd4")]
 
 
+@pytest.mark.parametrize("text", [
+    "21.Ng7? without having to worry about 415.\n21…Bxg7?! A better try",
+    "as in diagram 4. 21...Bxg7?! A better try",
+    "see page 12. 21.Bxg7?! A better try",
+])
+def test_number_before_a_numbered_move_is_no_move_number(text):
+    """A number that ends a sentence ("worry about 415.") is no move number
+    of the word after it when that word carries a move number of its own
+    ("21…Bxg7"): the word is that move, numbered by its own number."""
+    toks = [t for t in tokenize(text) if t.kind in ("number", "move")]
+    bx = next(t for t in toks if t.kind == "move" and t.raw.startswith("Bxg7"))
+    assert bx.number == 21
+    assert not any(t.kind == "number" and t.number in (415, 4, 12) for t in toks)
+
+
 def test_glued_number_cut_leaves_a_whole_move():
     # "Ngt66." is "Ngt6" + "6.", not "Ngt" + "66."
     assert moves("5.Ng5 Ngt66.Bd3 e6") == ["Ng5", "Ngt6", "Bd3", "e6"]
@@ -127,6 +142,23 @@ def test_number_glued_to_rook_glyph_starts_a_run():
                 glyphs=GlyphModel(seed=True)) == ["Rh7", "Kd8", "Rc7"]
     # a "k" within a word is no file
     assert kinds("the bk7 and")[1] == ("other", "bk7")
+
+
+def test_a_word_glued_to_a_move_number():
+    """OCR glues a short word to the move number after it: "White reaches
+    Position 179 by6.liJf7t Mh7 7 . .id3t" is "by" and 6.Nf7+ Kh7 7.Bd3+,
+    "the threat of2.c6" is "of" and 2.c6. A capture glued to a number
+    ("axb5.Qh5") and a word whose remainder holds no square stay as they
+    are."""
+    toks = tokenize("White reaches Position 179 by6.liJf7t Mh7 7 . .id3t Mg8", dotless=True)
+    assert [(t.kind, t.raw, t.number, t.black) for t in toks if t.kind != "other"][:4] == [
+        ("number", "6.", 6, False), ("move", "liJf7t", 6, False), ("move", "Mh7", 6, True),
+        ("number", "7 .", 7, False)]
+    toks = tokenize("with the threat of2.c6 winning", dotless=True)
+    assert [(t.kind, t.raw, t.number) for t in toks if t.kind != "other"] == [
+        ("number", "2.", 2), ("move", "c6", 2)]
+    assert [t.raw for t in tokenize("on axb5.Qh5 and the diagonale5.is", dotless=True)
+            if t.kind == "number" and t.raw.startswith("5")] == []
 
 
 def test_ocr_number_forms_start_a_run():
@@ -834,3 +866,37 @@ def test_a_promotion_print_read_as_a_piece_move_is_a_guess():
     board = chess.Board("7k/8/8/8/8/8/8/3RK3 w - - 0 1")
     d = decode(board, find_sequences("1.\x1dd8= \x14h7")[0].tokens, glyphs=GlyphModel(seed=True))[0]
     assert d.san == "Rd8+" and not d.lone_slip
+
+
+def test_a_promotion_piece_printed_as_five_characters_of_junk():
+    """Brunthaler p155 prints "3.h7-h8Q+" with its queen's figurine, which
+    the text layer holds as five characters ("h7-h8'l!i'+", the junk its
+    queen's moves show too): the junk after the pawn's last-rank square is
+    the new piece, however long the book's junk for it is."""
+    g = GlyphModel()
+    g.learn([("'l!i'", "Q")] * 5)
+    board = chess.Board("8/6kP/8/8/8/8/8/K7 w - - 0 1")
+    for text in ("1.h7-h8'l!i'+ Kxh8", "1.h8'l!i'+ Kxh8"):
+        decs = decode(board, find_sequences(text)[0].tokens, glyphs=g)
+        assert [(d.san, d.status) for d in decs] == [("h8=Q+", "ok"), ("Kxh8", "ok")], text
+    # five letters after a letter that reads as a last rank end a word: the
+    # players of a game in a list (planning p246) are no move
+    assert [t.raw for t in tokenize("8 Carlsen-Malakhov 18 Avrukh-Kasparov", dotless=True)
+            if t.kind == "move"] == []
+
+
+def test_a_file_letter_taken_into_the_junk_is_a_lone_slip():
+    """Brunthaler p156 prints "2.Qb3-c4" ("'iWb3"C4" in its text) in a note
+    the program hung under the wrong move, where the queen stood on a2: the
+    token was read as the queen's move to a4, its "C" (OCR's c-file) taken
+    into the figurine's junk and the rank read with another file. Such a
+    reading reads the printed square as another and is a guess; the move to
+    c4 itself is none, and neither is a move whose file the print lost after
+    a piece letter of the notation (French "C" for the knight)."""
+    def one(fen, text, **kw):
+        (d,) = decode(chess.Board(fen), find_sequences(text)[0].tokens, **kw)
+        return d.san, d.lone_slip
+    hung = "r4k2/2p2ppp/2P3q1/8/1PB5/7P/Q1b2PP1/3R2K1 w - - 2 2"
+    assert one(hung, "2.'iWb3\"C4") == ("Qa4", True)
+    assert one("4k3/8/8/8/8/1Q6/8/4K3 w - - 0 1", "1.'iWb3\"C4") == ("Qc4", False)
+    assert one("4k3/8/8/8/8/8/8/4K2N w - - 0 1", "1.C3", letters="French") == ("Ng3", False)
