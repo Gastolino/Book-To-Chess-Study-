@@ -4539,33 +4539,22 @@ class _Builder:
             if cont and cont[-1]["next"] == ply:
                 add(cont[-1]["last"], "continue")
             # an earlier variation of the note that ends where the run begins
-            # ("9 0-0 (or 9 Bg5 ...) 9 ... d5 10 Bb3 and then: a) 10 ... b5"),
-            # the nearest first; but where a later run went on from the end of
-            # the nearest one, it ends there no longer, and the run is the
-            # other move to that run's, not a move after an older variation
-            # ("47 Kh4?? when 47...Rh1+ ... Or if instead 46 Kf3 Rf1+ 47 Ke4
-            # Rxf7? ..., but waiting with 47...Rf2!": 47...Rf2 is no reply to
-            # 47 Kh4; it branches from 47 Ke4, below)
+            # ("9 0-0 (or 9 Bg5 ...) 9 ... d5 10 Bb3 and then: a) 10 ... b5");
+            # one that a later run went on from no longer ends there, and the
+            # run may answer a move of a variation after that ("resume-on",
+            # place() tells)
             went_on = {self.nodes[w["plies"][min(w["plies"])]]["parent"]
                        for w in vars_ if w["plies"]}
             for v in reversed(vars_):
                 if v["next"] == ply and v["depth"] <= run.depth:
-                    if v["last"] in went_on:
-                        break
-                    add(v["last"], "resume")
+                    add(v["last"], "resume-on" if v["last"] in went_on else "resume")
             # a move of the run's number in an earlier variation: the run is
             # the other move there, the nearest first, and one printed inside
             # a bracket that the run stands outside of only after those that
             # are not ("22 Qh5 (22 Nxg7!? Nxg7 ...) 22...d3" goes after 22 Qh5)
-            # (a line printed again from the first move, another move order
-            # set beside the note's, comes after the note's own variations:
-            # KIA p52 "... the normal French move order would be 1 e4 e6 2 d4
-            # ... A way to keep it more in the style of a flank opening is 5
-            # c3", the other move to the note's 5 e5)
-            for deep, whole in ((False, False), (False, True), (True, False), (True, True)):
+            for deep in (False, True):
                 for v in reversed(vars_):
-                    if ply in v["plies"] and (v["depth"] > run.depth) == deep \
-                            and (min(v["plies"]) == 0) == whole:
+                    if ply in v["plies"] and (v["depth"] > run.depth) == deep:
                         add(self.nodes[v["plies"][ply]]["parent"], "branch")
             if ply in L.ply_node and ply - 1 in L.ply_node:
                 add(L.ply_node[ply - 1], "main")
@@ -4610,7 +4599,7 @@ class _Builder:
             best, tried, deep = None, None, []
             for parent, how in cands:
                 fen = self.nodes[parent]["fen"]
-                if fen is None or (how in ("resume", "deeper") and best is not None):
+                if fen is None or (how in ("resume", "resume-on", "deeper") and best is not None):
                     continue            # an older variation only when nothing nearer reads
                 decs = self.dec.run(fen, run.tokens)
                 f = _fit(decs)
@@ -4624,16 +4613,24 @@ class _Builder:
                         deep.append((f, parent, decs))
                     continue
                 if f[0] == 0:
-                    best = (f, parent, decs)
+                    best = (f, parent, decs, how)
                     break
                 if f[0] == 1 and (best is None or f < best[0]):
-                    best = (f, parent, decs)
+                    best = (f, parent, decs, how)
             if best is None and deep and len({_position(self.nodes[p]["fen"])
                                               for _, p, _ in deep}) == 1:
-                best = deep[0]
+                best = deep[0] + ("deeper",)
             if best is None:
                 return False, self.unread_reason(L, run, tried)
-            _, parent, decs = best
+            _, parent, decs, how = best
+            if how == "resume-on" and decs and decs[0].status == "ok" \
+                    and self.answers_later(run, parent, vars_):
+                # the variation it resumes went on, and a variation printed
+                # after that gives a move of its number where it reads as well:
+                # which move the run answers is a guess (KIA p85 "47 Kh4?? when
+                # 47...Rh1+ ... Or if instead 46 Kf3 Rf1+ 47 Ke4 Rxf7? ..., but
+                # waiting with 47...Rf2!": 47...Rf2 answers 47 Ke4)
+                decs = [replace(decs[0], status="guessed")] + list(decs[1:])
             if not self.replaying:
                 self.dec.accepted.append(decs)
             nodes = self.insert_decoded(L, parent, run, decs)
@@ -4647,6 +4644,26 @@ class _Builder:
                       "next": (max(plies) + 1) if plies else None, "bracket": run.bracket,
                       "end": run.end})
         return True
+
+    def answers_later(self, run, parent, vars_):
+        """True when a variation printed after the first one that went on
+        from parent gives a move of the run's number from another move,
+        where the run reads cleanly too."""
+        ply = run.ply
+        later = False
+        for w in vars_:
+            if not w["plies"]:
+                continue
+            first = w["plies"][min(w["plies"])]
+            if not later:
+                later = self.nodes[first]["parent"] == parent
+                continue
+            if ply in w["plies"]:
+                other = self.nodes[w["plies"][ply]]["parent"]
+                fen = self.nodes[other]["fen"] if other != parent else None
+                if fen and _fit(self.dec.run(fen, run.tokens))[0] == 0:
+                    return True
+        return False
 
     def other_reading(self, L, run, block, vars_, limit=None):
         """The note run read with another value of its first move number, as
