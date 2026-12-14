@@ -4539,9 +4539,19 @@ class _Builder:
             if cont and cont[-1]["next"] == ply:
                 add(cont[-1]["last"], "continue")
             # an earlier variation of the note that ends where the run begins
-            # ("9 0-0 (or 9 Bg5 ...) 9 ... d5 10 Bb3 and then: a) 10 ... b5")
+            # ("9 0-0 (or 9 Bg5 ...) 9 ... d5 10 Bb3 and then: a) 10 ... b5"),
+            # the nearest first; but where a later run went on from the end of
+            # the nearest one, it ends there no longer, and the run is the
+            # other move to that run's, not a move after an older variation
+            # ("47 Kh4?? when 47...Rh1+ ... Or if instead 46 Kf3 Rf1+ 47 Ke4
+            # Rxf7? ..., but waiting with 47...Rf2!": 47...Rf2 is no reply to
+            # 47 Kh4; it branches from 47 Ke4, below)
+            went_on = {self.nodes[w["plies"][min(w["plies"])]]["parent"]
+                       for w in vars_ if w["plies"]}
             for v in reversed(vars_):
                 if v["next"] == ply and v["depth"] <= run.depth:
+                    if v["last"] in went_on:
+                        break
                     add(v["last"], "resume")
             for v in reversed(vars_):
                 if ply in v["plies"]:

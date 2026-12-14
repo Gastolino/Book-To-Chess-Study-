@@ -965,6 +965,58 @@ def test_an_unnumbered_reply_or_a_plan_goes_on_with_its_variation(tmp_path, note
         [(u["text"], u["reason"]) for u in book["unattached"]]
 
 
+def test_a_reply_goes_with_the_last_move_of_its_number_not_a_continued_one(tmp_path):
+    """KIA p85: "45...Re1! holds after 46 Kg3 Rf1, ... unless White plays
+    47 Kh4?? when 47...Rh1+ wins the rook. Or if instead 46 Kf3 Rf1+ 47 Ke4
+    Rxf7? loses the pawn endgame, but waiting with 47...Rf2! is sufficient."
+    The reply 47...Rf2 is the other Black move after 47 Ke4, the last White
+    47th move before it; the variation "47 Kh4??" no longer ends where the
+    reply begins, for "47...Rh1+" went on from it."""
+    pdf = make_book(tmp_path / "little.pdf", note7=[
+        "Better is 8.d4 Nxd4, unless White",
+        "plays 9.Qe4 when 9...Kf7 holds. Or if",
+        "instead 8.O-O Nb4 9.a3 c6? loses time,",
+        "but waiting with 9...Kd6 is sufficient."])
+    book = build_book(pdf, output_dir=tmp_path / "output", books_dir=tmp_path / "books")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    nodes = book["nodes"]
+    a3 = _variation_after(book, ids[13], ["O-O", "Nb4", "a3"])
+    qe4 = _variation_after(book, ids[13], ["d4", "Nxd4", "Qe4"])
+    assert a3 and qe4, [(u["text"], u["reason"]) for u in book["unattached"]]
+    assert _variation_after(book, qe4, ["Kf7"])
+    kd6 = [i for i, n in nodes.items() if n.get("san") == "Kd6"]
+    assert [nodes[i]["parent"] for i in kd6] == [a3]
+    # GPA p94: "c) 7...g6!? ... after 8 Qe5 Black can gain time ... For
+    # White, 8 Qe3!?": the other White 8th move after 7...g6, whose own 8 Qe5
+    # went on from it, not one after an earlier variation's 7th move
+    pdf = make_book(tmp_path / "other.pdf", note7=[
+        "7...Kg6 is bad, and 7...Ke8 is met",
+        "by 8.Qh5+ g6 with a strong attack.",
+        "Also good is 8.Bxd5 for White."])
+    book = build_book(pdf, output_dir=tmp_path / "output2", books_dir=tmp_path / "books2")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    nodes = book["nodes"]
+    ke8 = _variation_after(book, ids[12], ["Ke8"])
+    assert ke8 and _variation_after(book, ke8, ["Qh5+", "g6"])
+    bxd5 = [i for i, n in nodes.items() if n.get("san") == "Bxd5"]
+    assert [nodes[i]["parent"] for i in bxd5] == [ke8]
+    # KIA p271: "8...0-0 9 h3 Bh5 10 Qe2 / Normally 10 e5 Ne8 ... is played
+    # ... / 10...a5 11 a4": a side line that nothing went on from still ends
+    # where the run begins, though a later aside gives a move of its number
+    pdf = make_book(tmp_path / "aside.pdf", note7=[
+        "Black can play 7...Kg6 8.d3, though",
+        "normally 8.h4 h5 is played.",
+        "8...Nf4 9.Qe4+ is good for White."])
+    book = build_book(pdf, output_dir=tmp_path / "output3", books_dir=tmp_path / "books3")
+    ids = main_line(book, line_titled(book, "Smith - Jones"))
+    assert sans(book, ids) == MAIN_SAN
+    nodes = book["nodes"]
+    d3 = _variation_after(book, ids[12], ["Kg6", "d3"])
+    assert d3 and _variation_after(book, d3, ["Nf4", "Qe4+"])
+
+
 def test_moves_a_player_intended_are_a_variation_and_a_plan_stays_out(tmp_path):
     """Moves the text says a player intended ("Fischer probably intended
     29.hxg6 hxg6", tangborn p17) are a variation from where they would have
