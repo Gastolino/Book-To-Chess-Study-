@@ -3142,12 +3142,25 @@ class _Builder:
             # heading or a box of text between them closed that line), or
             # replaces one of the last two moves of the line just before it
             # (a move taken from the notes)
+            n0 = len(cands)
             for nid in reversed(prev.main_nodes[1:][-3:] if k == 0 else prev.main_nodes[-1:]):
                 node = self.nodes[nid]
                 if node["fen"] and node["status"] != "failed" \
                         and _board_ply(node["fen"]) == run.ply:
                     cands.append((9 + k, None, prev, node["fen"]))
                     break
+            if k == 0 and len(cands) == n0 and prev.result is not None:
+                # analysis printed in the moves' font after the game's result
+                # that goes back to an earlier move of the game ("the right
+                # course was: 50...a5 51.Kf4"): the position the game reached
+                # before that move (it serves only where every move reads, see
+                # better)
+                for nid in reversed(prev.main_nodes[1:][:-3]):
+                    node = self.nodes[nid]
+                    if node["fen"] and node["status"] == "ok" \
+                            and _board_ply(node["fen"]) == run.ply:
+                        cands.append((20, None, prev, node["fen"]))
+                        break
         if not cands:
             return None
         scored = []
@@ -3169,6 +3182,10 @@ class _Builder:
                 # no usable default: the line before goes on when its next
                 # moves read cleanly (as after a heading, see resume), and a
                 # diagram serves only when the moves read cleanly throughout
+                if c["line"] is not None and c["order"] >= 20:
+                    # a move far back in the game ended before: three moves at
+                    # least, every one read as printed
+                    return clean and len(c["decs"]) >= 3 and self.threat_reads(c["decs"][:6])
                 if c["line"] is not None:
                     head = c["decs"][:4]
                     return len(head) >= 2 and (all(d.status != "failed" and d.cost <= 2.5 and not _vanished(d)

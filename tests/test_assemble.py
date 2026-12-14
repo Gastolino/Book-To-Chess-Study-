@@ -1201,6 +1201,44 @@ def test_note_under_a_diagram_of_the_game_itself_stays_out(tmp_path):
     assert [x["title"] for x in book["lines"]] == ["Smith - Jones, London 1901"]
 
 
+def test_analysis_after_the_game_goes_back_to_its_moves(tmp_path):
+    """After the game's result, the analysis printed in the moves' font goes
+    back to an earlier move of the game ("the right course was: 4...Bc5"):
+    it starts from the position the game reached before that move, when its
+    moves read there cleanly, rather than standing in no line because no
+    diagram comes before it."""
+    w = _Writer()
+    w.page(head=False)
+    w.pg.insert_text((80, 120), "A Little Chess Book", fontname="tiro", fontsize=26)
+    w.page()
+    w.prose(n=3)
+    w.mixed([("Smith - Jones, ", True), ("London 1901", False)])
+    for part in GAME_EN:
+        w.line(part, bold=True)
+        w.line("A natural move in this position.", indent=8)
+    w.line("1-0", bold=True)
+    w.line("Afterwards Jones showed that the right course was:", indent=8)
+    w.line("4...Bc5 5.Nxf7 Bxf2+ 6.Kf1 Qe7", bold=True)
+    w.line("with a wild game.", indent=8)
+    w.prose(until=H - 60)
+    w.col(1)
+    w.prose(until=H - 60)
+    w.save(tmp_path / "little.pdf")
+    book = build_book(tmp_path / "little.pdf", output_dir=tmp_path / "output",
+                      books_dir=tmp_path / "books")
+    nodes = book["nodes"]
+    marks = {m["raw"]: m for m in book["pages"][1]["marks"]}
+    for raw in ("Bc5", "Bxf2+", "Kf1", "Qe7"):
+        assert marks[raw]["status"] == "ok" and marks[raw]["node"], marks[raw]
+    first = nodes[marks["Bc5"]["node"]]
+    parent = nodes[first["parent"]]
+    # from the position after 4.Ng5, Black to move
+    assert parent["fen"].split()[:2] == [
+        "r1bqkb1r/pppp1ppp/2n2n2/4p1N1/2B1P3/8/PPPP1PPP/RNBQK2R", "b"]
+    game = next(x for x in book["lines"] if x["title"].startswith("Smith"))
+    assert game["moves"] == 15
+
+
 def test_game_goes_on_from_the_diagram_after_a_box(tmp_path):
     """A game whose text lacks Black's third move goes on from the diagram
     printed after 3.Bc4 (the picture shows 3...Bc5), even when a box that
