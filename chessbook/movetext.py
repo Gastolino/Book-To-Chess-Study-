@@ -1638,6 +1638,10 @@ def _side(text, groups, rest) -> tuple[bool, bool]:
     return True, True
 
 
+# A word that begins with a move number and its dots, then the move: "21…Bxg7".
+_OWN_NUMBER_RE = re.compile(r"[0-9]{1,3}(?:\.{1,3}|…)[^\s.…]")
+
+
 def _scan_number(text, pieces, i, st: Optional[_TokState], dotless: bool = False):
     """Read a move number starting at piece i: (token, next index, move span) or None.
 
@@ -1695,6 +1699,11 @@ def _scan_number(text, pieces, i, st: Optional[_TokState], dotless: bool = False
             rest, groups = (groups[0][0], rest[1]), []
     if not groups:
         return _dotless_number(text, pieces, digit_spans, j, st, rest) if dotless else None
+    word = rest if rest is not None else (pieces[j] if j < len(pieces) else None)
+    if word is not None and _OWN_NUMBER_RE.match(text, word[0], word[1]):
+        # the word after it carries a move number of its own ("worry about
+        # 415. 21…Bxg7?!"): this number, the end of a sentence, numbers no move
+        return None
     digits = " ".join(text[a:b] for a, b in digit_spans)
     vals = _read_number(digits)
     if not vals:

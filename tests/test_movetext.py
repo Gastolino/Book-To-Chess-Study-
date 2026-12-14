@@ -104,6 +104,21 @@ def test_number_glued_to_previous_move():
         ("move", "\x1bxd4")]
 
 
+@pytest.mark.parametrize("text", [
+    "21.Ng7? without having to worry about 415.\n21…Bxg7?! A better try",
+    "as in diagram 4. 21...Bxg7?! A better try",
+    "see page 12. 21.Bxg7?! A better try",
+])
+def test_number_before_a_numbered_move_is_no_move_number(text):
+    """A number that ends a sentence ("worry about 415.") is no move number
+    of the word after it when that word carries a move number of its own
+    ("21…Bxg7"): the word is that move, numbered by its own number."""
+    toks = [t for t in tokenize(text) if t.kind in ("number", "move")]
+    bx = next(t for t in toks if t.kind == "move" and t.raw.startswith("Bxg7"))
+    assert bx.number == 21
+    assert not any(t.kind == "number" and t.number in (415, 4, 12) for t in toks)
+
+
 def test_glued_number_cut_leaves_a_whole_move():
     # "Ngt66." is "Ngt6" + "6.", not "Ngt" + "66."
     assert moves("5.Ng5 Ngt66.Bd3 e6") == ["Ng5", "Ngt6", "Bd3", "e6"]
