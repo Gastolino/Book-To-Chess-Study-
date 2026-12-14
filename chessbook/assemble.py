@@ -3093,6 +3093,9 @@ class _Builder:
                   and M.end_offset is not None and M is not self.active][:2] \
             if not self.firm_header() else []
         for k, prev in enumerate(recent):
+            fen = self.variation_before(prev, run)
+            if fen is not None:
+                cands.append((9 + k, None, prev, fen))
             if prev.waiting or prev.broken or len(prev.main_nodes) <= 1:
                 continue
             # the run goes on where a line before it stopped (a diagram, a
@@ -3179,6 +3182,32 @@ class _Builder:
         if best is None or (best is base and not note):
             return None
         return {"did": best["did"], "line": best["line"], "fen": best["fen"], "note": note}
+
+    def variation_before(self, prev, run):
+        """The position a variation of the line prev reaches, where that
+        variation is printed right before run (no move token between them)
+        and ends at the move before run's first move number, every move of it
+        read: run goes on from it ("9...Nb8!? 10 d4 Nbd7, for example: 11
+        Nbd2"). None otherwise."""
+        state = prev.note_state
+        if not state or run.ply is None:
+            return None
+        spans = self.token_spans
+        for recs in state["vars"].values():
+            for v in recs:
+                end = v.get("end")
+                if end is None or end > run.start or v.get("next") != run.ply \
+                        or not v.get("plies"):
+                    continue
+                if bisect.bisect_left(spans, (end, -1)) != bisect.bisect_left(spans, (run.start, -1)):
+                    continue            # moves printed between them
+                nodes = [self.nodes.get(n) for n in v["plies"].values()]
+                last = self.nodes.get(v["last"])
+                if last is None or not last["fen"] or _board_ply(last["fen"]) != run.ply \
+                        or any(n is None or n["status"] != "ok" for n in nodes):
+                    continue
+                return last["fen"]
+        return None
 
     def shows_reached(self, run, toks, did):
         """True when the diagram shows the position the run reaches rather

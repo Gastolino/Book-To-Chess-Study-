@@ -215,6 +215,33 @@ def test_game_goes_on_from_its_line_not_from_an_imagined_board(tmp_path):
                                  "Rd5+", "Ke4"]
 
 
+def test_moves_go_on_from_the_variation_printed_right_before_them(tmp_path):
+    """A variation of the line ("Instead 2...Kg6 3.Rd6+ Kf5 is met by") is
+    printed right before moves that go on from it, with a board between
+    them that shows an earlier position (Kasparov p496: "9...Nb8!? 10 d4
+    Nbd7, for example: 11 Nbd2", under a board of the position after 9 h3).
+    The moves start from where the variation ends, every move read as
+    printed, not from the board, where their first move does not read and
+    the moves after it would stand green on a board the book does not give."""
+    b = _Book()
+    _front(b)
+    b.page()
+    b.prose(2)
+    b.pictures("Diagram 1")
+    b.line("1.Rd8+ Kh7 2.Rd7 Kg8 3.Rd8+ Kh7", bold=True)
+    b.line("Instead 2...Kg6 3.Rd6+ Kf5 is met by")
+    b.pictures("Diagram 2")
+    b.line("4.Rd7 Ke4 5.Rxf7 Kd3 6.Rd7+ Kc2", bold=True)
+    b.prose(1)
+    book = _build(tmp_path, b, {"p3-1": ENDING,
+                                "p3-2": _after(ENDING, "Rd8+", "Kh7", "Rd7", "Kg6")})
+    line = _line_with(book, "Ke4")
+    assert line["start_fen"].split()[0] == chess.Board(
+        _after(ENDING, "Rd8+", "Kh7", "Rd7", "Kg6", "Rd6+", "Kf5")).board_fen()
+    assert _sans(book, line) == ["Rd7", "Ke4", "Rxf7", "Kd3", "Rd7+", "Kc2"]
+    assert all(book["nodes"][n]["status"] == "ok" for n in _main_line(book, line))
+
+
 def test_line_goes_on_past_a_checkpoint_diagram(tmp_path):
     """A fragment does not end at a diagram that shows the position it
     reaches when the next moves continue its numbering: the diagram becomes
