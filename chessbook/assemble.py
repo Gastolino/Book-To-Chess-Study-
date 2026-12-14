@@ -8067,8 +8067,49 @@ def square_twins(builder, doc):
     return out
 
 
+PARTIAL_CONFIDENCE = 0.9        # the confidence of a board read surely that lacks a king
+
+
+def partial_board(reading):
+    """A board the book draws without a king (or without both), to show a
+    pattern of a few pieces: read surely on every square, no colour with two
+    kings, no doubtful square but the kings the reading holds (Stage 3 lists
+    them when a king is missing), and the position otherwise sound. A colour
+    without its king has no queen either: a king that the board reading
+    missed is most often read as the queen, its likeness."""
+    fen = reading.get("fen")
+    if not fen or (reading.get("confidence") or 0) < PARTIAL_CONFIDENCE:
+        return False
+    b = chess.Board(fen)
+    if not b.occupied:
+        return False
+    kings = b.pieces(chess.KING, chess.WHITE) | b.pieces(chess.KING, chess.BLACK)
+    if len(b.pieces(chess.KING, chess.WHITE)) > 1 or len(b.pieces(chess.KING, chess.BLACK)) > 1:
+        return False
+    if set(reading.get("doubtful") or []) - {chess.square_name(s) for s in kings}:
+        return False
+    if b.status() & ~(chess.STATUS_NO_WHITE_KING | chess.STATUS_NO_BLACK_KING):
+        return False
+    return not any(not b.pieces(chess.KING, c) and b.pieces(chess.QUEEN, c)
+                   for c in (chess.WHITE, chess.BLACK))
+
+
+def on_full_board(decs):
+    """Whether a decoded run was read on a board with both kings. A run read
+    on a partial board (partial_board) teaches the glyph model nothing: with
+    no king, no check or pin rules a move out, so many more readings of its
+    junk stand there than in a game's position."""
+    for d in decs:
+        fen = getattr(d, "fen", None)
+        if fen:
+            placement = fen.split(" ")[0]
+            return "K" in placement and "k" in placement
+    return True
+
+
 def usable_fens(readings):
-    """The FENs of readings that make a position with one king of each colour."""
+    """The FENs of readings that make a position with one king of each
+    colour, or a partial board the book draws without a king (partial_board)."""
     out = {}
     for did, r in readings.items():
         fen = r.get("fen")
@@ -8076,6 +8117,8 @@ def usable_fens(readings):
             continue
         b = chess.Board(fen)
         if len(b.pieces(chess.KING, chess.WHITE)) == 1 and len(b.pieces(chess.KING, chess.BLACK)) == 1:
+            out[did] = fen
+        elif partial_board(r):
             out[did] = fen
     return out
 
@@ -8225,7 +8268,8 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
         if k + 1 < passes or fig_cands:
             learned = GlyphModel(exact=exact)
             for decs in dec.accepted:
-                learned.learn_run(decs)
+                if on_full_board(decs):
+                    learned.learn_run(decs)
             if k + 1 < passes:
                 glyphs = learned
         if fig_cands:
