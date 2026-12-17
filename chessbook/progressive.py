@@ -87,7 +87,7 @@ class Job:
     book is ready). The driver builds a chapter's reader from source(k)
     and reports it with opened(); correct() takes the reader's corrections."""
 
-    def __init__(self, pdf, out_dir, books_dir=None, corrections=None, progress=None):
+    def __init__(self, pdf, out_dir, books_dir=None, corrections=None, progress=None, seen=None):
         self.pdf = pdf
         self.ctx = {"first_pages": self._first_pages}
         self.keep = {}
@@ -95,7 +95,8 @@ class Job:
             fixes.load(pdf, books_dir)
         self.say = progress or (lambda *_: None)
         self.steps = assemble.build_steps(pdf, output_dir=out_dir, books_dir=books_dir,
-                                          progress=self.say, state=self.keep, ctx=self.ctx)
+                                          progress=self.say, state=self.keep, ctx=self.ctx,
+                                          seen=seen)
         self.t0 = time.perf_counter()
         self.plain = None           # the book as pages only
         self.prov = {}              # chapter index -> its first reading (a book dict)

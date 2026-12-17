@@ -105,3 +105,75 @@ test("tokens that are not right are refused", async () => {
   }
   assert.equal(await verifyAccessJwt("only.two", TEAM, AUD), null);
 });
+
+// ---------------------------------------------------------------- the second reader
+const ID = "b".repeat(64);
+const VUSER = { DEV_USER: "dev@example.com" };
+
+// A library with one book: a D1 stand-in that finds the book's row, and an R2
+// stand-in in memory.
+function library(extra = {}) {
+  const objects = new Map();
+  const row = { id: ID, title: "A book", file_name: "a.pdf", pages: 2, size: 10, added: 1, owner: "dev@example.com" };
+  return {
+    ...VUSER, ...extra, objects,
+    DB: { prepare: () => ({ bind: () => ({ first: async () => row, run: async () => ({}), all: async () => ({ results: [] }) }) }) },
+    BOOKS: {
+      get: async (k) => objects.has(k) ? { text: async () => objects.get(k) } : null,
+      put: async (k, v) => { objects.set(k, String(v)); },
+      delete: async () => {},
+    },
+  };
+}
+
+function page(model = "claude-haiku-5-5", extra = {}) {
+  return { model, max_tokens: 16000, system: "read", messages: [{ role: "user", content: [] }], ...extra };
+}
+
+function post(body) {
+  return new Request(`https://library.example/api/books/${ID}/vision`,
+                     { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+}
+
+test("the second reader's request goes to the model with the library's client", async () => {
+  let sent = null;
+  const client = { messages: { stream: (req) => { sent = req; return { finalMessage: async () => ({
+    stop_reason: "end_turn", content: [{ type: "thinking" }, { type: "text", text: '{"runs":[],"diagrams":[]}' }],
+    usage: { input_tokens: 4752, output_tokens: 900 } }) }; } } };
+  const res = await handle(post({ request: page() }), library({ ANTHROPIC_CLIENT: client }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { stop_reason: "end_turn", text: '{"runs":[],"diagrams":[]}',
+                                       usage: { input: 4752, output: 900 } });
+  assert.equal(sent.model, "claude-haiku-5-5");
+});
+
+test("without a key the second reader is refused, and the app reads as before", async () => {
+  const res = await handle(post({ request: page() }), library());
+  assert.equal(res.status, 503);
+});
+
+test("only the app's own request for one page is sent", async () => {
+  const client = { messages: { stream: () => { throw new Error("must not be called"); } } };
+  for (const bad of [page("claude-opus-5-5"), page(undefined, { max_tokens: 200000 }),
+                     page(undefined, { tools: [{}] }), page(undefined, { messages: [] }), null]) {
+    const res = await handle(post({ request: bad }), library({ ANTHROPIC_CLIENT: client }));
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+});
+
+test("the answers kept for a book are stored and given back", async () => {
+  const env = library();
+  const put = await handle(new Request(`https://library.example/api/books/${ID}/vision`, {
+    method: "PUT", body: JSON.stringify({ answers: { 3: { page: 3, runs: [] } } }) }), env);
+  assert.equal(put.status, 200);
+  const got = await handle(new Request(`https://library.example/api/books/${ID}/vision`), env);
+  assert.deepEqual(await got.json(), { answers: { 3: { page: 3, runs: [] } } });
+  const none = await handle(new Request(`https://library.example/api/books/${ID}/vision`), library());
+  assert.deepEqual(await none.json(), { answers: {} });
+});
+
+test("the library says whether it holds the second reader's key", async () => {
+  const list = async (env) => (await (await handle(new Request("https://library.example/api/books"), env)).json());
+  assert.equal((await list(library())).vision, false);
+  assert.equal((await list(library({ ANTHROPIC_API_KEY: "k" }))).vision, true);
+});

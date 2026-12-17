@@ -123,10 +123,24 @@ onmessage = async (event) => {
           py.FS.writeFile(partial, await gzip(msg.partial, "decompress"));
         } catch (err) { partial = null; }
       }
-      const notes = JSON.parse(driver.start(path, msg.selection || null, msg.corrections || null, partial));
+      // the second reader's answers that the library keeps for a scanned book (chessbook/vision.py)
+      const seen = msg.seen ? JSON.stringify(msg.seen) : null;
+      const notes = JSON.parse(driver.start(path, msg.selection || null, msg.corrections || null, partial, seen));
       if (partial) py.FS.unlink(partial);
       for (const ev of notes) postMessage(ev);
       await run(id, t0);
+    } else if (msg.type === "vision") {
+      // the second reader: what it would read of the book, one page's request
+      // (its picture), or the answer to keep from the library's reply; the
+      // page's answers come back under the same ask number
+      await boardsP;
+      const path = "/books/" + msg.name;
+      if (msg.bytes) py.FS.writeFile(path, new Uint8Array(msg.bytes));
+      let out;
+      if (msg.what === "plan") out = driver.vision_plan(path);
+      else if (msg.what === "request") out = driver.vision_request(path, msg.page, msg.effort || "medium");
+      else out = driver.vision_answer(msg.page, JSON.stringify(msg.reply), msg.effort || "medium");
+      postMessage({ type: "vision", ask: msg.ask, out });
     } else if (msg.type === "restore") {
       // a book of the library, opened from its stored reading (gzip) instead of read;
       // a reading the driver refuses ("stale") makes the page read the book instead
@@ -250,7 +264,7 @@ onmessage = async (event) => {
     }
   } catch (err) {
     // the type of the failed request lets the page say what did not happen
-    postMessage({ type: "error", during: msg.type, chapter: msg.chapter || "", id: msg.id,
+    postMessage({ type: "error", during: msg.type, chapter: msg.chapter || "", id: msg.id, ask: msg.ask,
                   text: errorWords(err) });
   }
 };

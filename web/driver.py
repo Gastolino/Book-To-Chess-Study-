@@ -54,7 +54,7 @@ from pathlib import Path
 
 sys.path.insert(0, "/app")
 
-from chessbook import corrections, live, progressive, reader, region, selection  # noqa: E402
+from chessbook import corrections, live, progressive, reader, region, selection, vision  # noqa: E402
 
 OUT = Path("/out")
 CFG = Path("/cfg")
@@ -77,7 +77,8 @@ KEEP_CHAPTERS = 3
 READING_FILES = ("chessbook/assemble.py", "chessbook/movetext.py", "chessbook/boards.py",
                  "chessbook/figshapes.py", "chessbook/figurines.py", "chessbook/pdftext.py",
                  "chessbook/textdiagram.py", "chessbook/selection.py", "chessbook/corrections.py",
-                 "chessbook/live.py", "chessbook/region.py", "chessbook/assets", "stage1_inspect.py")
+                 "chessbook/live.py", "chessbook/region.py", "chessbook/vision.py", "chessbook/assets",
+                 "stage1_inspect.py")
 # The form of a stored reading (save_reading); raised by hand when it changes.
 READING_FORMAT = 2
 
@@ -114,7 +115,7 @@ def _selection_key(selection_json):
     return json.dumps(data, sort_keys=True)
 
 
-def start(path, selection_json=None, corrections_json=None, partial_path=None):
+def start(path, selection_json=None, corrections_json=None, partial_path=None, seen_json=None):
     """Begin to read the book at path; step() does the work. selection_json
     is the selection the reader stored in the browser, if any;
     corrections_json holds the reader's corrections stored there (diagrams,
@@ -124,7 +125,10 @@ def start(path, selection_json=None, corrections_json=None, partial_path=None):
     JSON: the messages for the page ({"type": "error"} when the stored
     corrections cannot be used). partial_path names the parts of an earlier,
     unfinished reading of the book (checkpoint()): what of them this code
-    made, and for the same selection, is not read again."""
+    made, and for the same selection, is not read again. seen_json holds the
+    second reader's answers that the library keeps for the book ({page:
+    answer}, vision_plan below): with them the moves the text cannot read
+    are filled where the print agrees (chessbook/vision.py)."""
     pdf = Path(path)
     notes = []
     fix_path = corrections.corrections_path(pdf, CFG)
@@ -143,7 +147,13 @@ def start(path, selection_json=None, corrections_json=None, partial_path=None):
         target.write_text(json.dumps(selection.parse_selection_text(selection_json)),
                           encoding="utf-8")
     _clear()
-    job = progressive.Job(pdf, OUT, CFG)
+    seen = {}
+    if seen_json:
+        try:
+            seen = vision.answers_from_store(json.loads(seen_json))
+        except (ValueError, TypeError, AttributeError):
+            seen = {}
+    job = progressive.Job(pdf, OUT, CFG, seen=seen or None)
     saved = _resume_parts(pdf, partial_path, _selection_key(selection_json), job) if partial_path else set()
     if saved:
         notes.append({"type": "progress", "text": "The earlier reading of this book is taken up where it "
@@ -155,6 +165,35 @@ def start(path, selection_json=None, corrections_json=None, partial_path=None):
                  selection=_selection_key(selection_json), restored=False, timeline={},
                  saved=saved, reading_version=None)
     return json.dumps(notes)
+
+
+
+def vision_plan(path):
+    """What the second reader would read in the book at path, as JSON:
+    {model, prompt, pages} with every page (1-based) for a scanned book and
+    none for a book whose text is exact (vision.wants_reading)."""
+    import pymupdf
+    doc = pymupdf.open(path)
+    pages = list(range(1, len(doc) + 1)) if vision.wants_reading(doc) else []
+    return json.dumps({"model": vision.APP_MODEL, "prompt": vision.PROMPT_VERSION, "pages": pages})
+
+
+def vision_request(path, page, effort="medium"):
+    """The Messages API request (JSON) that asks the second reader for page
+    (1-based) of the book at path: the page's picture and the instructions.
+    The library's server sends it with its key (server/app.js)."""
+    import pymupdf
+    doc = pymupdf.open(path)
+    req = vision.request(vision.page_png(doc, int(page) - 1), vision.APP_MODEL, effort)
+    if effort == "low":
+        req["max_tokens"] = 64000        # the second asking, after an answer cut short
+    return json.dumps(req)
+
+
+def vision_answer(page, reply_json, effort="medium"):
+    """The answer to keep for page, from the server's reply (JSON)."""
+    return json.dumps(vision.answer_from_reply(int(page), vision.APP_MODEL, effort,
+                                               json.loads(reply_json)))
 
 
 STAGE1_FILES = ("diagrams.json", "numbers.json", "pages.json")

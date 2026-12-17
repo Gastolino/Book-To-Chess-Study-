@@ -296,6 +296,7 @@ from . import figurines
 from . import pdftext as pt
 from . import region
 from . import selection as sel
+from . import vision
 from .movetext import GlyphModel, Token, clean_run, decode, find_sequences, numbering_counts
 from .movetext import DOTLESS_MIN, DOTLESS_SHARE, tokenize
 from .movetext import LETTER_SETS, FIGURINES, _strip_suffix, _number_values, _relabel, _shape
@@ -1357,6 +1358,11 @@ class _Decoder:
         self.glyphs = glyphs
         self.letters = letters
         self.fixed = dict(fixed or {})
+        # figurine junk -> piece, from the second reader's moves over the whole
+        # book (seen_table): only the fills consult it (fill_seen), never the
+        # text's own reading, so that the two readers stay apart
+        self.seen_pieces = {}
+        self.seen_junk = None       # this pass's counts for the next pass's table
         self.decode_letters = letters
         if self.fixed:
             self.decode_letters = {**LETTER_SETS.get(letters or "English", LETTER_SETS["English"]),
@@ -1371,23 +1377,74 @@ class _Decoder:
         from it, not added to it, for the many trial readings of read_on)."""
         if self.fixed:
             tokens = [self.named(t) for t in tokens]
-        key = (fen, tuple((t.kind, t.raw, t.number, t.black, t.forced, t.prefer, t.shape, t.glued)
-                          for t in tokens))
+        key = (fen, tuple((t.kind, t.raw, t.number, t.black, t.forced, t.prefer, t.shape, t.glued,
+                           t.vision) for t in tokens))
         hit = self.memo.get(key)
         if hit is None and not keep:
-            return decode(chess.Board(fen), tokens, glyphs=self.glyphs, letters=self.decode_letters,
-                          insert=False)
+            return self.decode_seen(fen, tokens)
         if hit is None:
             t0 = time.perf_counter()
-            # Never supply a move the text lacks: a gap in the numbering is
-            # shown as a gap (see _Builder.gap), not filled with a guess.
-            hit = decode(chess.Board(fen), tokens, glyphs=self.glyphs, letters=self.decode_letters,
-                         insert=False)
+            hit = self.decode_seen(fen, tokens)
             self.seconds += time.perf_counter() - t0
             self.calls += 1
             self.memo[key] = hit
         return hit
 
+    UNREAD = ("failed", "ambiguous")
+
+    def decode_seen(self, fen, tokens):
+        """decode() of the run, and where the text leaves a move token
+        unread (failed, or ambiguous: several readings fit it equally) that
+        the second reader read (Token.vision), decode() again with that move
+        filled in (Token.fill) where the print agrees with it: the same
+        square, and the piece the book's figurine table gives the print
+        (vision.piece_agrees). The second reading is kept where it leaves
+        fewer tokens unread and fails no move the first one read; a filled
+        move's Decoded.filled holds the status the text alone gave it. Never
+        supply a move the text lacks: a gap in the numbering is shown as a
+        gap (see _Builder.gap), not filled with a guess (insert=False)."""
+        return self.fill_seen(tokens, lambda toks: decode(
+            chess.Board(fen), toks, glyphs=self.glyphs, letters=self.decode_letters, insert=False))
+
+    def fill_seen(self, tokens, read):
+        hit = read(tokens)
+        if not any(t.vision for t in tokens) or not any(d.status in self.UNREAD for d in hit):
+            return hit
+        moves = [i for i, t in enumerate(tokens) if t.kind == "move"]
+        filled, was = list(tokens), {}
+        names = self.piece_names()
+        for k, (d, i) in enumerate(zip(hit, moves)):
+            t = tokens[i]
+            if d.status not in self.UNREAD or not t.vision or t.forced or \
+                    not vision.square_agrees(t.raw, t.vision):
+                continue
+            if vision.piece_agrees(t.raw, t.vision, self.glyphs, self.letters, names):
+                filled[i] = replace(t, fill=t.vision)
+            elif FILL_SOLE and vision.printed_piece(t.raw, self.glyphs, self.letters, names) is None:
+                # the print names no piece that either table knows: the
+                # model's move plays only as the one legal move to the
+                # printed square, which then needs no piece to name it
+                filled[i] = replace(t, fill=t.vision, fill_sole=True)
+            else:
+                continue
+            was[k] = d.status
+        if not was:
+            return hit
+        again = read(filled)
+        if len(again) != len(hit):
+            return hit
+        lost = any(a.status != "failed" and b.status == "failed" for a, b in zip(hit, again))
+        if lost or sum(d.status in self.UNREAD for d in again) >= \
+                sum(d.status in self.UNREAD for d in hit):
+            return hit
+        return [replace(d, filled=was.get(k, "fill")) if d.filled else d
+                for k, d in enumerate(again)]
+
+
+    def piece_names(self):
+        """The pieces named for figurine junk beyond the glyph model: the
+        reader's (fixed) first, then the second reader's table."""
+        return {**self.seen_pieces, **self.fixed} if self.seen_pieces else self.fixed
 
     def named(self, tok):
         """A move whose piece symbol the reader named carries that piece as a
@@ -1400,6 +1457,50 @@ class _Decoder:
         if piece and piece in "KQRBN":
             return replace(tok, shape=(piece, 1.0))
         return tok
+
+
+def _legal_san(board, san):
+    """True when san is a legal move on board (long notation allowed)."""
+    try:
+        board.parse_san(re.sub(r"^([KQRBN])([a-h][1-8])[-x:]", r"\1", san) if re.match(
+            r"^[KQRBN][a-h][1-8][-x:][a-h][1-8]", san) else san)
+        return True
+    except ValueError:
+        return False
+
+
+# A fill for junk that neither table knows, played only as the one legal move
+# to the printed square (movetext._sole_to_square). Off: on Planning p90 such a
+# fill (21.Nxb5) changed the moves the decoder chose further on in the line,
+# and the book read 27 moves fewer; the text-first reader cannot keep a fill
+# from steering the rest of its line.
+FILL_SOLE = False
+
+SEEN_TABLE_N = 4          # the second reader's moves on one junk before it names its piece ...
+SEEN_TABLE_SHARE = 0.9    # ... when this share of them are of one piece
+
+
+def seen_table(counts, glyphs, letters=None):
+    """Figurine junk -> piece, from the pieces the second reader read where its
+    move goes to the square the token prints (_Builder.see): a book prints one
+    junk for one piece, so where SEEN_TABLE_N of the model's moves on a junk
+    or more, and SEEN_TABLE_SHARE of them, are of one piece, the junk names
+    that piece, though a single move of the model may be misread. Junk the
+    glyph model knows well as another piece keeps the text's piece."""
+    out = {}
+    for junk, c in (counts or {}).items():
+        n = sum(c.values())
+        if not n:
+            continue
+        piece, top = max(c.items(), key=lambda kv: kv[1])
+        if piece not in "KQRBN" or n < SEEN_TABLE_N or top < SEEN_TABLE_SHARE * n:
+            continue
+        if glyphs is not None and glyphs.strong(junk):
+            pri = glyphs.prior(junk)
+            if max(pri, key=pri.get) != piece:
+                continue
+        out[junk] = piece
+    return out
 
 
 def _vanished(d):
@@ -1487,8 +1588,11 @@ def _one_digit_off(printed: int, want: int) -> bool:
 
 class _Builder:
     def __init__(self, doc, fonts, chapters, diagrams, selection, decoder, diagram_fens=None,
-                 dotless=False, readings=None, fix=None, shapes=None):
+                 dotless=False, readings=None, fix=None, shapes=None, seen=None):
         self.doc, self.fonts, self.chapters = doc, fonts, chapters
+        # the second reader's moves (vision.answers): page -> its runs, each
+        # [(number, black, san), ...] as the model read them from the picture
+        self.seen = seen or {}
         # square letters read as the glyph draws them (square_twins)
         self.letter_map = pt.letter_map(doc) if doc is not None else {}
         # figurine shapes (figshapes.py): where each junk piece symbol stands,
@@ -2116,7 +2220,53 @@ class _Builder:
                                         bracket=_open_bracket(text, a, part[0].start)
                                         if s.depth else None))
         out.sort(key=lambda r: (r.start, r.kind))
+        self.see(st, out)
         return out
+
+    def see(self, st, runs):
+        """Give each move token of the runs the move the second reader wrote
+        at it (Token.vision): on each page, the model's runs are aligned with
+        the page's move tokens in reading order, each run on its own
+        (vision.align_runs), where the model's move goes to the square the
+        token prints; a move of the piece the print names, and of the number
+        it is printed with, fits better."""
+        if not getattr(self, "seen", None):
+            return
+        by_page = defaultdict(list)
+        for ri, r in enumerate(runs):
+            for ti, t in enumerate(r.tokens):
+                if t.kind == "move":
+                    by_page[st.page_at(t.start)].append((t.start, ri, ti))
+        dec = self.dec
+        for page, items in by_page.items():
+            vruns = self.seen.get(page)
+            if not vruns:
+                continue
+            items.sort()
+            toks = [runs[ri].tokens[ti] for _, ri, ti in items]
+
+            def weight(r, j, i):
+                number, black, san = vruns[r][j]
+                t = toks[i]
+                if san == "?" or not vision.square_agrees(t.raw, san):
+                    return 0
+                w = 1
+                if vision.piece_agrees(t.raw, san, dec.glyphs, dec.letters, dec.piece_names()):
+                    w += 1
+                if t.number == number and bool(t.black) == black:
+                    w += 1
+                return w
+
+            for (r, j), i in vision.align_runs(len(toks), vruns, weight).items():
+                _, ri, ti = items[i]
+                san = vruns[r][j][2]
+                runs[ri].tokens[ti] = replace(runs[ri].tokens[ti], vision=san)
+                if dec.seen_junk is not None and san != "?" and vision.square_agrees(toks[i].raw, san):
+                    junk = junk_prefix(toks[i].raw, dec.letters)
+                    if junk:
+                        dec.seen_junk[junk][vision.move_piece(san)] += 1
+        for r in runs:
+            r.moves = [t for t in r.tokens if t.kind == "move"]
 
     def main_prose_before(self, off):
         """True when words of prose in the move font stand before off on its
@@ -4406,6 +4556,22 @@ class _Builder:
                 self.nodes[nid]["corrected"] = "move"
             elif self.named_piece(tok, d):
                 self.nodes[nid]["corrected"] = "symbol"
+            if d.filled:
+                # the text gave no sure reading; the second reader's move, of
+                # the square and piece the print shows, plays here
+                self.nodes[nid].update(vision="filled", text_status=d.filled)
+            elif tok.vision and not tok.forced and self.nodes[nid]["status"] == "ok" and \
+                    vision.move_key(tok.vision) != vision.move_key(d.san) and \
+                    _legal_san(board, tok.vision) and \
+                    vision.printed_piece(tok.raw, self.dec.glyphs, self.dec.letters,
+                                         self.dec.piece_names()) != vision.move_piece(d.san):
+                # the second reader read another move at this token, one that
+                # can be played here (a move of another line, which the
+                # alignment gave this token by mistake, cannot), where the
+                # print does not itself name the piece of the text's move
+                # (Primer p50 prints the knight's junk in "tLlc6": Nc6 stands)
+                self.nodes[nid].update(status="guessed", vision="differs",
+                                       alternatives=[tok.vision])
         else:
             assumed = d.alternatives[0] if d.alternatives else None
             uci = None
@@ -8388,8 +8554,12 @@ def _assemble_steps(doc, fonts, chapters, diagrams, selection, glyphs, letters, 
     pictures (figshapes.py). Returns (builder, decoder, seconds spent in the
     pass)."""
     dec = _Decoder(glyphs, letters)
+    if ctx is not None and ctx.get("seen"):
+        # the second reader's table of figurine junk, from the pass before
+        dec.seen_pieces = seen_table(ctx.get("seen_junk"), glyphs, letters)
+        dec.seen_junk = ctx["seen_junk"] = defaultdict(Counter)
     b = _Builder(doc, fonts, chapters, diagrams, selection, dec, diagram_fens, dotless, readings,
-                 shapes=shapes)
+                 shapes=shapes, seen=(ctx or {}).get("seen"))
     if ctx is not None:
         ctx["builder"] = b
     seconds = 0.0
@@ -8630,7 +8800,7 @@ def usable_fens(readings):
 
 def build_book(pdf_path, output_dir=None, books_dir=None, letters=None, passes=3,
                diagram_fens=None, write=True, progress=None, boards=True, readings=None,
-               corrections=None, state=None, shapes=True):
+               corrections=None, state=None, shapes=True, seen=None):
     """Assemble the whole book and write output/<stem>/book.json.
 
     letters names a movetext.LETTER_SETS entry (default English; figurines are
@@ -8650,14 +8820,20 @@ def build_book(pdf_path, output_dir=None, books_dir=None, letters=None, passes=3
     books/<stem>/corrections.json. A diagram's corrected position wins over
     every reading of it, a corrected move token reads as the move given, a
     corrected piece symbol reads as its piece throughout the book, and a
-    sequence placed in no line goes where the reader tied it.
+    sequence placed in no line goes where the reader tied it. seen gives a
+    second reader's moves (vision.answers: page -> runs of moves a vision
+    model read from the page's picture): a move token the text cannot read
+    takes the model's move where the print shows its square and piece and
+    it is legal in its line, and a move the text reads is a guess where the
+    model read another move there.
 
     build_steps does the same work in small steps (the browser app). An
     EPUB is read from the PDF that epub.as_pdf lays it out into.
     """
     pdf_path = epub.as_pdf(Path(pdf_path))
     book = _drain(build_steps(pdf_path, output_dir, books_dir, letters, passes, diagram_fens,
-                              progress, boards, readings, corrections, state, shapes=shapes))
+                              progress, boards, readings, corrections, state, shapes=shapes,
+                              seen=seen))
     if write:
         out = Path(output_dir or OUTPUT_DIR) / Path(pdf_path).stem / "book.json"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -8668,7 +8844,7 @@ def build_book(pdf_path, output_dir=None, books_dir=None, letters=None, passes=3
 
 def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=3,
                 diagram_fens=None, progress=None, boards=True, readings=None,
-                corrections=None, state=None, ctx=None, shapes=True):
+                corrections=None, state=None, ctx=None, shapes=True, seen=None):
     """build_book in small steps, for a caller with other work to do between
     them (the browser app reads chapters while the book is assembled, see
     progressive.py). A generator: it yields (event, info) after each step
@@ -8707,7 +8883,7 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
     ctx.update(pdf=pdf_path, books_dir=books_dir, letters=letters, doc=doc, fonts=fonts,
                structure=structure, chapters=chapters, numbering=numbering,
                glyphs=GlyphModel(exact=exact), readings=dict(readings or {}), pass_no=0,
-               builder=None, stage1_found={}, diagrams=None)
+               builder=None, stage1_found={}, diagrams=None, seen=dict(seen or {}))
     yield "structure", None
     # a picture of stacked boards counts as one diagram per board
     raw = yield from load_stage1_steps(
@@ -9106,6 +9282,12 @@ def _book_dict(pdf_path, doc, chapters, diagrams, selection, b, glyphs, structur
     total["line_status"] = dict(total["line_status"])
     total["corrected"] = dict(total["corrected"])
     total["corrected"]["symbols"] = len(fix["glyphs"])
+    if getattr(b, "seen", None):
+        total["vision"] = {"pages": len(b.seen),
+                           "filled": dict(Counter(n.get("text_status") for n in b.nodes.values()
+                                                  if n.get("vision") == "filled")),
+                           "differs": sum(1 for n in b.nodes.values()
+                                          if n.get("vision") == "differs")}
     out = {
         "version": VERSION,
         "title": _book_title(doc, structure, pdf_path),

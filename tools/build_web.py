@@ -546,8 +546,24 @@ function show(name, hash, htmlText) {
   $("start").style.display = "none";
   $("top").style.display = "flex";
 }
+// A request to the worker that waits for its own answer (the second reader's, below).
+const ASKS = new Map();
+let askNo = 0;
+function askWorker(msg, transfer) {
+  return new Promise((resolve, reject) => {
+    const ask = ++askNo;
+    ASKS.set(ask, { resolve, reject });
+    worker.postMessage(Object.assign({}, msg, { ask }), transfer || []);
+  });
+}
 worker.onmessage = (e) => {
   const m = e.data;
+  if (m.ask && ASKS.has(m.ask)) {
+    const w = ASKS.get(m.ask);
+    ASKS.delete(m.ask);
+    if (m.type === "error") w.reject(new Error(m.text)); else w.resolve(m.out);
+    return;
+  }
   // the reading is saved to the library after the book is read: the sign of work shows meanwhile,
   // and from the worker's reading on until the library holds it (LIB.saving, LIB.message below)
   if (m.type === "done" && (!m.restored || m.resave) && LIB.on && LIB.current && !LIB.current.ephemeral) saving = true;
@@ -1081,8 +1097,23 @@ async function read(file, fileName, partial) {
     if (same && !resuming) resumeStart(r);
   }
   const p = partial instanceof Uint8Array ? partial : null;
+  const seen = await secondReader(name, bytes);
   worker.postMessage({ type: "process", name, bytes, selection: storedSelection(name),
-    corrections: storedCorrections(name), partial: p }, p ? [bytes, p.buffer] : [bytes]);
+    corrections: storedCorrections(name), partial: p, seen }, p ? [bytes, p.buffer] : [bytes]);
+}
+// The second reader (chessbook/vision.py): a scanned book in the Cloudflare library, whose
+// server holds the model's key, has its pages' pictures read by the model once, and the
+// answers kept with the book; the reading then fills the moves the text layer garbles.
+// Anywhere else, or on any failure, the book is read by its text alone, as before.
+async function secondReader(name, bytes) {
+  if (!LIB.on || !LIB.vision || !LIB.current || LIB.current.ephemeral) return null;
+  try {
+    return await LIB.vision(LIB.current.id,
+      (msg, transfer) => askWorker(Object.assign({ type: "vision", name }, msg), transfer),
+      bytes, (text) => status(text));
+  } catch (err) {
+    return null;
+  }
 }
 $("drop").addEventListener("click", () => $("file").click());
 $("drop").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); });

@@ -219,7 +219,12 @@ class Token:
     symbol that cannot be read. glued marks a square that a text OCR read
     prints against the move before it ("1.e4e6"): the two are two moves whose
     space was lost, or one move in long notation ("e2e4"), as decode() finds
-    the board allows.
+    the board allows. vision holds the move that the second reader, a vision
+    model reading the page's picture (vision.py), wrote at this token, its
+    square the token's; fill holds that move for a token whose text the
+    decoder cannot read, its piece the one the book's figurine table gives
+    the print: the decoder then reads the token as that move where it is
+    legal (Decoded.filled), and as the text reads it where it is not.
     """
     kind: str
     raw: str
@@ -234,6 +239,10 @@ class Token:
     prefer: Optional[str] = None    # the SAN the program's reading gives it, where legal
     shape: Optional[tuple] = None   # (piece letter, confidence) read from the figurine's picture
     glued: bool = False             # a square printed against the move before it ("e4e6")
+    vision: Optional[str] = None    # the move the second reader (vision.py) read at this token
+    fill: Optional[str] = None      # the second reader's move, for a token the text cannot read
+    fill_sole: bool = False         # the print names no piece: the fill plays only as the one
+                                    # legal move to the printed square (_sole_to_square)
 
 
 @dataclass
@@ -318,6 +327,8 @@ class Decoded:
     glyph_lost: bool = False
     slip: bool = False
     lone_slip: bool = False
+    filled: Optional[str] = None    # read as the second reader's move (Token.fill): "fill", or
+                                    # the status the text alone gave (assemble._Decoder)
 
 
 # ---------------------------------------------------------------------------
@@ -2497,7 +2508,27 @@ def _token_candidates(scorer, board, tok, parsed, gmap):
         hit = _forced_candidates(board, tok.prefer)
         if hit:
             return hit
+    if getattr(tok, "fill", None):
+        hit = _forced_candidates(board, tok.fill)
+        if hit and (not tok.fill_sole or _sole_to_square(board, hit[0][0])):
+            return hit
     return _run_candidates(scorer, board, tok, parsed, gmap)
+
+
+def _fill_move(board: chess.Board, san: str):
+    """The legal move san names on board (long notation allowed), or None."""
+    try:
+        return board.parse_san(san)
+    except ValueError:
+        return None
+
+
+def _sole_to_square(board: chess.Board, m: chess.Move) -> bool:
+    """True when m is the one legal move to its square (of any piece, a
+    promotion's pieces counted once): the printed square names it whatever
+    piece the print shows."""
+    froms = {x.from_square for x in board.legal_moves if x.to_square == m.to_square}
+    return froms == {m.from_square}
 
 
 def _run_candidates(scorer, board, tok, parsed, gmap):
@@ -3160,6 +3191,15 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             out.append(Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, san, m.uci(),
                                b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
                                missing, None, False))
+            continue
+        if getattr(tok, "fill", None) and _fill_move(b, tok.fill) == m and \
+                (not tok.fill_sole or _sole_to_square(b, m)):
+            # the second reader's move, where the text gave no reading
+            san = b.san(m)
+            b.push(m)
+            out.append(Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, san, m.uci(),
+                               b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
+                               missing, None, False, filled="fill"))
             continue
         cands = _run_candidates(scorer, b, tok, parsed, gmap)
         mine_c = next((cc for mm, cc, *_ in cands if mm == m), c)

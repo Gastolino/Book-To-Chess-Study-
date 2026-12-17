@@ -22,6 +22,7 @@
 //   PUT    /api/books/:id/position       {position: {chapter, page, node, key}, updated}
 //   PUT    /api/books/:id/cover          a small JPEG of the first page
 //   GET    /api/books/:id/cover
+//   POST   /api/books/:id/vision         one page for the second reader; GET and PUT keep its answers
 import { authenticate } from "./auth.js";
 
 // A request to a Cloudflare site may carry at most 100 MB on the free plan.
@@ -114,7 +115,10 @@ async function list(env, user) {
     byId[row.id] = { data: row.data ? JSON.parse(row.data) : null, updated: row.updated };
   }
   const books = results.map((row) => ({ ...publicBook(row), bookmarks: byId[row.id] || null }));
-  return json({ books, maxPdf: MAX_PDF, user: user.email });
+  // vision: the library holds the second reader's key, so the app may ask it to read a
+  // scanned book's pages (askVision)
+  return json({ books, maxPdf: MAX_PDF, user: user.email,
+                vision: !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_CLIENT) });
 }
 
 async function upload(env, request, user, id) {
@@ -164,7 +168,7 @@ async function update(env, request, user, id) {
 }
 
 async function remove(env, user, id) {
-  await env.BOOKS.delete(["book.pdf", "reading.gz", "cover.jpg"].map((f) => key(user, id, f)));
+  await env.BOOKS.delete(["book.pdf", "reading.gz", "cover.jpg", "vision.json"].map((f) => key(user, id, f)));
   await env.DB.batch([
     env.DB.prepare("DELETE FROM book_data WHERE owner = ? AND id = ?").bind(user.email, id),
     env.DB.prepare("DELETE FROM book_info WHERE owner = ? AND id = ?").bind(user.email, id),
@@ -240,6 +244,75 @@ async function putPosition(env, request, user, id) {
   return json({ book: publicBook(await record(env, user, id)) });
 }
 
+// ---------------------------------------------------------------- the second reader
+// A scanned book's text layer is OCR's, and garbles the moves. The app asks a
+// vision model to read each page from its picture (chessbook/vision.py): the
+// browser renders the page and builds the request, and the server sends it
+// with the library's key (the Cloudflare secret ANTHROPIC_API_KEY), which no
+// browser ever sees. The answers the app keeps for a book are one stored file,
+// vision.json, so that a page is never paid for twice.
+//
+//   POST /api/books/:id/vision   {request}: the model's reply {stop_reason, text, usage}
+//   GET  /api/books/:id/vision   {answers}: the answers kept for the book
+//   PUT  /api/books/:id/vision   {answers}: keep them
+export const VISION_MODELS = ["claude-haiku-5-5"];
+export const MAX_VISION_REQUEST = 12 * 1024 * 1024;   // one page's picture, base64
+export const MAX_VISION_ANSWERS = 24 * 1024 * 1024;
+
+async function visionClient(env) {
+  if (env.ANTHROPIC_CLIENT) return env.ANTHROPIC_CLIENT;    // the tests' stand-in
+  if (!env.ANTHROPIC_API_KEY) return null;
+  const { default: Anthropic } = await import("@anthropic-ai/sdk");
+  return new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 3 });
+}
+
+async function askVision(env, request) {
+  const text = await bodyText(request, MAX_VISION_REQUEST);
+  if (text === null) return fail(413, "The page's picture is too large to send.");
+  const body = JSON.parse(text);
+  const req = body && body.request;
+  // only the app's own kind of request: one page, one of the models the library pays for
+  if (!req || typeof req !== "object" || !VISION_MODELS.includes(req.model) ||
+      !Array.isArray(req.messages) || req.messages.length !== 1 ||
+      !Number.isInteger(req.max_tokens) || req.max_tokens < 1 || req.max_tokens > 64000 ||
+      req.stream || req.tools) {
+    return fail(400, "The library sends only the app's request for one page.");
+  }
+  const client = await visionClient(env);
+  if (!client) return fail(503, "The library has no key for the second reader.");
+  let msg;
+  try {
+    msg = await client.messages.stream(req).finalMessage();
+  } catch (e) {
+    const status = e && Number.isInteger(e.status) && e.status >= 400 && e.status < 600 ? e.status : 502;
+    return fail(status === 401 || status === 403 ? 503 : status,
+                "The second reader could not read the page: " + (e && e.message ? e.message : e));
+  }
+  const out = (msg.content || []).find((b) => b.type === "text");
+  return json({
+    stop_reason: msg.stop_reason,
+    text: out ? out.text : "",
+    usage: { input: (msg.usage && msg.usage.input_tokens) || 0, output: (msg.usage && msg.usage.output_tokens) || 0 },
+  });
+}
+
+async function getVision(env, user, id) {
+  const obj = await env.BOOKS.get(key(user, id, "vision.json"));
+  return json({ answers: obj ? JSON.parse(await obj.text()) : {} });
+}
+
+async function putVision(env, request, user, id) {
+  const text = await bodyText(request, MAX_VISION_ANSWERS);
+  if (text === null) return fail(413, "The answers are too large to keep.");
+  const body = JSON.parse(text);
+  if (!body || typeof body.answers !== "object" || Array.isArray(body.answers)) {
+    return fail(400, "The answers should be an object of pages.");
+  }
+  await env.BOOKS.put(key(user, id, "vision.json"), JSON.stringify(body.answers),
+                      { httpMetadata: { contentType: "application/json" } });
+  return json({ pages: Object.keys(body.answers).length });
+}
+
 async function route(request, env, user, parts) {
   const method = request.method;
   if (parts.length === 1 && method === "GET") return list(env, user);
@@ -271,6 +344,10 @@ async function route(request, env, user, parts) {
     if (method === "GET") return json(await getData(env, user, id, what));
   } else if (what === "position" && method === "PUT") {
     return putPosition(env, request, user, id);
+  } else if (what === "vision") {
+    if (method === "POST") return askVision(env, request);
+    if (method === "GET") return getVision(env, user, id);
+    if (method === "PUT") return putVision(env, request, user, id);
   }
   return fail(405, "The library does not take this request at this address.");
 }
