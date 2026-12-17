@@ -5,9 +5,10 @@ of it (book.json as a dict) and, when asked, the builder's state, with
 which the corrections replay as they do in the app (chessbook/live.py).
 build() makes the reading once for each version of the reading code and
 keeps it under output/audit/<code>/, where <code> is a digest of the files
-that decide what is read (web/driver.py READING_FILES). A change to that
-code reads the books afresh; a worktree with the same code reuses the
-readings of the main checkout.
+that decide what is read (web/driver.py READING_FILES) and of the second
+reader's answers (output/vision/, see seen()). A change to either reads the
+books afresh; a worktree with the same code reuses the readings of the main
+checkout.
 """
 from __future__ import annotations
 
@@ -30,7 +31,11 @@ if str(ROOT) not in sys.path:
 READING_FILES = ("chessbook/assemble.py", "chessbook/movetext.py", "chessbook/boards.py",
                  "chessbook/figshapes.py", "chessbook/figurines.py", "chessbook/pdftext.py",
                  "chessbook/textdiagram.py", "chessbook/selection.py", "chessbook/corrections.py",
-                 "chessbook/live.py", "chessbook/region.py", "chessbook/assets", "stage1_inspect.py")
+                 "chessbook/live.py", "chessbook/region.py", "chessbook/vision.py", "chessbook/assets",
+                 "stage1_inspect.py")
+# The second reader's answers (chessbook/vision.py, tools/audit/vision_read.py)
+# that the readings use: the model's, with AUDIT_VISION=0 for none.
+VISION_MODEL = os.environ.get("AUDIT_VISION_MODEL", "claude-haiku-5-5")
 
 
 def main_root() -> Path:
@@ -90,7 +95,37 @@ def code_digest(root: Path = ROOT) -> str:
                 continue
             h.update(str(q.relative_to(root)).encode())
             h.update(q.read_bytes())
+    for name, digest in seen_digests().items():
+        h.update(f"seen {name} {digest}".encode())
     return h.hexdigest()[:12]
+
+
+def seen_folder(name: str):
+    """The folder of the second reader's answers for the book, or None
+    (AUDIT_VISION=0: the books are read by the text alone)."""
+    if os.environ.get("AUDIT_VISION", "1") == "0":
+        return None
+    from chessbook import vision
+    return vision.cache_dir(MAIN, name, VISION_MODEL)
+
+
+def seen_digests() -> dict:
+    """book -> digest of the second reader's answers that its reading uses."""
+    from chessbook import vision
+    out = {}
+    for name in {**BOOKS, **EXTRA}:
+        folder = seen_folder(name)
+        digest = vision.answers_digest(folder) if folder else ""
+        if digest:
+            out[name] = digest
+    return out
+
+
+def seen(name: str) -> dict:
+    """The second reader's moves for the book (vision.answers), or {}."""
+    from chessbook import vision
+    folder = seen_folder(name)
+    return vision.answers(folder) if folder else {}
 
 
 def cache_dir(code: str | None = None) -> Path:
@@ -122,7 +157,7 @@ def build(name: str, force: bool = False, code: str | None = None) -> dict:
     summary = {"book": name, "pdf": str(pdf), "code": d.name}
     try:
         book = assemble.build_book(pdf, output_dir=d / "out", books_dir=empty, state=state,
-                                   write=False, corrections={})
+                                   write=False, corrections={}, seen=seen(name))
     except Exception as e:
         summary.update(error=repr(e), traceback=traceback.format_exc(),
                        seconds=round(time.perf_counter() - t0, 1))

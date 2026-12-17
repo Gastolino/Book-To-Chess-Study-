@@ -219,7 +219,12 @@ class Token:
     symbol that cannot be read. glued marks a square that a text OCR read
     prints against the move before it ("1.e4e6"): the two are two moves whose
     space was lost, or one move in long notation ("e2e4"), as decode() finds
-    the board allows.
+    the board allows. vision holds the move that the second reader, a vision
+    model reading the page's picture (vision.py), wrote at this token, its
+    square the token's; fill holds that move for a token whose text the
+    decoder cannot read, its piece the one the book's figurine table gives
+    the print: the decoder then reads the token as that move where it is
+    legal (Decoded.filled), and as the text reads it where it is not.
     """
     kind: str
     raw: str
@@ -234,6 +239,8 @@ class Token:
     prefer: Optional[str] = None    # the SAN the program's reading gives it, where legal
     shape: Optional[tuple] = None   # (piece letter, confidence) read from the figurine's picture
     glued: bool = False             # a square printed against the move before it ("e4e6")
+    vision: Optional[str] = None    # the move the second reader (vision.py) read at this token
+    fill: Optional[str] = None      # the second reader's move, for a token the text cannot read
 
 
 @dataclass
@@ -318,6 +325,8 @@ class Decoded:
     glyph_lost: bool = False
     slip: bool = False
     lone_slip: bool = False
+    filled: Optional[str] = None    # read as the second reader's move (Token.fill): "fill", or
+                                    # the status the text alone gave (assemble._Decoder)
 
 
 # ---------------------------------------------------------------------------
@@ -2497,6 +2506,10 @@ def _token_candidates(scorer, board, tok, parsed, gmap):
         hit = _forced_candidates(board, tok.prefer)
         if hit:
             return hit
+    if getattr(tok, "fill", None):
+        hit = _forced_candidates(board, tok.fill)
+        if hit:
+            return hit
     return _run_candidates(scorer, board, tok, parsed, gmap)
 
 
@@ -3160,6 +3173,14 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
             out.append(Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, san, m.uci(),
                                b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
                                missing, None, False))
+            continue
+        if getattr(tok, "fill", None) and b.san(m) == tok.fill:
+            # the second reader's move, where the text gave no reading
+            san = b.san(m)
+            b.push(m)
+            out.append(Decoded(tok.raw, tok.start, tok.end, tok.number, tok.black, san, m.uci(),
+                               b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
+                               missing, None, False, filled="fill"))
             continue
         cands = _run_candidates(scorer, b, tok, parsed, gmap)
         mine_c = next((cc for mm, cc, *_ in cands if mm == m), c)

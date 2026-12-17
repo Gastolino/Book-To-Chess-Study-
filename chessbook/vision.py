@@ -174,7 +174,7 @@ def run_moves(moves: str) -> list[tuple[int, bool, str]]:
     """The moves of a run as (number, black, san), in order. A number with
     three dots gives Black's move; a move after White's move of the same
     number is Black's. Marks (!, ?, +, #) are dropped; "?" alone, a move the
-    model could not read, is kept as "?"."""
+    model could not read, is kept as "?". An "l" in a move is the digit 1."""
     out = []
     number, black = None, False
     for tok in moves.replace("…", "...").split():
@@ -188,6 +188,9 @@ def run_moves(moves: str) -> list[tuple[int, bool, str]]:
             tok = g.group(3)
         core = re.sub(r"[+#!?]+$", "", tok) or "?"
         core = core.replace("0-0-0", "O-O-O").replace("0-0", "O-O")
+        # the model, reading the print, sets an "l" for the digit 1 now and
+        # then ("Rlxc5" for R1xc5, "Rxcl" for Rxc1); no SAN holds the letter
+        core = core.replace("l", "1")
         if not _SAN.match(core if core != "?" else "?"):
             continue
         if number is None:
@@ -198,3 +201,192 @@ def run_moves(moves: str) -> list[tuple[int, bool, str]]:
         else:
             black = True
     return out
+
+
+def answers(folder: Path) -> dict[int, list[list[tuple[int, bool, str]]]]:
+    """The model's answers kept in folder: page (1-based) -> its runs, each
+    the run's moves as run_moves gives them, in the order the model gave
+    them (runs with no move left out). An empty dict where there are none."""
+    out = {}
+    folder = Path(folder)
+    if not folder.is_dir():
+        return out
+    for f in sorted(folder.glob("p*.json")):
+        v = json.loads(f.read_text())
+        runs = [mv for mv in (run_moves(r.get("moves") or "") for r in v.get("runs") or []) if mv]
+        if runs:
+            out[int(v["page"])] = runs
+    return out
+
+
+def answers_digest(folder: Path) -> str:
+    """A digest of the answers kept in folder ("" where there are none), so
+    that a reading made with them is told from one made without them."""
+    import hashlib
+    folder = Path(folder)
+    files = sorted(folder.glob("p*.json")) if folder.is_dir() else []
+    if not files:
+        return ""
+    h = hashlib.sha1()
+    for f in files:
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+# --- aligning the model's runs with the printed tokens --------------------------
+
+def _align_one(n: int, free: set, k: int, weight) -> tuple[int, list[tuple[int, int]]]:
+    """The best in-order pairing of one run's k moves with the free tokens
+    among n (dynamic programming over weight(i, j) > 0); (total, pairs)."""
+    idx = sorted(free)
+    w = [[weight(i, j) for j in range(k)] for i in idx]
+    m = len(idx)
+    best = [[0] * (k + 1) for _ in range(m + 1)]
+    for a in range(m - 1, -1, -1):
+        for j in range(k - 1, -1, -1):
+            take = best[a + 1][j + 1] + w[a][j] if w[a][j] else 0
+            best[a][j] = max(best[a + 1][j], best[a][j + 1], take)
+    pairs, a, j = [], 0, 0
+    while a < m and j < k:
+        if w[a][j] and best[a][j] == best[a + 1][j + 1] + w[a][j]:
+            pairs.append((idx[a], j))
+            a, j = a + 1, j + 1
+        elif best[a + 1][j] >= best[a][j + 1]:
+            a += 1
+        else:
+            j += 1
+    return best[0][0] if m and k else 0, pairs
+
+
+def align_runs(n: int, runs: list[list], weight) -> dict[tuple[int, int], int]:
+    """Pair the moves of the model's runs with n printed tokens taken in
+    reading order: (run, move) -> token. Each run is aligned on its own, in
+    the order of its moves, since the model does not always give the runs in
+    the order the page prints them (a plan's moves after the game's, a note
+    before the move it comments on). weight(run, move, token) > 0 where the
+    move may be the token's (more where it fits better). The run that pairs
+    best takes its tokens first; a run whose pairing used a token taken
+    since is aligned again with the tokens left."""
+    free = set(range(n))
+    found = {}
+    for r, run in enumerate(runs):
+        found[r] = _align_one(n, free, len(run), lambda i, j, r=r: weight(r, j, i))
+    out = {}
+    left = set(found)
+    while left:
+        r = max(left, key=lambda q: (found[q][0], -q))
+        total, pairs = found[r]
+        if any(i not in free for i, _ in pairs):
+            found[r] = _align_one(n, free, len(runs[r]), lambda i, j, r=r: weight(r, j, i))
+            if found[r][1] != pairs:
+                continue
+        left.discard(r)
+        for i, j in found[r][1]:
+            out[(r, j)] = i
+            free.discard(i)
+    return out
+
+
+# --- the model's move against the printed token -----------------------------------
+
+_SQ_RE = re.compile(r"[a-h][1-8]")
+# OCR's slips of shape that change no square: the character OCR prints for a
+# file or a rank character ("cs" for c5, "Khl" for Kh1, "£4" for f4)
+_FILE_SHAPE = {"£": "f", "C": "c"}
+_RANK_SHAPE = {"l": "1", "I": "1", "i": "1", "!": "1", "|": "1", "s": "58", "S": "58",
+               "B": "8", "Z": "2", "z": "2", "G": "6", "?": "7"}
+# ClearScan's signs for a whole square after a figurine's junk ("tLlo" for Nf3)
+_WHOLE_SQUARE = (("fJ", "f3"), ("o", "f3"), ("O", "f3"), ("n", "f1"))
+
+
+def move_key(san: str) -> tuple:
+    """The piece, destination and promotion of a move ("Ng1-f3" and "Nf3"
+    are the same move)."""
+    if not san or san == "?":
+        return ("?",)
+    if san.startswith("O-O"):
+        return ("O-O-O",) if san.startswith("O-O-O") else ("O-O",)
+    piece = san[0] if san[0] in "KQRBN" else "P"
+    head, _, promo = san.partition("=")
+    sq = _SQ_RE.findall(head)
+    return (piece, sq[-1] if sq else "?", promo[:1])
+
+
+def printed_squares(raw: str) -> set[str]:
+    """The squares the last square of a printed token may show, OCR's slips
+    of shape read (the part after a promotion's "=" names a piece)."""
+    raw = (raw or "").replace(" ", "").split("=")[0]
+    last = set()
+    for i in range(len(raw) - 1):
+        f = _FILE_SHAPE.get(raw[i], raw[i])
+        if f not in "abcdefgh":
+            continue
+        r = raw[i + 1]
+        ranks = r if r in "12345678" else _RANK_SHAPE.get(r, "")
+        found = {f + x for x in ranks if x in "12345678"}
+        if found:
+            last = found
+    if not last:
+        core = raw.rstrip("!?+#t")
+        for sign, sq in _WHOLE_SQUARE:
+            if core.endswith(sign) and 1 <= len(core) - len(sign) <= 4:
+                return {sq}
+    return last
+
+
+_CASTLE_RAW = re.compile(r"[0Oo]-?[0Oo]")
+
+
+def square_agrees(raw: str, san: str) -> bool:
+    """The model's move goes to the square the token prints (castling: the
+    token prints a castling, of the same side)."""
+    if not san or san == "?":
+        return False
+    if san.startswith("O-O"):
+        if not _CASTLE_RAW.search(raw or ""):
+            return False
+        long_ = bool(re.search(r"[0Oo]-?[0Oo]-?[0Oo]", raw))
+        return long_ == san.startswith("O-O-O")
+    key = move_key(san)
+    return key[1] in printed_squares(raw)
+
+
+def printed_piece(raw: str, glyphs=None, letters=None, fixed=None) -> Optional[str]:
+    """The piece the token's own print names, as the book's figurine table
+    reads it: a piece letter of the notation, figurine junk that the glyph
+    model knows well as one piece (GlyphModel.strong) or that the reader
+    named (fixed), "P" for a move printed with a file letter first, "O" for
+    a castling, None where the print does not say (junk the table does not
+    know, a token that lost its symbol)."""
+    from .movetext import _resolve_letters, junk_prefix
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    if _CASTLE_RAW.match(raw):
+        return "O"
+    junk = junk_prefix(raw, letters)
+    if junk:
+        if fixed and fixed.get(junk) in tuple("KQRBN"):
+            return fixed[junk]
+        if glyphs is None or not glyphs.strong(junk):
+            return None
+        pri = glyphs.prior(junk)
+        return max(pri, key=pri.get)
+    import chess
+    known = _resolve_letters(letters)
+    for k in sorted(known, key=len, reverse=True):
+        if raw.startswith(k):
+            return chess.piece_symbol(known[k]).upper()
+    if raw[0] in "abcdefgh£C":
+        return "P"
+    return None
+
+
+def piece_agrees(raw: str, san: str, glyphs=None, letters=None, fixed=None) -> bool:
+    """The model's move is of the piece the token prints, as printed_piece
+    reads it; False where the print does not say."""
+    if not san or san == "?":
+        return False
+    want = "O" if san.startswith("O-O") else (san[0] if san[0] in "KQRBN" else "P")
+    return printed_piece(raw, glyphs, letters, fixed) == want

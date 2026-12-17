@@ -4,9 +4,11 @@
     python3.13 tools/audit/vision_compare.py planning bce75e50360d --list filled --pages 26
 
 On each page, the move tokens of the program's reading (the marks that
-score.py counts) and the moves the model wrote are aligned in reading order:
-a pair may align where score.agrees() finds the model's move in the printed
-token, so the model's move shows the token's square. Then:
+score.py counts), in reading order, are aligned with the moves the model
+wrote, each of the model's runs on its own (vision.align_runs: the model
+does not always give the runs in the order the page prints them): a pair may
+align where score.agrees() finds the model's move in the printed token, so
+the model's move shows the token's square. Then:
 
 - a token score.py counts as read either AGREES with the model's move (the
   same piece and square), DISAGREES (another piece or square), or is MISSED
@@ -40,17 +42,7 @@ from chessbook import vision  # noqa: E402
 _SQ = re.compile(r"[a-h][1-8]")
 
 
-def key(san: str) -> tuple:
-    """The piece, destination and promotion of a move ("Ng1-f3" and "Nf3"
-    are the same move)."""
-    if not san or san == "?":
-        return ("?",)
-    if san.startswith("O-O"):
-        return ("O-O-O",) if san.startswith("O-O-O") else ("O-O",)
-    piece = san[0] if san[0] in "KQRBN" else "P"
-    head, _, promo = san.partition("=")
-    sq = _SQ.findall(head)
-    return (piece, sq[-1] if sq else "?", promo[:1])
+key = vision.move_key
 
 
 def verdicts(book: dict) -> list[dict]:
@@ -101,36 +93,21 @@ def junk_piece(raw: str, junk: dict) -> str | None:
     return raw[:1] if raw[:1] in "KQRBN" else None
 
 
-def align(marks: list[dict], moves: list[tuple], junk: dict) -> list[tuple]:
-    """The best in-order pairing of marks and model moves where the model's
-    move agrees with the printed token (dynamic programming). A pair counts
-    1, and 2 where the token's figurine junk names the model's piece, so
-    "Raxd1" goes with ":axdl" and not with the "Qxd1" before it."""
-    n, k = len(marks), len(moves)
+def align(marks: list[dict], runs: list[list[tuple]], junk: dict) -> dict:
+    """(run, move) -> mark: each of the model's runs paired with the marks
+    in order (vision.align_runs), where the model's move agrees with the
+    printed token. A pair counts 1, and 2 where the token's figurine junk
+    names the model's piece, so "Raxd1" goes with ":axdl" and not with the
+    "Qxd1" before it."""
 
-    def weight(i, j):
-        san = moves[j][2]
+    def weight(r, j, i):
+        san = runs[r][j][2]
         if san == "?" or not score.agrees(marks[i]["raw"], san):
             return 0
         p = junk_piece(score._joined(marks[i]["raw"]), junk)
         return 2 if p and p == (san[0] if san[0] in "KQRBN" else None) else 1
 
-    w = [[weight(i, j) for j in range(k)] for i in range(n)]
-    best = [[0] * (k + 1) for _ in range(n + 1)]
-    for i in range(n - 1, -1, -1):
-        for j in range(k - 1, -1, -1):
-            best[i][j] = max(best[i + 1][j], best[i][j + 1],
-                             best[i + 1][j + 1] + w[i][j] if w[i][j] else 0)
-    pairs, i, j = [], 0, 0
-    while i < n and j < k:
-        if w[i][j] and best[i][j] == best[i + 1][j + 1] + w[i][j]:
-            pairs.append((i, j))
-            i, j = i + 1, j + 1
-        elif best[i + 1][j] >= best[i][j + 1]:
-            i += 1
-        else:
-            j += 1
-    return pairs
+    return vision.align_runs(len(marks), runs, weight)
 
 
 def main():
@@ -170,13 +147,12 @@ def main():
         pages_seen += 1
         tin += v.get("usage", {}).get("input", 0)
         tout += v.get("usage", {}).get("output", 0)
-        moves = [mv for r in v.get("runs", []) for mv in vision.run_moves(r["moves"])]
+        runs = [mv for mv in (vision.run_moves(r["moves"]) for r in v.get("runs", [])) if mv]
         marks = by_page.get(p, [])
-        pairs = align(marks, moves, junk)
-        got = {i: j for i, j in pairs}
-        used = {j for _, j in pairs}
+        pairs = align(marks, runs, junk)
+        got = {i: runs[r][j] for (r, j), i in pairs.items()}
         for i, m in enumerate(marks):
-            mv = moves[got[i]] if i in got else None
+            mv = got.get(i)
             if m["verdict"] == "read":
                 kind = "missed" if mv is None else (
                     "agrees" if key(mv[2]) == key(m["san"]) else "disagrees")
@@ -189,8 +165,9 @@ def main():
                 listed.append(f"p{p} {m['raw']!r:14} program {m['san'] or '-':8} "
                               f"({m['status']}) model "
                               f"{(str(mv[0]) + ('...' if mv[1] else '.') + mv[2]) if mv else '-'}")
-        for j, mv in enumerate(moves):
-            if j not in used:
+        for (r, j), mv in ((rj, runs[rj[0]][rj[1]]) for rj in
+                           ((r, j) for r in range(len(runs)) for j in range(len(runs[r])))):
+            if (r, j) not in pairs:
                 counts["extra"] += 1
                 if a.list == "extra":
                     listed.append(f"p{p} model {mv[0]}{'...' if mv[1] else '.'}{mv[2]}")
