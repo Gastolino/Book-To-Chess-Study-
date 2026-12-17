@@ -112,8 +112,10 @@ def _decoder_with_queen_junk():
     return _Decoder(g, None)
 
 
-def test_only_an_unread_token_whose_print_agrees_is_filled():
+def test_only_an_unread_token_whose_print_agrees_is_filled(monkeypatch):
+    from chessbook import assemble
     from chessbook.movetext import Token
+    monkeypatch.setattr(assemble, "FILL_SOLE", True)
     dec = _decoder_with_queen_junk()
     toks = [Token("move", "e4", 0, 2), Token("move", "'iVxd5", 3, 9, vision="Qxd5"),
             Token("move", "@@xd5", 10, 15, vision="Qxd5"), Token("move", "'iVf3", 16, 21,
@@ -121,15 +123,17 @@ def test_only_an_unread_token_whose_print_agrees_is_filled():
     seen = []
 
     def read(ts):
-        seen.append([t.fill for t in ts])
+        seen.append([(t.fill, t.fill_sole) for t in ts])
         return [D("ok" if (i == 0 or ts[i].fill) else "failed", "fill" if ts[i].fill else None)
                 for i in range(len(ts))]
 
     out = dec.fill_seen(toks, read)
     # the queen's junk goes with the model's queen move; junk the table does
-    # not know, and a rook for the queen's junk, are left unread
-    assert seen[1] == [None, "Qxd5", None, None]
-    assert [d.status for d in out] == ["ok", "ok", "failed", "failed"]
+    # not know is filled only as the one legal move to its square (fill_sole,
+    # decided by the decoder on the board); a rook for the queen's junk is
+    # left unread
+    assert seen[1] == [(None, False), ("Qxd5", False), ("Qxd5", True), (None, False)]
+    assert [d.status for d in out] == ["ok", "ok", "ok", "failed"]
     assert out[1].filled == "failed"
 
 
@@ -144,3 +148,71 @@ def test_a_fill_that_loses_a_move_read_before_is_refused():
         return [D(status="failed", filled=None), D(status="ok", filled=None)]
 
     assert [d.status for d in dec.fill_seen(toks, read)] == ["failed", "ok"]
+
+
+def test_a_fill_for_junk_no_table_knows_plays_only_as_the_sole_move_to_its_square():
+    import chess
+    from dataclasses import replace
+    from chessbook.movetext import decode, tokenize
+    # after 1.e4 e5 only the queen can reach h5: the square names the move
+    toks = tokenize("1.e4 e5 2.@@h5 Nc6")
+    toks = [replace(t, fill="Qh5", fill_sole=True) if t.raw == "@@h5" else t for t in toks]
+    got = decode(chess.Board(), toks, insert=False)
+    assert (got[2].san, got[2].filled) == ("Qh5", "fill")
+    # after 1.e4 e5 2.Nf3 Nc6 the queen, the bishop and the king can all reach
+    # e2: the square names no one move, so the fill does not play
+    toks = tokenize("1.e4 e5 2.Nf3 Nc6 3.@@e2 Nf6")
+    toks = [replace(t, fill="Be2", fill_sole=True) if t.raw == "@@e2" else t for t in toks]
+    got = decode(chess.Board(), toks, insert=False)
+    assert got[4].filled != "fill"
+
+
+def test_a_reply_from_the_library_becomes_the_answer_kept():
+    reply = {"stop_reason": "end_turn", "text": '{"runs": [{"role": "game", "after": null, '
+             '"context": "", "moves": "12.Re1 f5"}], "diagrams": []}', "usage": {"input": 4752, "output": 900}}
+    a = vision.answer_from_reply(26, "claude-haiku-5-5", "medium", reply)
+    assert a["runs"][0]["moves"] == "12.Re1 f5" and a["usage"] == {"input": 4752, "output": 900}
+    cut = vision.answer_from_reply(198, "claude-haiku-5-5", "medium",
+                                   {"stop_reason": "max_tokens", "text": "", "usage": {}})
+    assert cut["runs"] == [] and cut["stop_reason"] == "max_tokens"
+    # the answers the library keeps: an answer cut short, or of another prompt, is left out
+    old = dict(a, prompt="v0", page=30)
+    got = vision.answers_from_store({"26": a, "198": cut, "30": old})
+    assert got == {26: [[(12, False, "Re1"), (12, True, "f5")]]}
+
+
+def test_only_a_scanned_book_asks_the_second_reader():
+    import json
+    import pymupdf
+    import web_driver_path  # noqa: F401  (tests/web_driver_path.py puts web/ on the path)
+    import driver
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "1.e4 e5 2.Nf3 Nc6")
+    path = Path(__file__).resolve().parent / "_typeset.pdf"
+    doc.save(path)
+    try:
+        assert json.loads(driver.vision_plan(str(path)))["pages"] == []
+        req = json.loads(driver.vision_request(str(path), 1))
+        assert req["model"] == vision.APP_MODEL and req["messages"][0]["content"][0]["type"] == "image"
+    finally:
+        path.unlink()
+
+
+def test_without_fill_sole_junk_no_table_knows_stays_unread():
+    from chessbook.movetext import Token
+    dec = _decoder_with_queen_junk()
+    toks = [Token("move", "e4", 0, 2), Token("move", "@@xd5", 3, 8, vision="Qxd5")]
+    seen = []
+
+    def read(ts):
+        seen.append([t.fill for t in ts])
+        return [D("ok"), D("failed")]
+
+    dec.fill_seen(toks, read)
+    assert seen == [[None, None]]
+
+
+def test_a_promotion_written_without_its_sign_is_the_same_move():
+    assert vision.move_key("d2-d1Q") == vision.move_key("d1=Q")
+    assert vision.move_key("e8=Q#") == vision.move_key("e7-e8Q")
+    assert vision.move_key("d1=Q") != vision.move_key("d1=N")

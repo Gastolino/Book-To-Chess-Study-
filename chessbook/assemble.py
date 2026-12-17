@@ -1358,6 +1358,11 @@ class _Decoder:
         self.glyphs = glyphs
         self.letters = letters
         self.fixed = dict(fixed or {})
+        # figurine junk -> piece, from the second reader's moves over the whole
+        # book (seen_table): only the fills consult it (fill_seen), never the
+        # text's own reading, so that the two readers stay apart
+        self.seen_pieces = {}
+        self.seen_junk = None       # this pass's counts for the next pass's table
         self.decode_letters = letters
         if self.fixed:
             self.decode_letters = {**LETTER_SETS.get(letters or "English", LETTER_SETS["English"]),
@@ -1407,13 +1412,22 @@ class _Decoder:
             return hit
         moves = [i for i, t in enumerate(tokens) if t.kind == "move"]
         filled, was = list(tokens), {}
+        names = self.piece_names()
         for k, (d, i) in enumerate(zip(hit, moves)):
             t = tokens[i]
-            if d.status in self.UNREAD and t.vision and not t.forced and \
-                    vision.square_agrees(t.raw, t.vision) and \
-                    vision.piece_agrees(t.raw, t.vision, self.glyphs, self.letters, self.fixed):
+            if d.status not in self.UNREAD or not t.vision or t.forced or \
+                    not vision.square_agrees(t.raw, t.vision):
+                continue
+            if vision.piece_agrees(t.raw, t.vision, self.glyphs, self.letters, names):
                 filled[i] = replace(t, fill=t.vision)
-                was[k] = d.status
+            elif FILL_SOLE and vision.printed_piece(t.raw, self.glyphs, self.letters, names) is None:
+                # the print names no piece that either table knows: the
+                # model's move plays only as the one legal move to the
+                # printed square, which then needs no piece to name it
+                filled[i] = replace(t, fill=t.vision, fill_sole=True)
+            else:
+                continue
+            was[k] = d.status
         if not was:
             return hit
         again = read(filled)
@@ -1427,6 +1441,11 @@ class _Decoder:
                 for k, d in enumerate(again)]
 
 
+    def piece_names(self):
+        """The pieces named for figurine junk beyond the glyph model: the
+        reader's (fixed) first, then the second reader's table."""
+        return {**self.seen_pieces, **self.fixed} if self.seen_pieces else self.fixed
+
     def named(self, tok):
         """A move whose piece symbol the reader named carries that piece as a
         certain shape (Token.shape): the decoder reads it so even where the
@@ -1438,6 +1457,50 @@ class _Decoder:
         if piece and piece in "KQRBN":
             return replace(tok, shape=(piece, 1.0))
         return tok
+
+
+def _legal_san(board, san):
+    """True when san is a legal move on board (long notation allowed)."""
+    try:
+        board.parse_san(re.sub(r"^([KQRBN])([a-h][1-8])[-x:]", r"\1", san) if re.match(
+            r"^[KQRBN][a-h][1-8][-x:][a-h][1-8]", san) else san)
+        return True
+    except ValueError:
+        return False
+
+
+# A fill for junk that neither table knows, played only as the one legal move
+# to the printed square (movetext._sole_to_square). Off: on Planning p90 such a
+# fill (21.Nxb5) changed the moves the decoder chose further on in the line,
+# and the book read 27 moves fewer; the text-first reader cannot keep a fill
+# from steering the rest of its line.
+FILL_SOLE = False
+
+SEEN_TABLE_N = 4          # the second reader's moves on one junk before it names its piece ...
+SEEN_TABLE_SHARE = 0.9    # ... when this share of them are of one piece
+
+
+def seen_table(counts, glyphs, letters=None):
+    """Figurine junk -> piece, from the pieces the second reader read where its
+    move goes to the square the token prints (_Builder.see): a book prints one
+    junk for one piece, so where SEEN_TABLE_N of the model's moves on a junk
+    or more, and SEEN_TABLE_SHARE of them, are of one piece, the junk names
+    that piece, though a single move of the model may be misread. Junk the
+    glyph model knows well as another piece keeps the text's piece."""
+    out = {}
+    for junk, c in (counts or {}).items():
+        n = sum(c.values())
+        if not n:
+            continue
+        piece, top = max(c.items(), key=lambda kv: kv[1])
+        if piece not in "KQRBN" or n < SEEN_TABLE_N or top < SEEN_TABLE_SHARE * n:
+            continue
+        if glyphs is not None and glyphs.strong(junk):
+            pri = glyphs.prior(junk)
+            if max(pri, key=pri.get) != piece:
+                continue
+        out[junk] = piece
+    return out
 
 
 def _vanished(d):
@@ -2188,7 +2251,7 @@ class _Builder:
                 if san == "?" or not vision.square_agrees(t.raw, san):
                     return 0
                 w = 1
-                if vision.piece_agrees(t.raw, san, dec.glyphs, dec.letters, dec.fixed):
+                if vision.piece_agrees(t.raw, san, dec.glyphs, dec.letters, dec.piece_names()):
                     w += 1
                 if t.number == number and bool(t.black) == black:
                     w += 1
@@ -2196,7 +2259,12 @@ class _Builder:
 
             for (r, j), i in vision.align_runs(len(toks), vruns, weight).items():
                 _, ri, ti = items[i]
-                runs[ri].tokens[ti] = replace(runs[ri].tokens[ti], vision=vruns[r][j][2])
+                san = vruns[r][j][2]
+                runs[ri].tokens[ti] = replace(runs[ri].tokens[ti], vision=san)
+                if dec.seen_junk is not None and san != "?" and vision.square_agrees(toks[i].raw, san):
+                    junk = junk_prefix(toks[i].raw, dec.letters)
+                    if junk:
+                        dec.seen_junk[junk][vision.move_piece(san)] += 1
         for r in runs:
             r.moves = [t for t in r.tokens if t.kind == "move"]
 
@@ -4493,8 +4561,15 @@ class _Builder:
                 # the square and piece the print shows, plays here
                 self.nodes[nid].update(vision="filled", text_status=d.filled)
             elif tok.vision and not tok.forced and self.nodes[nid]["status"] == "ok" and \
-                    vision.move_key(tok.vision) != vision.move_key(d.san):
-                # the second reader read another move at this token
+                    vision.move_key(tok.vision) != vision.move_key(d.san) and \
+                    _legal_san(board, tok.vision) and \
+                    vision.printed_piece(tok.raw, self.dec.glyphs, self.dec.letters,
+                                         self.dec.piece_names()) != vision.move_piece(d.san):
+                # the second reader read another move at this token, one that
+                # can be played here (a move of another line, which the
+                # alignment gave this token by mistake, cannot), where the
+                # print does not itself name the piece of the text's move
+                # (Primer p50 prints the knight's junk in "tLlc6": Nc6 stands)
                 self.nodes[nid].update(status="guessed", vision="differs",
                                        alternatives=[tok.vision])
         else:
@@ -8479,6 +8554,10 @@ def _assemble_steps(doc, fonts, chapters, diagrams, selection, glyphs, letters, 
     pictures (figshapes.py). Returns (builder, decoder, seconds spent in the
     pass)."""
     dec = _Decoder(glyphs, letters)
+    if ctx is not None and ctx.get("seen"):
+        # the second reader's table of figurine junk, from the pass before
+        dec.seen_pieces = seen_table(ctx.get("seen_junk"), glyphs, letters)
+        dec.seen_junk = ctx["seen_junk"] = defaultdict(Counter)
     b = _Builder(doc, fonts, chapters, diagrams, selection, dec, diagram_fens, dotless, readings,
                  shapes=shapes, seen=(ctx or {}).get("seen"))
     if ctx is not None:

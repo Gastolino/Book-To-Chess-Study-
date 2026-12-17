@@ -47,6 +47,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       ACCESS_TEAM_DOMAIN: ${{ vars.ACCESS_TEAM_DOMAIN }}
       ACCESS_AUD: ${{ vars.ACCESS_AUD }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - name: Check for the Cloudflare secrets
         id: secrets
@@ -138,6 +139,14 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         timeout-minutes: 6
         run: '"$RUNNER_TEMP/wr" d1 execute "$DATABASE" --remote --yes --file server/schema.sql'
+      # The second reader (chessbook/vision.py, server/app.js): the repository
+      # secret ANTHROPIC_API_KEY, when set, becomes the site's secret of that
+      # name, so that the library's server can ask the model to read a scanned
+      # book's pages. Without it the app reads scanned books by their text alone.
+      - name: Give the library the key of the second reader
+        if: steps.secrets.outputs.ready == 'true' && env.ANTHROPIC_API_KEY != ''
+        timeout-minutes: 3
+        run: printf '%s' "$ANTHROPIC_API_KEY" | "$RUNNER_TEMP/wr" pages secret put ANTHROPIC_API_KEY --project-name "$PROJECT"
       - name: Publish
         if: steps.secrets.outputs.ready == 'true'
         timeout-minutes: 6

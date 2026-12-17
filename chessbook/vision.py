@@ -137,6 +137,56 @@ def request(png: bytes, model: str, effort: str = "medium") -> dict:
     }
 
 
+# --- the app's way: the library's server asks the model (server/app.js) --------
+
+APP_MODEL = "claude-haiku-5-5"
+
+
+def answer_from_reply(page: int, model: str, effort: str, reply: dict) -> dict:
+    """A page's answer, as read_page keeps it, from the server's reply
+    {stop_reason, text, usage: {input, output}}."""
+    out = {"page": page, "model": model, "prompt": PROMPT_VERSION, "effort": effort,
+           "stop_reason": reply.get("stop_reason"),
+           "usage": {"input": int((reply.get("usage") or {}).get("input") or 0),
+                     "output": int((reply.get("usage") or {}).get("output") or 0)}}
+    text = reply.get("text") or ""
+    if out["stop_reason"] == "end_turn" and text:
+        try:
+            got = json.loads(text)
+            out.update(runs=list(got.get("runs") or []), diagrams=list(got.get("diagrams") or []))
+            return out
+        except (ValueError, AttributeError):
+            pass
+    out.update(runs=[], diagrams=[], error=text[:500])
+    return out
+
+
+def answers_from_store(store: dict) -> dict[int, list[list[tuple[int, bool, str]]]]:
+    """The moves of the answers the library keeps for a book ({page: answer},
+    pages as strings or numbers), as answers() gives those of a folder.
+    Answers of another prompt or cut short are left out."""
+    out = {}
+    for key, v in (store or {}).items():
+        if not isinstance(v, dict) or v.get("prompt") != PROMPT_VERSION \
+                or v.get("stop_reason") not in (None, "end_turn"):
+            continue
+        runs = [mv for mv in (run_moves(r.get("moves") or "") for r in v.get("runs") or []
+                              if isinstance(r, dict)) if mv]
+        if runs:
+            out[int(v.get("page") or key)] = runs
+    return out
+
+
+def wants_reading(doc) -> bool:
+    """Whether the book's moves need the second reader: its text layer is
+    OCR's (pdftext.scanned). A typeset book's text is exact already."""
+    from . import pdftext
+    try:
+        return bool(pdftext.scanned(doc))
+    except Exception:
+        return False
+
+
 def cache_dir(root: Path, book: str, model: str) -> Path:
     return Path(root) / "output" / "vision" / book / f"{model}-{PROMPT_VERSION}"
 
@@ -148,8 +198,20 @@ def read_page(client, pdf, index: int, model: str, folder: Path,
     the token counts."""
     path = Path(folder) / f"p{index + 1:04d}.json"
     if path.exists():
-        return json.loads(path.read_text())
-    resp = client.messages.create(**request(page_png(pdf, index), model, effort))
+        kept = json.loads(path.read_text())
+        # an answer cut off or refused holds no reading: the page is asked again
+        if kept.get("stop_reason") in (None, "end_turn"):
+            return kept
+    png = page_png(pdf, index)
+    resp = client.messages.create(**request(png, model, effort))
+    if resp.stop_reason == "max_tokens":
+        # the model's thinking used the whole answer (Primer p198): ask once
+        # more with less thinking and room for four times the answer,
+        # streamed, since so long an answer may outlast a plain request
+        req = request(png, model, "low")
+        req["max_tokens"] = 64000
+        with client.messages.stream(**req) as stream:
+            resp = stream.get_final_message()
     text = next((b.text for b in resp.content if b.type == "text"), "")
     out = {"page": index + 1, "model": model, "prompt": PROMPT_VERSION, "effort": effort,
            "stop_reason": resp.stop_reason,
@@ -308,7 +370,10 @@ def move_key(san: str) -> tuple:
     if san.startswith("O-O"):
         return ("O-O-O",) if san.startswith("O-O-O") else ("O-O",)
     piece = san[0] if san[0] in "KQRBN" else "P"
+    san = re.sub(r"[+#!?]+$", "", san)
     head, _, promo = san.partition("=")
+    if not promo and piece == "P" and re.search(r"[18][QRBN]$", head):
+        head, promo = head[:-1], head[-1]          # "d2-d1Q", a promotion without "="
     sq = _SQ_RE.findall(head)
     return (piece, sq[-1] if sq else "?", promo[:1])
 
@@ -381,6 +446,13 @@ def printed_piece(raw: str, glyphs=None, letters=None, fixed=None) -> Optional[s
     if raw[0] in "abcdefgh£C":
         return "P"
     return None
+
+
+def move_piece(san: str) -> str:
+    """The piece of a move: K Q R B N, P for a pawn, O for castling."""
+    if san.startswith("O-O"):
+        return "O"
+    return san[0] if san[:1] in ("K", "Q", "R", "B", "N") else "P"
 
 
 def piece_agrees(raw: str, san: str, glyphs=None, letters=None, fixed=None) -> bool:

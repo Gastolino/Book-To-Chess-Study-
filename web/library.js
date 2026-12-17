@@ -128,6 +128,7 @@ const LIB = (() => {
       }
       if (!data || !Array.isArray(data.books)) return null;
       if (data.maxPdf) serverStore.maxPdf = data.maxPdf;
+      serverStore.vision = !!data.vision;
       return data.books;
     },
     async add(id, buffer, fileName, progress) {
@@ -156,6 +157,11 @@ const LIB = (() => {
       send(id, kind, JSON.stringify({ data, updated }), leaving),
     putPosition: (id, position, updated, leaving) =>
       send(id, "position", JSON.stringify({ position, updated }), leaving),
+    // the second reader (server/app.js askVision): one page's request, and the answers kept
+    vision: false,
+    askVision: (id, request) => call("POST", "books/" + id + "/vision", JSON.stringify({ request })),
+    getVision: (id) => call("GET", "books/" + id + "/vision"),
+    putVision: (id, answers) => call("PUT", "books/" + id + "/vision", JSON.stringify({ answers })),
   };
   // Resolves when the server took the change, or when the book is gone from
   // the library (the change needs no more sending); rejects otherwise.
@@ -1428,6 +1434,57 @@ const LIB = (() => {
   }
 
   // ---------------------------------------------------------------- the reader
+  // The second reader (chessbook/vision.py): for a scanned book of the Cloudflare library
+  // whose server holds the model's key, the pages the library holds no answer for are read
+  // from their pictures, four at a time, and the answers kept with the book (every twenty,
+  // and at the end), so that a page is never paid for twice. ask(msg) asks the worker:
+  // what the second reader would read, one page's request, the answer to keep from a reply.
+  // Resolves to the answers ({page: answer}) for the reading, or null: no server, no key, a
+  // typeset book. A page that fails is left out; the reading goes on by the text there.
+  api.vision = async function (id, ask, bytes, say) {
+    if (store !== serverStore || !serverStore.vision) return null;
+    const copy = bytes.slice(0);
+    const plan = JSON.parse(await ask({ what: "plan", bytes: copy }, [copy]));
+    if (!plan.pages.length) return null;
+    let answers = {};
+    try { answers = (await serverStore.getVision(id)).answers || {}; } catch (e) { answers = {}; }
+    const kept = (a) => a && a.prompt === plan.prompt && a.model === plan.model &&
+      (!a.stop_reason || a.stop_reason === "end_turn");
+    const todo = plan.pages.filter((p) => !kept(answers[p]));
+    if (!todo.length) return answers;
+    let done = 0, fresh = 0, stop = false;
+    const keep = async () => {
+      if (!fresh) return;
+      fresh = 0;
+      try { await serverStore.putVision(id, answers); } catch (e) { /* asked again next time */ }
+    };
+    const one = async (page) => {
+      // an answer cut short at its length is asked once more, with less thinking and more room
+      for (const effort of ["medium", "low"]) {
+        const request = JSON.parse(await ask({ what: "request", page, effort }));
+        const reply = await serverStore.askVision(id, request);
+        const answer = JSON.parse(await ask({ what: "answer", page, reply, effort }));
+        if (answer.stop_reason === "end_turn") { answers[page] = answer; fresh++; return; }
+        if (answer.stop_reason !== "max_tokens") return;
+      }
+    };
+    const queue = todo.slice();
+    const lane = async () => {
+      while (queue.length && !stop) {
+        const page = queue.shift();
+        try { await one(page); }
+        catch (e) { if (/no key/.test(e.message || "")) stop = true; }
+        done++;
+        say("Reading the pictures of the book's pages for the moves the text garbles: " +
+            done + " of " + todo.length + ".");
+        if (fresh >= 20) await keep();
+      }
+    };
+    await Promise.all([lane(), lane(), lane(), lane()]);
+    await keep();
+    return answers;
+  };
+
   api.fromReader = function (d) {
     if (!api.on || !api.current || !d || api.current.ephemeral) return;
     if (d.position) {

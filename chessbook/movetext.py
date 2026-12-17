@@ -241,6 +241,8 @@ class Token:
     glued: bool = False             # a square printed against the move before it ("e4e6")
     vision: Optional[str] = None    # the move the second reader (vision.py) read at this token
     fill: Optional[str] = None      # the second reader's move, for a token the text cannot read
+    fill_sole: bool = False         # the print names no piece: the fill plays only as the one
+                                    # legal move to the printed square (_sole_to_square)
 
 
 @dataclass
@@ -2508,9 +2510,25 @@ def _token_candidates(scorer, board, tok, parsed, gmap):
             return hit
     if getattr(tok, "fill", None):
         hit = _forced_candidates(board, tok.fill)
-        if hit:
+        if hit and (not tok.fill_sole or _sole_to_square(board, hit[0][0])):
             return hit
     return _run_candidates(scorer, board, tok, parsed, gmap)
+
+
+def _fill_move(board: chess.Board, san: str):
+    """The legal move san names on board (long notation allowed), or None."""
+    try:
+        return board.parse_san(san)
+    except ValueError:
+        return None
+
+
+def _sole_to_square(board: chess.Board, m: chess.Move) -> bool:
+    """True when m is the one legal move to its square (of any piece, a
+    promotion's pieces counted once): the printed square names it whatever
+    piece the print shows."""
+    froms = {x.from_square for x in board.legal_moves if x.to_square == m.to_square}
+    return froms == {m.from_square}
 
 
 def _run_candidates(scorer, board, tok, parsed, gmap):
@@ -3174,7 +3192,8 @@ def _decode(board: chess.Board, tokens: list, scorer: _Scorer, lookahead: int, b
                                b.fen(), "ok", [], 0.0, None, parsed.annotation, (None, None),
                                missing, None, False))
             continue
-        if getattr(tok, "fill", None) and b.san(m) == tok.fill:
+        if getattr(tok, "fill", None) and _fill_move(b, tok.fill) == m and \
+                (not tok.fill_sole or _sole_to_square(b, m)):
             # the second reader's move, where the text gave no reading
             san = b.san(m)
             b.push(m)
