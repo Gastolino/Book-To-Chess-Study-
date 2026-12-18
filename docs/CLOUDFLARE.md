@@ -141,6 +141,7 @@ Then give the site two more details, so that it checks every sign-in itself:
    - Name `ACCESS_TEAM_DOMAIN`, value the team domain (such as
      `yourteam.cloudflareaccess.com`).
    - Name `ACCESS_AUD`, value the audience tag.
+   (Saved on the **Secrets** tab instead, under the same names, they work too.)
 9. Run the workflow again as in step 7.
 
 ## 9. Open your library
