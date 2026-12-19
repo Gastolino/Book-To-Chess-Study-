@@ -63,7 +63,10 @@ def main():
         return
 
     import anthropic
-    client = anthropic.Anthropic(max_retries=4)
+    import os
+    # the key: ANTHROPIC_API_KEY, or VISION_API_KEY as the owner's environment names it
+    key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("VISION_API_KEY")
+    client = anthropic.Anthropic(api_key=key, max_retries=4) if key else anthropic.Anthropic(max_retries=4)
     done = [0]
 
     def one(i):
