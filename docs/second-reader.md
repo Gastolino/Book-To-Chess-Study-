@@ -64,6 +64,30 @@ The reason lies in the reader's design, not in the model:
   right fill (21.Nxb5) changed the moves chosen further on, and the book read
   27 moves fewer. Such fills (`FILL_SOLE`) are off.
 
+## The model's lines, first step (`chessbook/vision_lines.py`)
+
+After the text reader has done, the runs it left unplaced that the model read
+are placed by the model's moves, with the print as witness: a move is green
+only where the print bears it out (its square, a capture where it prints
+one, a pawn capture's file, and the piece its junk names or the one legal
+move to the square), and the run stops where the print denies a move. The
+parent is a move with the number and side before the run's first move, from
+which the print bears out the most of the run's moves; it must be printed at
+most two pages before the run, in the line in hand there (the last line
+started before it, or one whose moves go on past it), on the main line for
+the game's own moves, and the very move the model names as the run's parent
+where it names one. Each rule came from a run placed wrong and checked on
+the page: Planning p206 and p191 (another game far back), Primer p164
+(another exercise), Planning p170 (a note's move for the game's), Primer
+p201 (the nearest move for the one the model named, which the text left
+unread).
+
+With these rules the eight books read 83.5% (53,394, 66 wrong) against
+83.3% (53,260, 67 wrong) on main, no book lower. Most runs still find no
+parent the rules allow (Planning 394): their parent is itself a move the
+text did not read, most often of a game whose line the text never started.
+The step does not run in the app's replay of a corrected chapter yet.
+
 ## The build it calls for: the model's lines, the text as witness
 
 The text-first reader can use the model only where its own reading nearly

@@ -170,8 +170,7 @@ def answers_from_store(store: dict) -> dict[int, list[list[tuple[int, bool, str]
         if not isinstance(v, dict) or v.get("prompt") != PROMPT_VERSION \
                 or v.get("stop_reason") not in (None, "end_turn"):
             continue
-        runs = [mv for mv in (run_moves(r.get("moves") or "") for r in v.get("runs") or []
-                              if isinstance(r, dict)) if mv]
+        runs = [mv for mv in (seen_run(r) for r in v.get("runs") or [] if isinstance(r, dict)) if mv]
         if runs:
             out[int(v.get("page") or key)] = runs
     return out
@@ -265,6 +264,25 @@ def run_moves(moves: str) -> list[tuple[int, bool, str]]:
     return out
 
 
+class SeenRun(list):
+    """A run's moves as run_moves gives them, with the role the model gave the
+    run ("game", "variation", "threat", "plan", "mention") and the move it said
+    the run branches from (as printed, or None)."""
+
+    def __init__(self, moves=(), role=None, after=None):
+        super().__init__(moves)
+        self.role = role
+        self.after = after
+
+    def __reduce__(self):
+        return (SeenRun, (list(self), self.role, self.after))
+
+
+def seen_run(r: dict) -> "SeenRun":
+    """The SeenRun of one run of a page's answer."""
+    return SeenRun(run_moves(r.get("moves") or ""), r.get("role"), r.get("after"))
+
+
 def answers(folder: Path) -> dict[int, list[list[tuple[int, bool, str]]]]:
     """The model's answers kept in folder: page (1-based) -> its runs, each
     the run's moves as run_moves gives them, in the order the model gave
@@ -275,7 +293,7 @@ def answers(folder: Path) -> dict[int, list[list[tuple[int, bool, str]]]]:
         return out
     for f in sorted(folder.glob("p*.json")):
         v = json.loads(f.read_text())
-        runs = [mv for mv in (run_moves(r.get("moves") or "") for r in v.get("runs") or []) if mv]
+        runs = [mv for mv in (seen_run(r) for r in v.get("runs") or [] if isinstance(r, dict)) if mv]
         if runs:
             out[int(v["page"])] = runs
     return out
