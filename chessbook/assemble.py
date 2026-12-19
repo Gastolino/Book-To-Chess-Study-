@@ -290,6 +290,7 @@ from typing import Optional
 import chess
 import pymupdf
 
+from . import vision_lines
 from . import corrections as fixes
 from . import epub
 from . import figurines
@@ -8990,8 +8991,15 @@ def build_steps(pdf_path, output_dir=None, books_dir=None, letters=None, passes=
     # the reader's corrections, applied by replaying the lines they touch
     builder.finalize(fix)
     fix = builder.fix
+    # the second reader's lines: the runs the text left unplaced, placed by the
+    # model's moves with the print as their witness (vision_lines.py)
+    seen_lines = vision_lines.place_seen_runs(
+        builder, {i + 1: doc[i].rect.width for i in range(doc.page_count)}) \
+        if getattr(builder, "seen", None) else {}
     book = _book_dict(pdf_path, doc, chapters, diagrams, selection, builder, glyphs, structure,
                       readings, fix, letters)
+    if seen_lines and isinstance(book["stats"].get("vision"), dict):
+        book["stats"]["vision"]["lines"] = seen_lines
     book["numbering"] = numbering
     if shapes_read is not None:
         disagree = shape_disagreements(shapes_read, builder.spots, glyphs)

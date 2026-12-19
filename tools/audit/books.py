@@ -31,7 +31,8 @@ if str(ROOT) not in sys.path:
 READING_FILES = ("chessbook/assemble.py", "chessbook/movetext.py", "chessbook/boards.py",
                  "chessbook/figshapes.py", "chessbook/figurines.py", "chessbook/pdftext.py",
                  "chessbook/textdiagram.py", "chessbook/selection.py", "chessbook/corrections.py",
-                 "chessbook/live.py", "chessbook/region.py", "chessbook/vision.py", "chessbook/assets",
+                 "chessbook/live.py", "chessbook/region.py", "chessbook/vision.py",
+                 "chessbook/vision_lines.py", "chessbook/assets",
                  "stage1_inspect.py")
 # The second reader's answers (chessbook/vision.py, tools/audit/vision_read.py)
 # that the readings use: the model's, with AUDIT_VISION=0 for none.
